@@ -13,7 +13,6 @@
 
 #include <cuda.h>
 #include <cuda_runtime.h>
-#include "fn/compat/cudart_entrypoint.h"
 #include <immintrin.h>
 #include <sys/prctl.h>
 #include <time.h>
