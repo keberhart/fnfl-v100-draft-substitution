@@ -4,6 +4,7 @@
 
 #include <cuda.h>
 #include <cuda_runtime.h>
+#include "fn/compat/cudart_entrypoint.h"
 
 #include <algorithm>
 #include <cstdio>
