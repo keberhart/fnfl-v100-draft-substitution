@@ -1,6 +1,7 @@
 #include "fn/runtime/cache_util.h"
 
 #include <cuda.h>
+#include "fn/compat/cudart_entrypoint.h"
 
 #include <cstdio>
 #include <cstring>
