@@ -117,7 +117,9 @@ add_library(fnfl-runtime STATIC
     runtime/pace.h
     runtime/pace_test.cpp
     runtime/pipe.cpp
-    runtime/pipe.h)
+    runtime/pipe.h
+    runtime/state_blob.cpp
+    runtime/state_blob.h)
 fnfl_target_flags(fnfl-runtime)
 target_link_libraries(fnfl-runtime PUBLIC fnfl-model fnfl-vision fnfl-borrowed fnfl-quant fnfl-kernels-embed fnfl-link
     CUDA::nvtx3)  # TTTS7: the host phases' ranges (header-only NVTX 3)

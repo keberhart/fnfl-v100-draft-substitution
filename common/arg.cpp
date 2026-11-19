@@ -4410,6 +4410,13 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         [](common_params & params) { params.fnfl.check_state = true; }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
+        {"--fnfl-pc"},
+        "FNFL PC1: keep each answered or evicted prompt's engine state blob in RAM (budgeted by --fit \"cache\" /"
+        " cache_ram_mib MiB, -1: no limit) and adopt it when a later prompt extends it, resuming instead of"
+        " re-prefilling (default off)",
+        [](common_params & params) { params.fnfl.prompt_cache = true; }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
         {"--fnfl-test-eog"}, "ID",
         "FNFL TEST (SV1): add token ID to the end-of-generation set (repeatable)",
         [](common_params & params, int value) { params.fnfl.test_eog.push_back(value); }
