@@ -180,7 +180,9 @@ add_executable(fnfl-safety EXCLUDE_FROM_ALL
     runtime/pipe.cpp
     runtime/safety_test.cpp
     runtime/safety_test.h
-    runtime/stage_wire.cpp)
+    runtime/stage_wire.cpp
+    runtime/state_blob.cpp
+    runtime/state_blob.h)
 fnfl_target_flags(fnfl-safety)
 target_compile_definitions(fnfl-safety PRIVATE FNFL_LIFETIME=1 FNFL_TEST_HOOKS=1 FNFL_LINK_TEST_HOST_ONLY=1)
 target_link_libraries(fnfl-safety PRIVATE PkgConfig::UCX Threads::Threads)
