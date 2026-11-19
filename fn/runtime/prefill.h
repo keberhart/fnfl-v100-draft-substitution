@@ -449,6 +449,8 @@ class prefiller {
     void loan_spans(const std::vector<pf_chunk> & plan, std::vector<model::byte_span> & out) const;
     bool save(target & t, int32_t slot, std::string & err);
     bool load(target & t, int32_t slot, std::string & err);
+    // P1: one card's checkpoint bytes (GDN, histories, PLE, retained carry) from the live slot into q
+    bool state_copy_out(target & t, uint8_t * q, int32_t c, std::string & err);
     bool upload(int32_t s, int32_t rows, std::string & err);
     void start_gather(const ple_params & p, int32_t s, const pf_chunk & c, const std::vector<int32_t> * tok = nullptr);
     void join();
@@ -492,6 +494,8 @@ class prefiller {
     uint8_t * ck_[pf_max_checkpoints][2] = {}; // [checkpoint][card] in the reserved class
     int64_t ck_bytes_ = 0;                     // one checkpoint on one card (model::checkpoint_bytes)
     int32_t ck_gdn_steps_[pf_max_checkpoints] = {}; // ME11: each checkpoint's live GDN records (the selector's k)
+    // P1: the blob's index rows per adopted entry (applied by the begin that restores it; save clears)
+    std::vector<int64_t> adopted_index_ = std::vector<int64_t>(pf_max_checkpoints, -1);
     float * dev_[2][2] = {};                   // [slot][card] device staging
     float * host_[2] = {nullptr, nullptr};     // pinned [slot][3072][2560]
     void * copy_[2] = {nullptr, nullptr};      // a copy stream a card
@@ -550,6 +554,17 @@ class prefiller {
     model::prompt_path * drain_pp_  = nullptr;
     target *             drain_t_   = nullptr;
     std::atomic<int64_t> drain_launched_{ 0 };
+  public:
+    // P1 (<internal-notes> notes/02): a slot's whole state as one blob for the server's prompt
+    // cache (fn/runtime/state_blob.h) - the server's retention layer, see fnfl.h. Idle slot only,
+    // resident config only, no images (v1). dump at prompt's end (the slot's own n); adopt before
+    // the begin whose n_reuse is the blob's n: adopt resets the slot, uploads the rows and the
+    // checkpoint's bytes, and records the book entry, so the ordinary restore path (rewind, load,
+    // restored) runs on state the server carried back
+    int64_t state_bytes(target & t, std::string & err);
+    bool    state_dump(target & t, uint8_t * dst, int64_t bytes, std::string & err);
+    bool    state_adopt(target & t, const uint8_t * blob, int64_t bytes, std::string & err);
+
 };
 
 } // namespace fn::runtime

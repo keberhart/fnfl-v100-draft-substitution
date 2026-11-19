@@ -8,43 +8,61 @@ namespace fn::runtime {
 
 const std::vector<const char *> & ctx_class_names() {
     // verbatim from fn/model/state.cpp's reservations, the order target::clear_slot's list walks
-    // (minus "draft round (DR1)": rewind zeroes it deliberately, so it never travels); the draft
-    // index classes travel with the KV (target::rewind keeps "the draft index with the KV")
+    // (target.cpp:966-970, minus "draft round (DR1)": rewind zeroes it deliberately, so it never
+    // travels); the draft index classes travel with the KV (target::rewind keeps "the draft index
+    // with the KV", target.cpp:1013), so they join behind their KV class
     static const std::vector<const char *> names = {
         "target KV (K0)",
         "target index keys and summaries",
         "target index keys (ME6)",
-        "draft index keys (ME6)",
-        "draft KV (F16)",
         "GDN state",
         "convolution histories",
+        "draft KV (F16)",
+        "draft index (SP2)",
+        "draft index keys (ME6)",
     };
     return names;
 }
 
-bool ctx_part_cell_linear(const std::string & name) {
-    const auto suffix = [&](const char * s) {
-        const size_t ls = std::strlen(s);
-        return name.size() >= ls && name.compare(name.size() - ls, ls, s) == 0 &&
-               (name.size() == ls || name[name.size() - ls - 1] == ' ');
-    };
-    // a bare "K" is not a row part's name in any reservation (they are "L<l> K"); requiring a
-    // delimiter keeps the rule about names, not about letters
-    const auto wname = [&](const char * s) {
-        const size_t ls = std::strlen(s);
-        return name.size() > ls && name[name.size() - ls - 1] == ' ' &&
-               name.compare(name.size() - ls, ls, s) == 0;
-    };
-    return wname("K") || wname("V") || wname("keys") || wname("scales");
+namespace {
+// a part's last word, whole (a "copy" is the draft indexer's GGUF copy, not a "k_proj copycat")
+bool wname(const std::string & name, const char * w) {
+    const size_t lw = std::strlen(w);
+    return name.size() > lw && name[name.size() - lw - 1] == ' ' &&
+           name.compare(name.size() - lw, lw, w) == 0;
+}
+}  // namespace
+
+ctx_part_mode ctx_part_dump_mode(const std::string & cls, const std::string & part) {
+    if (part.size() >= 4 && part.compare(part.size() - 4, 4, "copy") == 0) {
+        return ctx_part_mode::skip; // the draft indexer's weight copies belong to the load, not a prompt
+    }
+    if (wname(part, "summaries") || part == "select depth") {
+        return ctx_part_mode::whole; // sized by blocks, not by rows; the depth is 4 bytes
+    }
+    if (wname(part, "K") || wname(part, "V") || wname(part, "keys") || wname(part, "scales")) {
+        // a bare "K" is never a row part's name (they are "L<l> K"); requiring the delimiter keeps
+        // the rule about names, not about letters
+        if (cls.find("draft") != std::string::npos) {
+            return ctx_part_mode::rows_draft;
+        }
+        if (cls.find("index") != std::string::npos) {
+            return ctx_part_mode::rows_index;
+        }
+        return ctx_part_mode::rows_n;
+    }
+    return ctx_part_mode::whole; // GDN banks and records, convolution histories: capacity-sized
 }
 
 bool ctx_blob_plan(std::vector<ctx_blob_sec> & secs, int64_t & total,
-                   const std::vector<const model::buffer_class *> & classes, int64_t cells, int64_t n,
-                   int64_t state_bytes, std::string & err) {
+                   const std::vector<const model::buffer_class *> & classes, int64_t cells,
+                   const ctx_rows & rows, int64_t state_bytes, std::string & err) {
     secs.clear();
     total = 0;
-    if (cells < 1 || n < 1 || n > cells) {
-        err = "state blob: n " + std::to_string(n) + " outside 1 .. cells " + std::to_string(cells);
+    if (cells < 1 || rows.n < 1 || rows.n > cells || rows.draft_n < 0 || rows.draft_n > cells ||
+        rows.index_n < 0 || rows.index_n > cells) {
+        err = "state blob: rows n " + std::to_string(rows.n) + " / draft " + std::to_string(rows.draft_n) +
+              " / index " + std::to_string(rows.index_n) + " outside the slot's 0 .. cells " + std::to_string(cells);
         return false;
     }
     if (state_bytes < 0) {
@@ -76,23 +94,29 @@ bool ctx_blob_plan(std::vector<ctx_blob_sec> & secs, int64_t & total,
         if (bc == nullptr) {
             continue; // class absent on this engine
         }
-        const bool want_linear = names[i] && (std::strstr(names[i], "KV") || std::strstr(names[i], "keys"));
-        (void) want_linear; // the per-part rule owns the decision; the class is only a hint
         for (size_t p = 0; p < bc->parts.size(); ++p) {
+            const ctx_part_mode mode = ctx_part_dump_mode(names[i], bc->parts[p].name);
+            if (mode == ctx_part_mode::skip) {
+                continue;
+            }
+            const int64_t cnt = mode == ctx_part_mode::rows_n      ? rows.n
+                              : mode == ctx_part_mode::rows_draft ? rows.draft_n
+                              : mode == ctx_part_mode::rows_index ? rows.index_n
+                                                                  : -1;
             for (int32_t c = 0; c < 2; ++c) {
                 const int64_t cap = bc->parts[p].bytes[c];
                 if (cap <= 0) {
-                    continue;
+                    continue; // a one(c, ...) part of the other card
                 }
                 int64_t bytes = cap;
-                if (ctx_part_cell_linear(bc->parts[p].name)) {
+                if (cnt >= 0) {
                     if (cap % cells != 0) {
                         err = std::string("state blob: ") + names[i] + " / " + bc->parts[p].name + " card " + std::to_string(c) +
                               " (" + std::to_string(cap) + ") is not a whole number of rows over " +
                               std::to_string(cells) + " cells";
                         return false;
                     }
-                    bytes = cap / cells * n;
+                    bytes = cap / cells * cnt;
                 }
                 if (bytes > 0) {
                     emit(int32_t(i), int32_t(p), c, cap, bytes);
@@ -201,6 +225,27 @@ bool ctx_blob_adopt_check(const ctx_blob_head & head, const std::vector<ctx_blob
             return false;
         }
     }
+    // the draft travels or it does not: a draft-reserving engine refuses a blob carrying no draft
+    // KV (its restored draft would sit over zeroed rows); a blob with one into an engine without
+    // the class was refused above as unreserved
+    const auto & nm = ctx_class_names();
+    for (size_t i = 0; i < nm.size(); ++i) {
+        if (std::strcmp(nm[i], "draft KV (F16)") != 0) {
+            continue;
+        }
+        bool secs_have = false;
+        for (const auto & s : secs) {
+            secs_have = secs_have || s.cls == int32_t(i);
+        }
+        const bool engine_has = classes[i] != nullptr;
+        if (engine_has != secs_have) {
+            err = std::string("state blob: the draft ") +
+                  (engine_has ? "is reserved here but the blob carries no draft KV"
+                              : "travels in the blob but is not reserved here");
+            return false;
+        }
+        break;
+    }
     return true;
 }
 
@@ -209,73 +254,94 @@ bool ctx_blob_self_test(std::string & report) {
     const auto line   = [&](const char * name, bool ok, const std::string & detail = "") {
         report += std::string("state-blob-test: ") + name + ": " + (ok ? "PASS" : "FAIL") +
                   (detail.empty() ? "" : " (" + detail + ")") + "\n";
+        report += "\0"; // flush line by line: a crash leaves its trail (seen once: no trail, no cause)
+        fputs(report.c_str(), stdout);
+        fflush(stdout);
+        report.clear();
         failed += ok ? 0 : 1;
     };
 
-    // the part classifier over the real part names of state.cpp
+    // the dump-mode table over the real (class, part) names of state.cpp:140-260
     {
-        const bool ok = ctx_part_cell_linear("L10 K") && ctx_part_cell_linear("L10 V") &&
-                        ctx_part_cell_linear("K scales") && ctx_part_cell_linear("V scales") &&
-                        ctx_part_cell_linear("L7 keys") &&
-                        !ctx_part_cell_linear("L7 summaries") && !ctx_part_cell_linear("L1 PLE") &&
-                        !ctx_part_cell_linear("checkpoint 3") && !ctx_part_cell_linear("indexer k_proj copy") &&
-                        !ctx_part_cell_linear("K") && !ctx_part_cell_linear("select depth") &&
-                        !ctx_part_cell_linear("xK"); // "K" alone is a whole word only after a space
-        line("cell-linear part names", ok);
+        using M = ctx_part_mode;
+        const bool ok = ctx_part_dump_mode("target KV (K0)", "L10 K") == M::rows_n &&
+                        ctx_part_dump_mode("target KV (K0)", "L10 V") == M::rows_n &&
+                        ctx_part_dump_mode("target KV (K0)", "K scales") == M::rows_n &&
+                        ctx_part_dump_mode("draft KV (F16)", "L48 K") == M::rows_draft &&
+                        ctx_part_dump_mode("target index keys and summaries", "L7 keys") == M::rows_index &&
+                        ctx_part_dump_mode("target index keys (ME6)", "L7 keys") == M::rows_index &&
+                        ctx_part_dump_mode("draft index keys (ME6)", "L48 keys") == M::rows_draft &&
+                        ctx_part_dump_mode("draft index (SP2)", "L48 keys") == M::rows_draft &&
+                        ctx_part_dump_mode("draft index (SP2)", "L48 summaries") == M::whole &&
+                        ctx_part_dump_mode("draft index (SP2)", "indexer q_proj copy") == M::skip &&
+                        ctx_part_dump_mode("draft index (SP2)", "select depth") == M::whole &&
+                        ctx_part_dump_mode("target index keys and summaries", "L7 summaries") == M::whole &&
+                        ctx_part_dump_mode("GDN state", "L1 records") == M::whole &&
+                        ctx_part_dump_mode("target KV (K0)", "xK") == M::whole &&
+                        ctx_part_dump_mode("target KV (K0)", "K") == M::whole;
+        line("dump-mode table (rows by class, weights skip, tables whole)", ok);
     }
 
-    // a small engine: 4 cells; a 256-byte-per-cell K (4 x 256), a non-linear summaries table (40),
-    // an odd-celled part that must refuse the prefix rule (100 bytes over 4 cells is not whole)
-    const auto mk = [](const char * name, int64_t b0, int64_t b1 = 0) {
-        model::buffer_class bc;
-        bc.name    = name;
-        bc.parts.push_back(model::part{"L0 K", {b0, b1}});
-        bc.parts.push_back(model::part{"L0 summaries", {40, 0}});
-        return bc;
+    // a small engine at 4 cells: K0 (a 1024-byte K part and a 40-byte summaries table on card 0),
+    // an index class (512-byte keys, card 0), a draft KV (4 x 64 on both cards)
+    const auto mk3 = [](ctx_rows r, int64_t stb, std::vector<const model::buffer_class *> & cls_out,
+                        std::vector<ctx_blob_sec> & secs_out, int64_t & total) {
+        static model::buffer_class kv{"target KV (K0)", "", {}}; // outlives the plan: the caller keeps pointers
+        kv.parts.push_back(model::part{"L0 K", {4 * 256, 0}});
+        kv.parts.push_back(model::part{"L0 summaries", {40, 0}});
+        static model::buffer_class ix{"target index keys and summaries", "", {}};
+        ix.parts.push_back(model::part{"L0 keys", {4 * 128, 0}});
+        static model::buffer_class dk{"draft KV (F16)", "", {}};
+        dk.parts.push_back(model::part{"L48 K", {4 * 64, 4 * 64}});
+        cls_out = {&kv, &ix, nullptr, nullptr, nullptr, &dk, nullptr, nullptr};
+        std::string e;
+        return ctx_blob_plan(secs_out, total, cls_out, 4, r, stb, e);
     };
-    model::buffer_class odd;
-    odd.name = "odd";
-    odd.parts.push_back(model::part{"L0 V", 110, 0});
-
     std::vector<ctx_blob_sec> secs;
     int64_t                   total = 0, stb = 96;
     std::string               err;
     {
-        std::vector<const model::buffer_class *> cls{nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
-        const bool none      = ctx_blob_plan(secs, total, cls, 4, 1, 0, err) && secs.empty() && total >= 0;
-        const bool full      = ctx_blob_plan(secs, total, cls, 4, 1, stb, err) && secs.size() == 2 &&
-                       secs[0].cls == ctx_cls_state && secs[0].bytes == stb;
-        line("state-only plan and empty plan", none && full, err);
+        std::vector<const model::buffer_class *> none(8, nullptr);
+        const bool n0       = ctx_blob_plan(secs, total, none, 4, ctx_rows{1, 0, 0}, 0, err) && secs.empty();
+        const bool st_only  = ctx_blob_plan(secs, total, none, 4, ctx_rows{1, 0, 0}, stb, err) && secs.size() == 2 &&
+                              secs[0].cls == ctx_cls_state && secs[0].bytes == stb;
+        line("state-only plan and empty plan", n0 && st_only, err);
     }
     {
-        model::buffer_class kv = mk("target KV (K0)", 4 * 256);  // card 0
-        std::vector<const model::buffer_class *> cls{&kv, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
-        const bool pfx = ctx_blob_plan(secs, total, cls, 4, 3, stb, err);
-        int64_t kbytes = -1, sumbytes = -1;
+        std::vector<const model::buffer_class *> cls;
+        const bool pfx = mk3(ctx_rows{2, 3, 1}, stb, cls, secs, total);
+        int64_t kbytes = -1, sumbytes = -1, keys = -1, draft = -1;
         for (const auto & s : secs) {
-            if (s.cls == 0 && s.part == 0) {
-                kbytes = s.bytes; // 3 of 4 cells of a 1024-byte part
+            if (s.cls == 0 && s.part == 0 && s.card == 0) {
+                kbytes = s.bytes; // rows [0, n) of a 1024-byte K
             }
             if (s.cls == 0 && s.part == 1) {
                 sumbytes = s.bytes; // the summaries table travels whole
             }
+            if (s.cls == 1 && s.part == 0) {
+                keys = s.bytes; // rows [0, index_n)
+            }
+            if (s.cls == 5 && s.part == 0 && s.card == 1) {
+                draft = s.bytes; // rows [0, draft_n) on both cards
+            }
         }
-        const bool ok = pfx && kbytes == 3 * 256 && sumbytes == 40 &&
-                        total > ctx_blob_table_bytes(int32_t(secs.size()));
-        // offsets: increasing, aligned, inside the total
         bool shape = true;
         int64_t prev = ctx_blob_table_bytes(int32_t(secs.size()));
         for (const auto & s : secs) {
             shape = shape && s.offset >= prev && (s.offset & 63) == 0 && s.offset + s.bytes <= 1 << 30;
             prev = s.offset + s.bytes;
         }
-        line("prefix = cells-fraction, tables whole, offsets monotone", ok && shape && !err.empty() == false, err);
+        const bool ok = pfx && kbytes == 2 * 256 && sumbytes == 40 && keys == 128 && draft == 3 * 64 &&
+                        total > ctx_blob_table_bytes(int32_t(secs.size())) && shape && err.empty();
+        line("per-class rows: n / draft_n / index_n, tables whole, offsets monotone", ok, err);
 
-        // adopt round trip: write, read back, adopt-check against the same engine
+        // adopt round trip against the same engine
         std::vector<uint8_t> blob(size_t(total + 8192), 0);
         ctx_blob_head        h;
         h.cells = 4;
-        h.n     = 3;
+        h.n     = 2;
+        h.draft_n = 3;
+        h.index_n = 1;
         h.key   = 0xabcd;
         h.fmt   = int32_t(ctx_kv_fmt::resident_q8);
         h.state_bytes = stb;
@@ -284,28 +350,47 @@ bool ctx_blob_self_test(std::string & report) {
         ctx_blob_write(blob.data(), h, secs);
         ctx_blob_head  h2;
         std::vector<ctx_blob_sec> s2;
-        const bool rt = ctx_blob_read(blob.data(), total, h2, s2, err) && h2.n == 3 && h2.key == 0xabcd &&
-                        s2.size() == secs.size() && std::memcmp(s2.data(), secs.data(), sizeof(ctx_blob_sec) * s2.size()) == 0;
+        const bool rt = ctx_blob_read(blob.data(), total, h2, s2, err) && h2.n == 2 && h2.draft_n == 3 &&
+                        h2.key == 0xabcd && s2.size() == secs.size() &&
+                        std::memcmp(s2.data(), secs.data(), sizeof(ctx_blob_sec) * s2.size()) == 0;
         const bool ac = ctx_blob_adopt_check(h2, s2, cls, 4, ctx_kv_fmt::resident_q8, stb, err);
         const bool fmt_no = !ctx_blob_adopt_check(h2, s2, cls, 4, ctx_kv_fmt::resident_bf16, stb, err);
-        const bool cap_no = !ctx_blob_adopt_check(h2, s2, cls, 6, ctx_kv_fmt::resident_q8, stb, err); // cells moved
-        model::buffer_class kv6 = mk("target KV (K0)", 6 * 256);
-        std::vector<const model::buffer_class *> cls6{&kv6, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
-        const bool cap2 = !ctx_blob_adopt_check(h2, s2, cls6, 4, ctx_kv_fmt::resident_q8, stb, err); // part cap moved
-        line("write/read round trip; adopt accepts; fmt/cells/cap refuse", rt && ac && fmt_no && cap_no && cap2,
-             err);
+        const bool cap_no = !ctx_blob_adopt_check(h2, s2, cls, 6, ctx_kv_fmt::resident_q8, stb, err);
+        model::buffer_class kv6{"target KV (K0)", "", {}};
+        kv6.parts.push_back(model::part{"L0 K", {6 * 256, 0}});
+        kv6.parts.push_back(model::part{"L0 summaries", {40, 0}});
+        std::vector<const model::buffer_class *> cls6 = cls;
+        cls6[0] = &kv6;
+        const bool cap2 = !ctx_blob_adopt_check(h2, s2, cls6, 4, ctx_kv_fmt::resident_q8, stb, err);
+        // the draft's presence must match both ways
+        std::vector<const model::buffer_class *> nodraft = cls;
+        nodraft[5] = nullptr;
+        const bool draft_no = !ctx_blob_adopt_check(h2, s2, nodraft, 4, ctx_kv_fmt::resident_q8, stb, err);
+        std::vector<uint8_t> b2(size_t(4096), 0); // a cold blob (draft_n 0: no draft sections) into a draft engine
+        ctx_blob_head h3;
+        h3.cells = 4;
+        h3.n     = 2;
+        h3.fmt   = int32_t(ctx_kv_fmt::resident_q8);
+        h3.state_bytes = stb;
+        std::vector<ctx_blob_sec> s3;
+        int64_t t3 = 0;
+        const bool cold = ctx_blob_plan(s3, t3, cls, 4, ctx_rows{2, 0, 0}, stb, err);
+        ctx_blob_write(b2.data(), h3, s3);
+        const bool draft_missing = !ctx_blob_adopt_check(h3, s3, cls, 4, ctx_kv_fmt::resident_q8, stb, err);
+        line("round trip; adopt accepts; fmt/cells/cap/no-draft refuse",
+             rt && ac && fmt_no && cap_no && cap2 && draft_no && cold && draft_missing, err);
 
-        // refuse the non-whole prefix at plan time
-        const bool odd_ok = !ctx_blob_plan(secs, total, std::vector<const model::buffer_class *>{
-                                                           nullptr, nullptr, &odd, nullptr, nullptr, nullptr,
-                                                           nullptr},
-                                                       4, 3, 0, err); // odd "L0 V": 100 over 4 cells -> refuse
-        line("a cell-linear part with rows over no whole bytes refuses", odd_ok, err);
-
-        // n bounds
-        const bool nb = !ctx_blob_plan(secs, total, cls, 4, 0, stb, err) &&
-                        !ctx_blob_plan(secs, total, cls, 4, 5, stb, err);
-        line("n outside 1 .. cells refuses", nb);
+        // refuse a row part whose bytes do not divide into cells, and the row bounds
+        model::buffer_class odd{"target KV (K0)", "", {}};
+        odd.parts.push_back(model::part{"L0 V", {110, 0}}); // 110 over 4 cells is not whole rows
+        std::vector<const model::buffer_class *> ocls(8, nullptr);
+        ocls[0] = &odd;
+        const bool odd_no = !ctx_blob_plan(secs, total, ocls, 4, ctx_rows{3, 0, 0}, 0, err);
+        const bool nb = !ctx_blob_plan(secs, total, cls, 4, ctx_rows{0, 0, 0}, stb, err) &&
+                        !ctx_blob_plan(secs, total, cls, 4, ctx_rows{5, 0, 0}, stb, err) &&
+                        !ctx_blob_plan(secs, total, cls, 4, ctx_rows{2, 5, 0}, stb, err) &&
+                        !ctx_blob_plan(secs, total, cls, 4, ctx_rows{2, 0, -1}, stb, err);
+        line("a part over no whole rows refuses; rows bounds bite", odd_no && nb, err);
     }
 
     // header guards: bad magic, bad table
