@@ -697,6 +697,50 @@ fnfl_status fnfl_prefill_images(fnfl_engine *             engine,
     return st;
 }
 
+// P1 (<internal-notes> notes/02): the state blob for the server's prompt cache; the split
+// pipe (TTTS1) does not carry blobs, and a refused slot says why in err (fnfl.h's contract)
+int64_t fnfl_state_bytes(fnfl_engine * engine, int32_t slot, std::string & err) {
+    if (engine == nullptr || slot < 0 || slot >= engine->rt.n_slots()) {
+        err = "state bytes: no such slot";
+        return -1;
+    }
+    if (engine->split != nullptr) {
+        err = "state blob: the split pipe (TTTS1) does not carry blobs";
+        return -1;
+    }
+    return engine->rt.prefill_driver().state_bytes(engine->rt.test_target(slot), err);
+}
+
+fnfl_status fnfl_state_dump(fnfl_engine * engine, int32_t slot, void * dst, int64_t bytes, std::string & err) {
+    if (engine == nullptr || slot < 0 || slot >= engine->rt.n_slots() || dst == nullptr || bytes < 1) {
+        err = "state dump: no such slot or buffer";
+        return FNFL_BAD_REQUEST;
+    }
+    if (engine->split != nullptr) {
+        err = "state blob: the split pipe (TTTS1) does not carry blobs";
+        return FNFL_NOT_BUILT;
+    }
+    return engine->rt.prefill_driver().state_dump(engine->rt.test_target(slot),
+                                                  static_cast<uint8_t *>(dst), bytes, err)
+               ? FNFL_OK
+               : FNFL_ERROR;
+}
+
+fnfl_status fnfl_state_adopt(fnfl_engine * engine, int32_t slot, const void * src, int64_t bytes, std::string & err) {
+    if (engine == nullptr || slot < 0 || slot >= engine->rt.n_slots() || src == nullptr || bytes < 1) {
+        err = "state adopt: no such slot or blob";
+        return FNFL_BAD_REQUEST;
+    }
+    if (engine->split != nullptr) {
+        err = "state blob: the split pipe (TTTS1) does not carry blobs";
+        return FNFL_NOT_BUILT;
+    }
+    return engine->rt.prefill_driver().state_adopt(engine->rt.test_target(slot),
+                                                   static_cast<const uint8_t *>(src), bytes, err)
+               ? FNFL_OK
+               : FNFL_ERROR;
+}
+
 fnfl_status fnfl_step(fnfl_engine * engine, int32_t slot, fnfl_step_result & result) {
     result = fnfl_step_result();
     if (engine == nullptr) {

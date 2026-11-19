@@ -60,20 +60,29 @@ struct ctx_blob_sec {
 };
 
 // canonical class order (the dump walks state_class over these, in this order; absent classes are
-// skipped and their ids carry no sections); names verbatim from fn/model/state.cpp's reservations
+// skipped and their ids carry no sections); the order target::clear_slot's list walks (target.cpp
+// :963-1033), plus the draft index classes clear_slot leaves to the draft's own life. ME1's tier
+// classes are never in the list: a tier-backed slot is refused before any plan is built.
 const std::vector<const char *> & ctx_class_names();
 
-// true when a part holds rows of a fixed width and so dumps rows [0, n): the KV parts ("... K",
-// "... V", "K scales", "V scales") and the index keys parts ("... keys")
-bool ctx_part_cell_linear(const std::string & name);
+// how a part dumps, by (class, part) name (state.cpp:140-260 names the parts): rows of a cell-
+// linear part follow one of the slot's three counters; state tables dump whole; a weight copy
+// (the draft indexer's GGUF copies) belongs to the load, never to a prompt.
+enum class ctx_part_mode { skip, whole, rows_n, rows_draft, rows_index };
+ctx_part_mode ctx_part_dump_mode(const std::string & cls, const std::string & part);
+
+// the slot's three counters a plan reads (ledger's n, the draft's and the index's positions)
+struct ctx_rows {
+    int64_t n = 0, draft_n = 0, index_n = 0;
+};
 
 // build the section plan and the blob's total size. classes[i] is ctx_class_names()[i]'s reserved
 // class plan (nullptr: absent). n: 1..cells. state_bytes: model::checkpoint_bytes at dump.
 // Fails when n is out of range, a cell-linear part's capacity is not a multiple of cells, or a
-// class plan is present but empty on both cards.
+// class plan is present but empty on both cards, or a mode's counter is outside 0 .. cells.
 bool ctx_blob_plan(std::vector<ctx_blob_sec> & secs, int64_t & total,
-                   const std::vector<const model::buffer_class *> & classes, int64_t cells, int64_t n,
-                   int64_t state_bytes, std::string & err);
+                   const std::vector<const model::buffer_class *> & classes, int64_t cells,
+                   const ctx_rows & rows, int64_t state_bytes, std::string & err);
 
 // header + table at dst (dst's own bytes; payload regions untouched), then the read-back helpers.
 // read_head validates magic/version and the table's shape: offsets increasing, aligned, sections

@@ -61,7 +61,7 @@ int main(int argc, char ** argv) {
         }
     }
     fprintf(stderr,
-            "usage: fnfl-safety safety-test [all|CASES] | pipe-test | link-test leader|follower [--addr IP] "
+            "usage: fnfl-safety safety-test [all|CASES] | pipe-test | state-blob-test | link-test leader|follower [--addr IP] "
             "[--port P] [--timeout S] [--cases LIST] [--stream N >= 1000]\n");
     return 2;
 }
