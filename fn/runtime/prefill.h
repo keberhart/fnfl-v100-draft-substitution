@@ -563,7 +563,13 @@ class prefiller {
     // restored) runs on state the server carried back
     int64_t state_bytes(target & t, std::string & err);
     bool    state_dump(target & t, uint8_t * dst, int64_t bytes, std::string & err);
-    bool    state_adopt(target & t, const uint8_t * blob, int64_t bytes, std::string & err);
+    // P1c: the tokens the blob's rows stand for travel beside it (the blob carries only their key).
+    // adopt verifies that key BEFORE it touches the slot, and n_adopted comes back so the engine can
+    // publish the depth as the slot's held prefix (engine::state_adopt) - without that publication the
+    // depth is unusable: prefill's guard reads `held` from the slot, so every PC1 return died at
+    // `n_reuse > held` (w161-micro, run 20261120-124217).
+    bool    state_adopt(target & t, const uint8_t * blob, int64_t bytes, const std::vector<int32_t> & tokens,
+                        int64_t & n_adopted, std::string & err);
 
 };
 

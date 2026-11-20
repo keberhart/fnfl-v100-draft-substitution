@@ -441,7 +441,12 @@ int32_t     fnfl_read_begin_images(fnfl_engine *             engine,
 // resets an idle slot, uploads the blob's rows, stores the checkpoint's bytes into a book entry
 // and records it at the blob's n, so the next fnfl_prefill / fnfl_read_begin with n_reuse equal to
 // that n restores through the ordinary path (the w158-proven one) - the tokens themselves are not
-// part of the blob, only their prompt_key travels beside the state
+// part of the blob, only their prompt_key travels beside the state.
+// P1c: those tokens travel beside the blob too (pfx, its first n of them at least). adopt checks
+// their key before it touches the slot and then publishes the depth as the tokens the slot holds,
+// which is what makes that n_reuse legal at the guard: a depth the slot does not speak for is a
+// depth it cannot resume from (engine::state_adopt, w161-micro)
 int64_t     fnfl_state_bytes(fnfl_engine * engine, int32_t slot, std::string & err);
 fnfl_status fnfl_state_dump(fnfl_engine * engine, int32_t slot, void * dst, int64_t bytes, std::string & err);
-fnfl_status fnfl_state_adopt(fnfl_engine * engine, int32_t slot, const void * src, int64_t bytes, std::string & err);
+fnfl_status fnfl_state_adopt(fnfl_engine * engine, int32_t slot, const void * src, int64_t bytes,
+                             const int32_t * pfx, int64_t n_pfx, std::string & err);

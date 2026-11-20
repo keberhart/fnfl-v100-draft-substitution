@@ -494,14 +494,25 @@ private:
         if (pick == fnfl_pc.size()) {
             return;
         }
-        std::string err;
+        std::string       err;
+        const llama_tokens & pfx = fnfl_pc[pick].tokens; // the tokens the blob's rows stand for
         if (fnfl_state_adopt(engine, slot.id, fnfl_pc[pick].blob.data(), (int64_t) fnfl_pc[pick].blob.size(),
-                              err) != FNFL_OK) {
+                              pfx.data(), (int64_t) pfx.size(), err) != FNFL_OK) {
             SRV_INF("fnfl-pc (slot %d): adopting %zu tokens failed (%s); full prefill follows\n", slot.id,
                     fnfl_pc[pick].tokens.size(), err.c_str());
             return;
         }
         fnfl_pc[pick].t_last = ggml_time_us();
+        // P1c: the engine's side of an adopt is only half of it. Everything the launch computes from
+        // here - n_past, fnfl_truncate, prompt_keep_first, BG1's splice and SV1's state check - reads
+        // slot.prompt.tokens, so the server's view has to become the adopted prefix or it keeps
+        // arithmetic for the conversation the slot was serving when this task arrived (w161-micro,
+        // run 20261120-124217: the marker fired, then the prefill came in with the few tokens the two
+        // conversations shared and the engine refused it). The answers go with the prompt they answered
+        // (prompt_clear's pairing is the precedent): BG1 has nothing to splice here, exactly as before.
+        slot.prompt.tokens = server_tokens(pfx);
+        slot.answers.clear();
+        slot.tu_prefix     = (int32_t) pfx.size(); // computed at launch from the prompt this replaced
         SRV_INF("fnfl-pc (slot %d): adopted %zu of %zu task tokens; the engine resumes from there\n", slot.id,
                 fnfl_pc[pick].tokens.size(), task_tokens.size());
     }

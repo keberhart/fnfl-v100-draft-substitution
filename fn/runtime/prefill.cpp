@@ -2266,8 +2266,10 @@ bool prefiller::state_dump(target & t, uint8_t * dst, int64_t bytes, std::string
     return true;
 }
 
-bool prefiller::state_adopt(target & t, const uint8_t * blob, int64_t bytes, std::string & err) {
+bool prefiller::state_adopt(target & t, const uint8_t * blob, int64_t bytes, const std::vector<int32_t> & tokens,
+                            int64_t & n_adopted, std::string & err) {
     err.clear();
+    n_adopted = 0;
     if (busy_[0] >= 0 || busy_[1] >= 0) {
         return fail(err, "state adopt: a chunk is in progress (the slot is not idle)");
     }
@@ -2289,6 +2291,20 @@ bool prefiller::state_adopt(target & t, const uint8_t * blob, int64_t bytes, std
     }
     if (h.gdn_steps < 0 || h.gdn_steps > fn::round::gdn_max_steps) {
         return fail(err, "state adopt: GDN steps " + std::to_string(h.gdn_steps) + " outside 0 .. 5");
+    }
+    // The prefix the blob's rows stand for, verified BEFORE anything is touched: adopting a blob
+    // against the wrong prompt would overwrite the live KV and then have begin() drop the book entry
+    // on its key check, leaving a slot whose ledger speaks for tokens its state never saw. The key is
+    // the same function the book records with (target::prompt_key), so passing here is exactly what
+    // makes begin()'s restore match; failing here costs the slot nothing.
+    if (tokens.empty() || static_cast<int64_t>(tokens.size()) < h.n) {
+        return fail(err, "state adopt: " + std::to_string(tokens.size()) + " prefix tokens for a blob of " +
+                             std::to_string(h.n));
+    }
+    const uint64_t pfx_key = t.prompt_key(tokens.data(), h.n);
+    if (pfx_key != h.key) {
+        return fail(err, "state adopt: the prefix's key " + std::to_string(pfx_key) +
+                             " is not the blob's " + std::to_string(h.key) + " at " + std::to_string(h.n));
     }
     const int32_t owner = t.slot_index();
     // the adopt owns the replacement: book and slot go empty first, so any later failure is only a
@@ -2334,6 +2350,7 @@ bool prefiller::state_adopt(target & t, const uint8_t * blob, int64_t bytes, std
     ck_gdn_steps_[e]  = h.gdn_steps;
     adopted_index_[e] = h.index_n; // applied and cleared by the begin that restores this entry
     book_.record(e, h.n, h.key, owner);
+    n_adopted = h.n; // the depth the engine now holds; engine::state_adopt publishes it to the slot
     return true;
 }
 
