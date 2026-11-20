@@ -442,6 +442,13 @@ private:
         }
         fnfl_pc_entry e;
         e.blob.resize((size_t) bytes);
+        // timed because what PC1 now asks of the dump is a money question: the state of a 200k-token
+        // conversation is ~4.4 GiB crossing the bus, and w162-p1c could not say what that costs - the
+        // only numbers on hand were whole-turn walls, which were not comparable (one arm stopped at
+        // eos, the other at the token cap), and that is how a transfer cost I had no right to claim
+        // got written down and taken back again (record 9d305ed). So the dump reports its own time,
+        // beside the byte count that produced it.
+        const int64_t t_dump0 = ggml_time_us();
         if (fnfl_state_dump(engine, slot.id, e.blob.data(), bytes, err) != FNFL_OK) {
             SRV_INF("fnfl-pc (%s, slot %d): dump failed (%s)\n", why, slot.id, err.c_str());
             return;
@@ -460,8 +467,9 @@ private:
         }
         fnfl_pc_bytes += bytes;
         fnfl_pc.push_back(std::move(e));
-        SRV_INF("fnfl-pc (%s, slot %d): kept %zu tokens (%lld bytes), %zu entries, %lld MiB\n", why, slot.id,
-                tokens.size(), (long long) bytes, fnfl_pc.size(), (long long) (fnfl_pc_bytes / (1024 * 1024)));
+        SRV_INF("fnfl-pc (%s, slot %d): kept %zu tokens (%lld bytes), %zu entries, %lld MiB, dump %.1f ms\n",
+                why, slot.id, tokens.size(), (long long) bytes, fnfl_pc.size(),
+                (long long) (fnfl_pc_bytes / (1024 * 1024)), (ggml_time_us() - t_dump0) / 1000.0);
         fnfl_pc_evict(why);
     }
 
@@ -496,6 +504,7 @@ private:
         }
         std::string       err;
         const llama_tokens & pfx = fnfl_pc[pick].tokens; // the tokens the blob's rows stand for
+        const int64_t          t_adopt0 = ggml_time_us(); // the same money question, other direction
         if (fnfl_state_adopt(engine, slot.id, fnfl_pc[pick].blob.data(), (int64_t) fnfl_pc[pick].blob.size(),
                               pfx.data(), (int64_t) pfx.size(), err) != FNFL_OK) {
             SRV_INF("fnfl-pc (slot %d): adopting %zu tokens failed (%s); full prefill follows\n", slot.id,
@@ -513,8 +522,9 @@ private:
         slot.prompt.tokens = server_tokens(pfx);
         slot.answers.clear();
         slot.tu_prefix     = (int32_t) pfx.size(); // computed at launch from the prompt this replaced
-        SRV_INF("fnfl-pc (slot %d): adopted %zu of %zu task tokens; the engine resumes from there\n", slot.id,
-                fnfl_pc[pick].tokens.size(), task_tokens.size());
+        SRV_INF("fnfl-pc (slot %d): adopted %zu of %zu task tokens in %.1f ms (%lld MiB uploaded); "
+                "the engine resumes from there\n", slot.id, fnfl_pc[pick].tokens.size(), task_tokens.size(),
+                (ggml_time_us() - t_adopt0) / 1000.0, (long long) (fnfl_pc[pick].blob.size() / (1024 * 1024)));
     }
 
     mutable std::mutex tu_props_mutex;
