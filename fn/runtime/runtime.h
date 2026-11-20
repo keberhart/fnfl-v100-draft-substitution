@@ -312,6 +312,12 @@ class engine {
     // draft steps and catch-ups; every other slot's step runs alone. res[k] is slots[k]'s (step's outputs and status)
     void step_joint(const int32_t * slots, int32_t n, joint_step_out * res);
     run_status truncate(int32_t slot, int32_t n_keep);
+    // P1c (<internal-notes> §9c): adopt a state blob AND publish its depth as the tokens the slot
+    // holds (`!valid` + keep), which is the slot's own vocabulary for "resume me from here". P1b
+    // installed the state but published nothing, so the depth was unusable: every PC1 return was
+    // refused at prefill's `n_reuse > held` guard (w161-micro, run 20261120-124217). tokens: the rows
+    // the blob stands for, verified against the blob's key before the slot is touched.
+    run_status state_adopt(int32_t slot, const void * blob, int64_t bytes, const std::vector<int32_t> & tokens);
     // TTTS1: the split's truncate agreement. in_place: the slot's state matches its ledger (the cut kept it; false:
     // the next prefill restores a checkpoint or re-prefills). to_restore: an in-place slot restores at the next
     // prefill instead (its other box could not keep it), holding the same tokens

@@ -726,19 +726,25 @@ fnfl_status fnfl_state_dump(fnfl_engine * engine, int32_t slot, void * dst, int6
                : FNFL_ERROR;
 }
 
-fnfl_status fnfl_state_adopt(fnfl_engine * engine, int32_t slot, const void * src, int64_t bytes, std::string & err) {
-    if (engine == nullptr || slot < 0 || slot >= engine->rt.n_slots() || src == nullptr || bytes < 1) {
-        err = "state adopt: no such slot or blob";
+fnfl_status fnfl_state_adopt(fnfl_engine * engine, int32_t slot, const void * src, int64_t bytes,
+                             const int32_t * pfx, int64_t n_pfx, std::string & err) {
+    if (engine == nullptr || slot < 0 || slot >= engine->rt.n_slots() || src == nullptr || bytes < 1 ||
+        pfx == nullptr || n_pfx < 1) {
+        err = "state adopt: no such slot, blob or prefix";
         return FNFL_BAD_REQUEST;
     }
     if (engine->split != nullptr) {
         err = "state blob: the split pipe (TTTS1) does not carry blobs";
         return FNFL_NOT_BUILT;
     }
-    return engine->rt.prefill_driver().state_adopt(engine->rt.test_target(slot),
-                                                   static_cast<const uint8_t *>(src), bytes, err)
-               ? FNFL_OK
-               : FNFL_ERROR;
+    // the engine (not the prefiller) takes the call: adopting is also telling the slot what depth it
+    // now holds, and that lives with the slot (engine::state_adopt)
+    const fnfl_status st =
+        to_status(engine->rt.state_adopt(slot, src, bytes, std::vector<int32_t>(pfx, pfx + n_pfx)));
+    if (st != FNFL_OK) {
+        err = engine->rt.error();
+    }
+    return st;
 }
 
 fnfl_status fnfl_step(fnfl_engine * engine, int32_t slot, fnfl_step_result & result) {
