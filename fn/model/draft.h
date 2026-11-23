@@ -43,6 +43,7 @@ struct draft_card {
     draft_weights w;
     const uint8_t * head_w = nullptr;   // the draft head copy: 32,768 Q5_K rows, DP2's packed layout
     bool                head_q8     = false;     // TTTS2: its rows Q8_0 (UD-Q4_K_XL's output.weight)
+    bool                head_q6     = false;     // IQ3E: its rows Q6_K (a warabii-line file's output.weight)
     const int32_t * head_ids = nullptr; // their global IDs
     uint16_t * k_cache = nullptr;       // F16 [max_cells][256] (layer 48's KV head of this card)
     uint16_t * v_cache = nullptr;
