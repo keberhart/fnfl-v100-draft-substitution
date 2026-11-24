@@ -60,6 +60,20 @@
     X(q5_1, q8_0, 0) /* 43 layers */                                                                                   \
     X(q8_0, q8_0, 2) /* layers 2,4,30,46,47 (the deployed list's draft entry, at B = 5 too) */
 
+// IQ3E (w168c): the warabii-line prod file (models/Qwen3.8-Flash-Next/IQ3E-Q8D-MTP-no-blk48.gguf with the all-Q8_0
+// MTP companion): routed gate/up IQ2_S with down IQ4_NL (layer 2: IQ3_S), the shared expert Q8_0 (gate, up and down)
+// in every layer - the file's format census, one entry a distinct triple/pair. A per-file list like ME1's: the
+// deployed lists, the bodies' written-out pair switches and the bench's walks stay the deployed model's. The draft
+// layer 48 resolves through the Q8_0 draft's profile entries (its companion rows are all Q8_0). The IQ2 triples run
+// the per-instance kernels under map 0 only: the IQ2 body's pair switch stays the deployed model's ten pairs (a
+// refusal names the maps it defers to); the IQ3 triple takes the family's generated pair switch, as the Q4
+// candidate's do, and keeps the body maps.
+#define FN_EXPERTS_IQ3E_GATE_UP_INSTANCES(X)                                                                           \
+    X(iq2_s, q8_0, q8_0, 0) /* layers 0-47 except 2 */                                                                 \
+    X(iq3_s, q8_0, q8_0, 2) /* layer 2 */
+
+#define FN_EXPERTS_IQ3E_DOWN_INSTANCES(X) X(iq4_nl, q8_0, 0) /* layers 0-47 */
+
 // ME7: the Q2 draft's routed pairs (work/ME7's splice of Strata-V100 69713b61's Q2_0 experts into our MTP draft): Q2_0
 // gate/up and down with the draft's shared expert in Q8_0, as the Q8 draft's. Opt-in (the draft file's formats choose
 // it, fn/loader); the draft runs B <= 4. First layer: the draft's

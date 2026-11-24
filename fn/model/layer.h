@@ -112,7 +112,8 @@ struct layer_weights {
 
 // the weights of a target layer on a card, from the loaded model; false (err set) when a tensor is missing or its
 // format is not one the step runs
-bool resolve_weights(const model & m, int32_t layer, int32_t card, layer_weights & out, std::string & err);
+// IQ3E (w168c): m is mutable for one field - the profiles' map hint (model::expert_map_hint), set once per layer
+bool resolve_weights(model & m, int32_t layer, int32_t card, layer_weights & out, std::string & err);
 
 // Repacks a target layer's dense weights on both cards in place into DP2's layout (fn::dense::pack: the same bytes,
 // permuted; BF16 is unchanged), and the shared expert's down into the experts' layout (fn::experts::pack_down, EX2),
