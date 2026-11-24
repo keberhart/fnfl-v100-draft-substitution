@@ -47,6 +47,14 @@ struct expert_profile {
     const char * name;
     gu_list      gu;
     dn_list      dn;
+    // IQ3E (w168c): the gate/up mapping the profile's files run (-1: the deployed default, map 3): the file's
+    // (Q8_0, Q8_0) shared pair joins no body pair switch (map_hint = 0: the SP2 per-instance statics at every B,
+    // each a combination of production-proven pieces; map 1's paired machinery is bench-proven only, 2 and 3 refuse).
+    // body_pairs says whether the profile's triples feed the family body switches (family_pairs): a profile whose
+    // pairs live only in the static kernels and the U form sets 0, so the IQ bodies' written-out pair lists - and
+    // pairs_are's contract with them - stay exactly the deployed model's (TTTS3's SASS note)
+    int32_t map_hint;
+    int32_t body_pairs = 1;
 };
 
 namespace profile_src {
@@ -56,6 +64,8 @@ inline constexpr gu_inst deployed_gu[] = { FN_EXPERTS_GATE_UP_INSTANCES(FN_EXPER
 inline constexpr dn_inst deployed_dn[] = { FN_EXPERTS_DOWN_INSTANCES(FN_EXPERTS_PROFILE_DN) };
 inline constexpr gu_inst q4_gu[]       = { FN_EXPERTS_Q4_GATE_UP_INSTANCES(FN_EXPERTS_PROFILE_GU) };
 inline constexpr dn_inst q4_dn[]       = { FN_EXPERTS_Q4_DOWN_INSTANCES(FN_EXPERTS_PROFILE_DN) };
+inline constexpr gu_inst iq3e_gu[]     = { FN_EXPERTS_IQ3E_GATE_UP_INSTANCES(FN_EXPERTS_PROFILE_GU) };
+inline constexpr dn_inst iq3e_dn[]     = { FN_EXPERTS_IQ3E_DOWN_INSTANCES(FN_EXPERTS_PROFILE_DN) };
 inline constexpr gu_inst q2d_gu[]      = { FN_EXPERTS_DRAFT_Q2_GATE_UP_INSTANCES(FN_EXPERTS_PROFILE_GU) };
 inline constexpr dn_inst q2d_dn[]      = { FN_EXPERTS_DRAFT_Q2_DOWN_INSTANCES(FN_EXPERTS_PROFILE_DN) };
 #undef FN_EXPERTS_PROFILE_GU
@@ -90,13 +100,24 @@ inline constexpr expert_profile expert_profiles[] = {
     { "UD-Q4_K_XL", profile_src::gu_of(profile_src::q4_gu,       -1), profile_src::dn_of(profile_src::q4_dn,       -1) },
     { "Q8_0 draft", profile_src::gu_of(profile_src::deployed_gu, 1),  profile_src::dn_of(profile_src::deployed_dn, 1)  },
     { "Q2_0 draft", profile_src::gu_of(profile_src::q2d_gu,      -1), profile_src::dn_of(profile_src::q2d_dn,      -1) },
+    { "IQ3E-Q8D",   profile_src::gu_of(profile_src::iq3e_gu,     -1), profile_src::dn_of(profile_src::iq3e_dn,     -1), -1, 1 },
 };
 inline constexpr int32_t n_expert_profiles = int32_t(sizeof(expert_profiles) / sizeof(expert_profiles[0]));
 static_assert(expert_profiles[0].gu.n + expert_profiles[2].gu.n == n_gate_up_inst &&
                   expert_profiles[0].dn.n + expert_profiles[2].dn.n == n_down_inst &&
                   expert_profiles[1].gu.n == n_q4_gate_up_inst && expert_profiles[1].dn.n == n_q4_down_inst &&
-                  expert_profiles[3].gu.n == n_draft_q2_gate_up_inst && expert_profiles[3].dn.n == n_draft_q2_down_inst,
+                  expert_profiles[3].gu.n == n_draft_q2_gate_up_inst && expert_profiles[3].dn.n == n_draft_q2_down_inst &&
+                  expert_profiles[4].gu.n == n_iq3e_gate_up_inst && expert_profiles[4].dn.n == n_iq3e_down_inst,
               "the profiles hold every listed instance");
+
+// a launch's gate/up mapping: the profile's hint when it names one (IQ3E: map 1, experts_inst.h's note), else the
+// caller's (the deployed profiles carry -1: the serving default and target::set_expert_map's choice stand)
+constexpr int32_t profile_map_hint(int32_t profile, int32_t caller_map) {
+    if (profile < 0 || profile >= n_expert_profiles) {
+        return caller_map;
+    }
+    return expert_profiles[profile].map_hint >= 0 ? expert_profiles[profile].map_hint : caller_map;
+}
 
 constexpr bool profile_has_gu(const expert_profile & p, fmt f, fn::dense::fmt g, fn::dense::fmt u) {
     for (int32_t i = 0; i < p.gu.n; ++i) {
@@ -184,6 +205,9 @@ template <fmt... Fs> constexpr gu_pairs family_pairs() {
     gu_pairs  p;
     const fmt fs[] = { Fs... };
     for (int32_t i = 0; i < n_expert_profiles; ++i) {
+        if (expert_profiles[i].body_pairs == 0) {
+            continue; // IQ3E (w168c): its triples run the static kernels and map 1's U form, never a body pair switch
+        }
         const gu_list & l = expert_profiles[i].gu;
         for (int32_t k = 0; k < l.n; ++k) {
             bool mine = false, seen = false;
