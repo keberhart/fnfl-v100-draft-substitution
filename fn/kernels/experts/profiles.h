@@ -100,7 +100,7 @@ inline constexpr expert_profile expert_profiles[] = {
     { "UD-Q4_K_XL", profile_src::gu_of(profile_src::q4_gu,       -1), profile_src::dn_of(profile_src::q4_dn,       -1) },
     { "Q8_0 draft", profile_src::gu_of(profile_src::deployed_gu, 1),  profile_src::dn_of(profile_src::deployed_dn, 1)  },
     { "Q2_0 draft", profile_src::gu_of(profile_src::q2d_gu,      -1), profile_src::dn_of(profile_src::q2d_dn,      -1) },
-    { "IQ3E-Q8D",   profile_src::gu_of(profile_src::iq3e_gu,     -1), profile_src::dn_of(profile_src::iq3e_dn,     -1), -1, 1 },
+    { "IQ3E-Q8D",   profile_src::gu_of(profile_src::iq3e_gu,     -1), profile_src::dn_of(profile_src::iq3e_dn,     -1),  0, 1 }, // w170: map_hint 0 (the entry comment; -1 was the list lookup's sentinel leaking into the hint field - the file then ran map 3, the cache priming's gate_up was refused, and every ladder arm died at layer 0)
 };
 inline constexpr int32_t n_expert_profiles = int32_t(sizeof(expert_profiles) / sizeof(expert_profiles[0]));
 static_assert(expert_profiles[0].gu.n + expert_profiles[2].gu.n == n_gate_up_inst &&
