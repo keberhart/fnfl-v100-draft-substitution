@@ -245,6 +245,8 @@ int  fnfl_joint_kl_on(const fnfl_target_args &          a,
 // grids), the weights kept; true when the model's KV format is now kv_q8's
 bool fnfl_lay_out(fn::model::model & m, int32_t cells, int32_t slots, bool kv_q8);
 int fnfl_joint_kl(const fnfl_target_args & a);
+// PPL arm (SPEC-ple-q8-patch.md 6): forced teacher-forced pass, FP64 cross-entropy, exp(-mean) = PPL
+int fnfl_ppl(const fnfl_target_args & a);
 // rollback-test's state hashes (SR1), for spec's replay check: on both cards every GDN layer's state and convolution
 // history (logical version 0), the PLE history, K and V of cells < N, the index keys of cells < N and the summaries of
 // blocks < N / 4, in that order; false on a failed read or a committed slot that is not the ledger's

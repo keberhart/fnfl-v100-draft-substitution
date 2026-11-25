@@ -636,6 +636,7 @@ add_library(fnfl-drive-checks OBJECT
     runtime/slots_gpu_test.cpp
     runtime/rollback_mu1_test.cpp
     runtime/joint_kl.cpp
+    runtime/ppl.cpp
     runtime/state_test.h
     runtime/draft_cmds.cpp
     runtime/target_cmds.cpp

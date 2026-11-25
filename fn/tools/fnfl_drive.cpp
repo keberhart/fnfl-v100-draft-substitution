@@ -149,6 +149,10 @@
 //        fnfl-drive rollback-test IDS OUT [real|dry|retain]   (SR1: scripted commits and truncates over 512 reference tokens on the real
 //            model, against a clean replay)
 //            FMS2 item 7: rollback-test IDS OUT mu1 --joint-kl DEEP runs joint-kl after mu1's PASS on its model
+//        fnfl-drive ppl IDS OUT [real|dry] [--model GGUF] [--draft GGUF]   (PPL arm: one forced teacher-forced pass over IDS
+//            (B cycling 1..4), FP64 logsumexp cross-entropy at every position over both cards' logits shards,
+//            PPL = exp(-mean logp); dry: zero weights, PPL = the vocabulary (the plumbing self-check). Writes
+//            OUT/ppl.json and OUT/ppl.tsv; no sampler, no draft use)
 //        fnfl-drive joint-kl DEEP OUT [real|dry]   (FMS2 item 7: KL(lone || joint) of four lanes, 16-bit joint X-A /
 //            X-F, against the lone BF16-KV yardstick; one load, or model-dry's zero weights)
 //        TTTS3: --model GGUF (the target's first shard, default IQ3_XXS) on rollback-test, joint-kl (after the mode)
@@ -1411,6 +1415,38 @@ int main(int argc, char ** argv) {
             return 2;
         }
         return fnfl_rollback_test(a);
+    }
+    if (argc >= 2 && strcmp(argv[1], "ppl") == 0) {
+        // PPL arm (SPEC-ple-q8-patch.md 6): IDS OUT [real|dry] [--model GGUF] and the DR1 draft
+        // flags (draft_flags): --draft-model GGUF --draft-attention dense|sparse --draft-subset FILE
+        if (argc < 4) {
+            fprintf(stderr, "ppl: IDS OUT [real|dry] [--model GGUF] [--draft-model GGUF] "
+                            "[--draft-attention V] [--draft-subset FILE]\n");
+            return 2;
+        }
+        fnfl_target_args a;
+        a.ple_table = ple_table;
+        a.ids     = argv[2];
+        a.out_dir = argv[3];
+        a.mode    = "real";
+        int from = 4;
+        if (strcmp(argv[4], "real") == 0 || strcmp(argv[4], "dry") == 0) {
+            a.mode = argv[4];
+            from = 5;
+        }
+        std::vector<std::string> rest;
+        if (!draft_flags(argc, argv, from, a, rest)) {
+            return 2;
+        }
+        for (size_t i = 0; i < rest.size(); ++i) {
+            if (rest[i] == "--model" && i + 1 < rest.size()) {
+                a.model_path = rest[++i];
+                continue;
+            }
+            fprintf(stderr, "ppl: unknown argument %s\n", rest[i].c_str());
+            return 2;
+        }
+        return fnfl_ppl(a);
     }
     if (argc >= 2 && strcmp(argv[1], "joint-kl") == 0) {
         // TTTS3: --model GGUF, the target's first shard (UD-Q4_K_XL), after the mode
