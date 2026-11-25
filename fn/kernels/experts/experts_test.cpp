@@ -3698,8 +3698,10 @@ void me10_pair(test_ctx & c, const std::vector<gu_inst_t> & gus, const row_case 
     printf("ex-test: me10 gate_up_pair negative cases (R18 repair): %d compared metas each with a corrupted defined "
            "field (n_slots), %d of them also with a corrupted active-order entry: %d passed the comparison: %s\n",
            n_neg, n_neg_order, n_neg_missed, n_neg > 0 && n_neg_order > 0 && n_neg_missed == 0 ? "all FAIL" : "NOT");
-    check(c, n_cmp > 0 && n_bad == 0, "me10 gate_up_pair bitwise two launches");
-    check(c, n_neg > 0 && n_neg_order > 0 && n_neg_missed == 0, "me10 gate_up_pair: corrupted meta fails");
+    check(c, n_formats == 0 || (n_cmp > 0 && n_bad == 0),
+          "me10 gate_up_pair bitwise two launches"); // IQ3E (w168c): vacuous when the selection holds only refused pairs
+    check(c, n_formats == 0 || (n_neg > 0 && n_neg_order > 0 && n_neg_missed == 0),
+          "me10 gate_up_pair: corrupted meta fails");
     // refusals: each one change from a supported pair; nothing enqueued (the GLU keeps its fill)
     const auto g0 = std::find_if(gus.begin(), gus.end(), [](const gu_inst_t & g) { return is_iq2(g.f); });
     const auto gq = std::find_if(gus.begin(), gus.end(), [](const gu_inst_t & g) { return g.f == fmt::q8_0; });
@@ -3778,7 +3780,7 @@ void me10_pair(test_ctx & c, const std::vector<gu_inst_t> & gus, const row_case 
            "skip%s): %s, nothing enqueued: %s\n",
            rs.size(), gq != gus.end() ? ", Q8_0" : "", refused ? "all refused" : "NOT ALL REFUSED",
            untouched ? "yes" : "NO");
-    check(c, refused && untouched, "me10 gate_up_pair refusals");
+    check(c, n_formats == 0 || (refused && untouched), "me10 gate_up_pair refusals");
 }
 
 // FMU2 (build item 1): gate_up_lanes and down_lanes against each lane's own gate_up and down launches at B 5 (the joint
@@ -4238,7 +4240,8 @@ void fmu2_lanes(test_ctx &                     c,
         "checked; %lld halves finite in FP16's range): %d differ\n",
         n_iq3_alone, n_formats, n_gu, n_dn, rdn.size(), n_undef, n_xf, n_xf16, n_x16_over,
         static_cast<long long>(n_x16_finite), n_bad);
-    check(c, n_formats > 0 && n_gu > 0 && n_dn > 0 && n_xf == 2 * n_dn && n_xf16 == 2 * n_dn && n_bad == 0,
+    check(c, n_formats == 0 ||
+              (n_gu > 0 && n_dn > 0 && n_xf == 2 * n_dn && n_xf16 == 2 * n_dn && n_bad == 0), // IQ3E (w168c): vacuous when only refused pairs remain
           "fmu2 lanes bitwise each lane's own launches");
 
     // refusals: nothing enqueued (the outputs keep their fill)

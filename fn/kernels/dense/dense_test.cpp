@@ -1093,9 +1093,12 @@ int fnfl_dp_test(int device, uint32_t rows_mask, const char * mode) {
     cases.push_back({"shexp down Q2_0 unscaled", 320, {plain("down", fmt::q2_0, 2560)}});
     if (san) {
         cases.push_back({"vocabulary Q5_K (8,192 rows)", 2560, {plain("vocab", fmt::q5_k, 8192)}});
+        cases.push_back({"vocabulary Q6_K (8,192 rows)", 2560, {plain("vocab", fmt::q6_k, 8192)}});
     }
     if (full) {
         cases.push_back({"vocabulary Q5_K", 2560, {plain("vocab", fmt::q5_k, 124160)}});
+        cases.push_back({"vocabulary Q6_K", 2560, {plain("vocab", fmt::q6_k, 124160)}});
+        cases.push_back({"vocabulary Q8_0", 2560, {plain("vocab", fmt::q8_0, 124160)}});
     }
     // the router at its real shape with the epilogue: realistic logits, split and unsplit, exact ties (rows repeating
     // every 128, so equal logits meet at the 10th place), a NaN logit (every p sanitized: all 512 tied) and zero
