@@ -9,7 +9,10 @@
 #include <cuda_runtime.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 
 namespace fn::hc {
 namespace {
@@ -3045,6 +3048,25 @@ bool head_up2_q8(int32_t rows, const up2_q8_args & a, void * stream) {
     }
 }
 
+// W187 probe #3 kernel: full row (2 x n_own = 2,560 floats) census; prints only dead rows.
+__global__ void hc_probe_rows_kernel(const float * __restrict__ full, int32_t card) {
+    const float * fr = full + int64_t(blockIdx.x) * 2 * n_own;
+    int32_t fin = 0;
+    for (int32_t i = threadIdx.x; i < 2 * n_own / 4; i += blockDim.x) {
+        const float4 v = reinterpret_cast<const float4 *>(fr)[i];
+        fin += isfinite(v.x) + isfinite(v.y) + isfinite(v.z) + isfinite(v.w);
+    }
+    __shared__ int sf;
+    if (threadIdx.x == 0) {
+        sf = 0;
+    }
+    __syncthreads();
+    atomicAdd(&sf, fin);
+    __syncthreads();
+    if (threadIdx.x == 0 && sf == 0)
+        printf("VPROBE-H c%d row %d: hc full row fully nonfinite (0 of %d)\n", card, (int)blockIdx.x, 2 * n_own);
+}
+
 bool ready(int32_t rows, const ready_args & a, void * stream) {
     if (stream == nullptr || rows < 1 || rows > max_rows || !aligned16(a.slot) || !aligned16(a.full) ||
         (a.codes != nullptr && (!aligned16(a.codes) || !aligned16(a.scales))) || a.err == nullptr ||
@@ -3052,6 +3074,14 @@ bool ready(int32_t rows, const ready_args & a, void * stream) {
         return false;
     }
     hc_ready_kernel<<<rows, n_own / 4, 0, static_cast<cudaStream_t>(stream)>>>(a);
+    // W187 probe #3 (env FNFL_VPROBE=1): is the trunk's mixed row (full) already dead when ready runs?
+    // Prints only for fully-nonfinite rows. Dead full => producer upstream of HC; silent while the head
+    // still sees a dead hmix => the ready kernel or the X-HMIX slot in flight is the writer of the death.
+    static const bool vprobe = getenv("FNFL_VPROBE") != nullptr;
+    if (vprobe) {
+        cudaStream_t st = static_cast<cudaStream_t>(stream);
+        hc_probe_rows_kernel<<<rows, 256, 0, st>>>(a.full, a.card);
+    }
     return cudaPeekAtLastError() == cudaSuccess;
 }
 
