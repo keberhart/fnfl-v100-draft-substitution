@@ -920,6 +920,11 @@ __global__ void __launch_bounds__(n_thread) tk_decide_kernel(const kargs a) {
     if (kk == 0 || !(M == M)) {
         if (tid == 0) {
             atomicOr(a.v.err, fn::xchg::err_samp_empty);
+            // W187 probe #4: why the row is empty. Unconditional: this line only prints at a fault, and carries
+            // numbers only (poison discipline).
+            if (tid == 0)
+                printf("VPROBE-S merge row %d: EMPTY (kk %d own %d peer %d M %.6g nan %d greedy %d)\n", (int)t, kk,
+                       s.n_own, s.n_peer, M, (M != M) ? 1 : 0, greedy ? 1 : 0);
         }
     } else if (greedy) {
         res.draw = comp_id(s.L[0]);
@@ -959,6 +964,8 @@ __global__ void __launch_bounds__(n_thread) tk_decide_kernel(const kargs a) {
         if (zt == 0ull) {
             if (tid == 0) {
                 atomicOr(a.v.err, fn::xchg::err_samp_empty);
+                printf("VPROBE-S norm row %d: zt==0 (nk %d kk %d M %.6g temp %.6g top_p %.6g min_p %.6g)\n", (int)t,
+                       nk, kk, M, P.temp, P.top_p, P.min_p);
             }
         } else {
             const uint32_t pur = a.draft != 0 ? p_draft : p_shard;
