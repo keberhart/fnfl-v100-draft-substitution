@@ -4393,6 +4393,29 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
             params.fnfl.spec_d = value;
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    // FNFL (J10-T5b): the cascade lookup draft after the MTP chain (fn/runtime/cascade_ngram.h)
+    add_opt(common_arg(
+        {"--fnfl-cascade-ngram"}, "N",
+        "FNFL (J10-T5b): after the MTP draft chain, extend the verified run with a host n-gram lookup of order N "
+        "(longest suffix key, argmax continuation, one extra verify row while a row is free; 0 off; default: 0; "
+        "off is the behaviour without the switch exactly)",
+        [](common_params & params, int value) {
+            if (value < 0 || value > 4) {
+                throw std::invalid_argument("--fnfl-cascade-ngram is 0..4");
+            }
+            params.fnfl.cascade_ngram = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
+        {"--fnfl-cascade-cap"}, "N",
+        "FNFL (J10-T5b): entries the cascade lookup table keeps per order (default: 150000)",
+        [](common_params & params, int value) {
+            if (value < 1000 || value > 1000000) {
+                throw std::invalid_argument("--fnfl-cascade-cap is 1000..1000000");
+            }
+            params.fnfl.cascade_cap = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
     // FNFL (MUP1 piece 3): small reads beside writers in one step
     add_opt(
         common_arg(

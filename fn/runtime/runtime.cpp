@@ -100,7 +100,7 @@ bool extend_ledger(target & t, const int32_t * tokens, int32_t n, std::string & 
 }
 
 bool step(target & t, int32_t budget, int32_t d_max, const std::vector<int32_t> & eog, step_info & s,
-          std::string & err, const after_draft_fn * after_draft) {
+          std::string & err, const after_draft_fn * after_draft, int32_t cascade_token) {
     s = step_info();
     const auto t0 = clk::now();
     s.n_before = t.slot().n;
@@ -132,7 +132,7 @@ bool step(target & t, int32_t budget, int32_t d_max, const std::vector<int32_t> 
         s.waits = 1;
         s.to_one_s = after(t0, r.t_done_s);
     } else {
-        if (!step_propose(t, budget, d_max, t0, s, err, after_draft)) {
+        if (!step_propose(t, budget, d_max, t0, s, err, after_draft, cascade_token)) {
             return false;
         }
         round_result rv;
@@ -147,7 +147,7 @@ bool step(target & t, int32_t budget, int32_t d_max, const std::vector<int32_t> 
 }
 
 bool step_propose(target & t, int32_t budget, int32_t d_max, std::chrono::steady_clock::time_point t0, step_info & s,
-                  std::string & err, const after_draft_fn * after_draft) {
+                  std::string & err, const after_draft_fn * after_draft, int32_t cascade_token) {
     round_result r;
     const int32_t d = std::min(d_max, budget - 1);
     if (!t.draft_step(d, r, err)) {
@@ -161,6 +161,13 @@ bool step_propose(target & t, int32_t budget, int32_t d_max, std::chrono::steady
     s.d = d;
     for (int32_t j = 0; j < d; ++j) {
         s.prop[j] = r.argmax[0][j];
+    }
+    // J10-T5b (cascade): the lookup's row joins only after the MTP prefix, and only while a row is free
+    // (s.d up to min(max_spec_d, budget - 1)). cascade_token -1 (off): this block never runs.
+    if (cascade_token >= 0 && d < std::min(max_spec_d, budget - 1)) {
+        s.prop[d] = cascade_token;
+        ++s.d;
+        s.cascade = true;
     }
     return true;
 }
@@ -331,6 +338,15 @@ bool engine::init(std::unique_ptr<model::model> m, const engine_config & c, std:
     }
     s_.clear();
     s_.resize(size_t(n));
+    // J10-T5b: the cascade lookup draft's per-slot state (off: nothing built; init re-validates the shape)
+    for (slot_rt & x : s_) {
+        x.casc.order = c_.cascade_ngram;
+        x.casc.cap   = c_.cascade_cap;
+        x.casc.reset();
+        x.casc_cursor  = 0;
+        x.casc_widened = 0;
+        x.casc_hit     = 0;
+    }
     for (int32_t i = 0; i < n; ++i) {
         o.slot = i;
         if (c_.stage != 0) {
@@ -448,14 +464,15 @@ std::string engine::settings() const {
              "end-of-generation IDs [%s]; launch sampler T %.2f top-k %d top-p %.2f min-p %.2f (per request: "
              "fnfl_set_sampling); decision variants captured: 2 (the second: %d graphs, %.3f s, %.1f / %.1f MiB on "
              "cards 0 / 1); test-fail-step %d (SV1 test switch, 0 off); step log %s (SV1 test switch); executor %s "
-             "(ME3; graphs %.1f / %.1f MiB on cards 0 / 1)",
+             "(ME3; graphs %.1f / %.1f MiB on cards 0 / 1); cascade lookup %s (J10-T5b: order %d, cap %d a order)",
              n_slots(), c_.n_ctx_slot, c_.draft.attention.c_str(), c_.spec_d, c_.draft.subset.c_str(), eog.c_str(),
              s_.empty() ? 0.0 : double(s_[0].req.sampling.temp), s_.empty() ? 0 : s_[0].req.sampling.top_k,
              s_.empty() ? 0.0 : double(s_[0].req.sampling.top_p), s_.empty() ? 0.0 : double(s_[0].req.sampling.min_p),
              t ? t->variant_captures() : 0, t ? t->variant_capture_s() : 0.0,
              t ? double(t->variant_bytes(0)) / 1048576.0 : 0.0, t ? double(t->variant_bytes(1)) / 1048576.0 : 0.0,
              c_.test_fail_step, c_.log_steps ? "on" : "off", t && t->graph_executor() ? "graph" : "eager",
-             t ? double(t->graph_bytes(0)) / 1048576.0 : 0.0, t ? double(t->graph_bytes(1)) / 1048576.0 : 0.0);
+             t ? double(t->graph_bytes(0)) / 1048576.0 : 0.0, t ? double(t->graph_bytes(1)) / 1048576.0 : 0.0,
+             c_.cascade_ngram > 0 ? "on" : "off", c_.cascade_ngram, c_.cascade_cap);
     std::string out = buf;
     if (n_slots() > 1) {
         // MU1: each slot's graphs (captured against its own frame)
@@ -508,6 +525,30 @@ const std::vector<int32_t> & engine::eog(int32_t slot) const {
     return slot_ok(slot) && s_[size_t(slot)].req.ignore_eos ? none : c_.eog;
 }
 
+// J10-T5b: bring the slot's cascade table up to its ledger (off: nothing; called once a step from engine::step).
+// The ledger's tok is exactly the committed sequence (verify_accept appends the accepted proposals and the
+// correction or bonus; target.cpp), so a window over the new tokens observes every new transition. A ledger that
+// shrank below the cursor (a checkpoint restore, a cut, a reset) restarts the observing from token 1; the table's
+// cap bounds the relearning. The window bounds the host cost a step (a 150k prompt seeds over several steps, a
+// few ms each, under the step's own GPU waits).
+void engine::cascade_sync(slot_rt & x) {
+    if (x.casc.order <= 0) {
+        return;
+    }
+    const ledger & l = x.t->slot();
+    const int64_t to = int64_t(l.tok.size());
+    if (x.casc_cursor > to) {
+        x.casc_cursor = 0;
+    }
+    if (to <= x.casc_cursor) {
+        return;
+    }
+    const int64_t from = std::max(x.casc_cursor, int64_t(1));
+    const int64_t upto = std::min(to, from + 20000);
+    x.casc.observe(l.tok.data(), from, upto, c_.eog);
+    x.casc_cursor = upto; // a window short of the ledger's end resumes at the observed part next step
+}
+
 int32_t engine::budget(const slot_rt & x) const {
     const ledger & l = x.t->slot();
     const int64_t n_ctx = x.req.n_ctx > 0 ? std::min(x.req.n_ctx, c_.n_ctx_slot) : c_.n_ctx_slot;
@@ -537,6 +578,22 @@ void engine::finish(slot_rt & x, const char * ended) {
         }
     }
     x.unchecked = false;
+    // J10-T5b: the cascade's per-request line (its own line, so every existing FNFL request parser is untouched).
+    // It exists only with the switch on and only once the table widened a step.
+    if (c_.cascade_ngram > 0 && x.casc_widened > 0) {
+        int32_t spec_steps = 0;
+        for (const step_info & st : x.steps) {
+            spec_steps += st.kind == 2 ? 1 : 0;
+        }
+        fprintf(stderr,
+                "FNFL cascade: order %d; spec_d %d; widened steps %d of %d speculative; cascade tokens accepted "
+                "%d; table entries %lld of %d a order; table bytes ~%zu KiB\n",
+                c_.cascade_ngram, c_.spec_d, x.casc_widened, std::max(spec_steps, 1), x.casc_hit,
+                static_cast<long long>(x.casc.entries()), c_.cascade_cap, x.casc.bytes() / 1024);
+        fflush(stderr);
+    }
+    x.casc_widened = 0;
+    x.casc_hit     = 0;
     request_summary s;
     s.ended = ended;
     std::vector<double> wall, ph[4];
@@ -982,7 +1039,28 @@ run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end
         return rs;
     }
     step_info s;
-    const bool ran = runtime::step(*s_[size_t(slot)].t, b, c_.spec_d, eog(slot), s, err_);
+    // J10-T5b (cascade): the lookup candidate for this step, off unless --fnfl-cascade-ngram names an order.
+    // The candidate is worth a lookup only while the chain can still widen (budget beyond the MTP depth) and the
+    // slot has a pending token; the table is host-only and its observing is windowed (cascade_sync).
+    int32_t cascade_token = -1;
+    if (c_.cascade_ngram > 0) {
+        slot_rt & x = s_[size_t(slot)];
+        if (x.casc.order != c_.cascade_ngram) {
+            x.casc.order = c_.cascade_ngram;
+            x.casc.cap   = c_.cascade_cap;
+            x.casc.reset();
+            x.casc_cursor = 0;
+        }
+        cascade_sync(x);
+        if (std::min(max_spec_d, b - 1) > std::min(c_.spec_d, b - 1)) {
+            const ledger & l = x.t->slot();
+            if (l.pending >= 0 && !l.tok.empty()) {
+                const int32_t k = std::min(c_.cascade_ngram, int32_t(l.tok.size()));
+                cascade_token = x.casc.lookup(l.tok.data() + l.tok.size() - size_t(k), k);
+            }
+        }
+    }
+    const bool ran = runtime::step(*s_[size_t(slot)].t, b, c_.spec_d, eog(slot), s, err_, nullptr, cascade_token);
     const run_status st   = step_leave(slot, ran, s, out, n_out, end);
     const bool       left = st != run_status::ok || end;
     pace_steps(&slot, 1, t0, &left);
@@ -1042,6 +1120,13 @@ run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32
     x.unchecked = true;
     x.n_gen += s.n_out;
     x.steps.push_back(s);
+    // J10-T5b: the cascade's per-request account (its row is the last draft; accepted only if every draft was)
+    if (s.cascade) {
+        ++x.casc_widened;
+        if (s.a >= s.d) {
+            ++x.casc_hit;
+        }
+    }
     if (c_.record_hash && !x.t->stage_front()) {
         // TTTS1: the step's decision hash (spec run's records; a front stage's comes from the back)
         uint64_t    h = 0;
@@ -1065,8 +1150,8 @@ run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32
         for (int32_t j = 0; j < s.n_out; ++j) {
             fprintf(stderr, " %d", s.out[j]);
         }
-        fprintf(stderr, "%s%s; waits %d; %.3f ms\n", s.cut ? " (cut at end of generation)" : "", s.end ? " END" : "",
-                s.waits, s.wall_s * 1e3);
+        fprintf(stderr, "%s%s%s; waits %d; %.3f ms\n", s.cut ? " (cut at end of generation)" : "",
+                s.end ? " END" : "", s.cascade ? " cascade" : "", s.waits, s.wall_s * 1e3);
         fflush(stderr);
     }
     if (s.end) {
