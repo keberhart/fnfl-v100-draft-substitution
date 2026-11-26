@@ -20,6 +20,7 @@
 // with its message and forgets the checkpoints; the next prefill resets the slot (target::reset) and re-prefills.
 
 #include "fn/kernels/samp/samp.h"
+#include "fn/runtime/cascade_ngram.h"
 #include "fn/runtime/joint.h"
 #include "fn/runtime/pace.h"
 #include "fn/runtime/prefill.h"
@@ -70,6 +71,8 @@ struct step_info {
     // catch-up; bootstrap and generate: their one round
     double to_draft_s = -1, to_verify_s = -1, to_catchup_s = -1, to_one_s = -1;
     bool joint = false; // FMU2: the verify round was a joint round's lane (step_joint)
+    // J10-T5b: prop[d - 1] was the cascade lookup's row, not an MTP draft (off: always false)
+    bool cascade = false;
     // TTTS1 (engine_config::record_hash): the step's decision hash (the sampler record's, fn/kernels/samp/samp.h)
     uint64_t hash  = 0;
 };
@@ -85,15 +88,15 @@ bool extend(target & t, const int32_t * tokens, int32_t n, std::string & err);
 // extend's first part (PF1's pure extension): the draft caught up to N, the processed tokens kept and tokens appended
 bool extend_ledger(target & t, const int32_t * tokens, int32_t n, std::string & err);
 // one step of at most budget (>= 1) tokens (above); d: the drafts a speculative step proposes (SP2: 1..4);
-// eog: the end-of-generation IDs
+// eog: the end-of-generation IDs; cascade_token (J10-T5b, -1 off): a lookup row appended after the MTP chain
 bool step(target & t, int32_t budget, int32_t d, const std::vector<int32_t> & eog, step_info & s, std::string & err,
-          const after_draft_fn * after_draft = nullptr);
+          const after_draft_fn * after_draft = nullptr, int32_t cascade_token = -1);
 // a speculative step's halves around its verify round (FMU2: the joint round's members take theirs in between):
 // step_propose, the draft step's min(d, budget - 1) proposals into s (from s.n_before, set by the caller, and the
 // step's start t0); step_close, from the verify round's result rv the step's tokens, the end-of-generation cut and the
 // draft's catch-up
 bool step_propose(target & t, int32_t budget, int32_t d, std::chrono::steady_clock::time_point t0, step_info & s,
-                  std::string & err, const after_draft_fn * after_draft = nullptr);
+                  std::string & err, const after_draft_fn * after_draft = nullptr, int32_t cascade_token = -1);
 bool step_close(target & t, const std::vector<int32_t> & eog, const round_result & rv,
                 std::chrono::steady_clock::time_point t0, step_info & s, std::string & err);
 // step_close's halves (FMS2 build item 2: a joint catch-up's members take theirs in between): step_cut, the step's
@@ -120,6 +123,10 @@ struct engine_config {
     float top_p = 0.95f;
     float min_p = 0.05f;
     int32_t spec_d = spec_d_default; // SP2: the drafts a speculative step proposes, 1..4 (--fnfl-spec-d)
+    // J10-T5b (--fnfl-cascade-ngram, --fnfl-cascade-cap): the cascade lookup draft after the MTP chain
+    // (fn/runtime/cascade_ngram.h). 0 off (the default): today's behaviour exactly, no table is built
+    int32_t cascade_ngram = 0;
+    int32_t cascade_cap   = 150000;
     // ME3 (--ex-executor, --fnfl-expert-executor): false, the graph executor (the default, cached or not, one device
     // or two); true, the eager paired enqueue (the explicit diagnostic and ME3's base arm). experts, when set, makes
     // the routed experts' service (fn/runtime/expert_cache.h) after every other allocation of the engine, which then
@@ -499,6 +506,10 @@ class engine {
         double t_span_s = 0;                           // from it to the last step's end
         request_summary sum;
         std::string sum_line, cache_line;
+        // J10-T5b: the slot's cascade lookup draft (off: unused, empty) and its per-request account
+        cascade_lookup casc;
+        int64_t casc_cursor = 0; // ledger tokens whose transitions are already in casc
+        int32_t casc_widened = 0, casc_hit = 0;
         pf_run_stats pf_stats;
         std::string phase_line;
         // ME4: the target's submissions at the request's prefill entry and at decode-ready
@@ -521,6 +532,9 @@ class engine {
     run_status step_leave(int32_t slot, bool ran, const step_info & s, int32_t * out, int32_t & n_out, bool & end);
     // the slot's open request's closing check and summary (ended: why it ended)
     void finish(slot_rt & x, const char * ended);
+    // J10-T5b: bring the slot's cascade table up to its ledger (off: does nothing; a shrunken ledger rebuilds from
+    // token 1; the observing is windowed so the host cost per step stays bounded)
+    void cascade_sync(slot_rt & x);
     int32_t budget(const slot_rt & x) const;
     void lost(slot_rt & x); // a failure: the slot's state is unknown (re-prefill from token 0, no checkpoints)
     bool slot_ok(int32_t slot) const { return slot >= 0 && slot < n_slots(); }
