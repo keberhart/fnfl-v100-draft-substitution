@@ -88,7 +88,8 @@ void vision_service::release() {
     m_ = nullptr;
 }
 
-bool vision_service::init(model::model & m, const std::string & path, std::string & err) {
+bool vision_service::init(model::model & m, const std::string & path, std::string & err, bool host_weights,
+                          int32_t chunk) {
     release();
     const model::reserved_class * wc = m.state_class("vision weights (VIS1)");
     const model::reserved_class * dc = m.state_class("vision work (VIS1)");
@@ -123,12 +124,7 @@ bool vision_service::init(model::model & m, const std::string & path, std::strin
     if (hc->plan.parts[model::vs_patch].bytes[0] != int64_t(patch_stage_bytes(max_patches))) {
         return fail(err, "the vision staging class differs from fn/vision/sizes.h's plan");
     }
-    host_mode_ = host_weights;
-    chunk_     = chunk > 0 ? chunk : enc_chunk;
-    if (host_mode_ && wc->plan.parts[0].bytes[0] + wc->plan.parts[0].bytes[1] != want_w[0] + want_w[1]) {
-        return fail(err, "the vision host weights class differs from fn/vision/sizes.h's plan");
-    }
-    host_weights hw;
+    vision::host_weights hw;
     range_report rr;
     if (!load_host(path, hw, err)) {
         return fail(err, path + ": " + err);
@@ -157,7 +153,7 @@ bool vision_service::init(model::model & m, const std::string & path, std::strin
                 return false;
             }
         }
-        hw = host_weights();  // the host tensors are no longer needed (the pinned class holds the placed bytes)
+        hw = vision::host_weights();  // the host tensors are no longer needed (the pinned class holds the placed bytes)
         std::fprintf(stderr,
                      "FNFL vision: %s: host route: %.1f + %.1f MiB pinned host (borrowed per image run, enc chunk "
                      "%d: %.1f MiB a card), 0 weight or scratch MiB resident\n",
@@ -181,7 +177,7 @@ bool vision_service::init(model::model & m, const std::string & path, std::strin
             return fail(err, "card " + std::to_string(c) + ": " + e);
         }
     }
-    hw    = host_weights();  // the host copy is no longer needed
+    hw    = vision::host_weights();  // the host copy is no longer needed
     mode_ = mode::encoder;
     s1_   = enc_[1].stream();
     if (!attach(m, err)) {
