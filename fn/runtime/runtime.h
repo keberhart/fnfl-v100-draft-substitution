@@ -160,6 +160,11 @@ struct engine_config {
     // VIS1 Stage B: the vision projector's file (empty: none). The engine loads it into the vision classes the load
     // reserved for it (loader::load_params::mmproj, on the box that embeds) and reads images with it
     std::string                           mmproj;
+    // VIS1B (Route B, --fnfl-mmproj-host): the host-resident projector, per-image device borrow
+    // (loader::load_params::mmproj_host, vision_service::init host_weights / borrow / unborrow); vision_chunk is the
+    // borrowed scratch's encoder chunk (0: the service's default 1024)
+    bool                                  mmproj_host  = false;
+    int32_t                               vision_chunk = 0;
     // VIS1 Stage B: the split's back with images on the front: the planes only (loader::load_params::image_planes)
     bool                                  image_planes = false;
     // TEST (split-test's image case): synthetic image rows in place of the encoder (vision_service::init_synthetic)

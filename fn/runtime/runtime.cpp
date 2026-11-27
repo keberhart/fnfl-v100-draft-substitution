@@ -403,7 +403,8 @@ bool engine::init(std::unique_ptr<model::model> m, const engine_config & c, std:
             return fail(err, "engine: images on a box that does not embed, or planes only on one that does");
         }
         vs_           = std::make_unique<vision_service>();
-        const bool vi = !c_.mmproj.empty() ? vs_->init(*m_, c_.mmproj, err) :
+        // VIS1B: mmproj_host / vision_chunk ride to vision_service::init (both default 0: today's resident route)
+        const bool vi = !c_.mmproj.empty() ? vs_->init(*m_, c_.mmproj, err, c_.mmproj_host, c_.vision_chunk) :
                         c_.test_image_rows ? vs_->init_synthetic(*m_, c_.test_image_rows, err) :
                                              vs_->init_planes(*m_, err);
         // one box drafts over the rows it supplies: the image token's row for the draft there (the front drafts none)

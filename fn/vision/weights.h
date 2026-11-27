@@ -86,6 +86,16 @@ class device_weights {
                 void *               stage = nullptr);
     void release();
 
+    // VIS1B (Route B): point a share at an arena that already holds exactly the bytes copy_to_host saved
+    // (an upload of the same share, converted once at boot). layout_weights places every pointer; nothing is
+    // copied, converted or allocated, and nothing is owned: the borrower frees the arena when its queue drains.
+    // upload's own refusal against sizes.h's plan is what keeps the two walks agreeing (the layout is the plan)
+    bool place(int32_t device, int32_t b0, int32_t b1, bool embed, bool merger, void * arena, std::string & err);
+
+    // the arena's exact bytes (the converted share: FP16 words, column scales, zero pads) into a host buffer —
+    // Route B's pinned class, read back with one flat H2D copy at each borrow. upload ends synchronized
+    bool copy_to_host(void * dst, std::string & err) const;
+
     int32_t                device = -1, b0 = 0, b1 = 0;
     bool                   has_embed = false, has_merger = false;
     std::vector<dev_block> blk;  // blk[i] is block b0 + i

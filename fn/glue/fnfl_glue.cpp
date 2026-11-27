@@ -443,6 +443,21 @@ fnfl_engine * fnfl_load(const fnfl_load_params & params, fnfl_model_meta & meta,
     lp.pool_cells = pool_cells;
     lp.mmproj       = params.config.mmproj;  // VIS1 Stage B
     c.mmproj        = params.config.mmproj;
+    // VIS1B (Route B): the host route is the whole box's projector only. The split's front borrows the other-reader
+    // arena for the vision work class, and its back runs planes only; the pinned share and its per-image borrow are
+    // designed for the box that embeds alone. fnfl_mmproj_host(): the knob as the engine sees it
+    if (params.config.mmproj_host && !fnfl_mmproj_host(params.config)) {
+        err = "--fnfl-mmproj-host needs --mmproj (it is the projector's residency, not a replacement for it)";
+        return nullptr;
+    }
+    if (params.config.mmproj_host && split_k != 0) {
+        err = "--fnfl-mmproj-host is not for --fnfl-split-layer: the front borrows the other-reader arena and the "
+              "back takes planes only";
+        return nullptr;
+    }
+    lp.mmproj_host = fnfl_mmproj_host(params.config);  // VIS1B (Route B)
+    c.mmproj_host  = lp.mmproj_host;
+    c.vision_chunk = params.config.mmproj_host_chunk;
     auto e          = std::make_unique<fnfl_engine>();
     if (split_k != 0) {
         // TTTS1: this box the front: layers 0 .. k - 1 (with the embeddings; the head and the draft are the back's)

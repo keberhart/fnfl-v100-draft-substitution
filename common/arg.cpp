@@ -2532,6 +2532,28 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
             params.mmproj.path = value;
         }
     ).set_examples(mmproj_examples).set_env("LLAMA_ARG_MMPROJ"));
+    // FNFL (VIS1B, Route B): the projector host-resident, the device share borrowed per image run
+    add_opt(common_arg(
+        {"--fnfl-mmproj-host"},
+        "FNFL (with --mmproj, whole box): keep the vision projector's converted weights in pinned host memory "
+        "(\"vision host weights (VIS1B)\", 865.1 MiB across the cards) and cudaMalloc its weight arena and encoder "
+        "scratch only while an image encodes, returning them when the image queue drains; a cudaMemGetInfo gate "
+        "refuses an image the cards cannot borrow for (default: off, the weights resident as today)",
+        [](common_params & params) {
+            params.fnfl.mmproj_host = true;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
+        {"--fnfl-mmproj-host-chunk"}, "N",
+        "FNFL: the encoder product chunk of --fnfl-mmproj-host's borrowed scratch (256..2048; 0: 1024). The margin "
+        "lever: the scratch a card is 274.0 / 247.0 / 233.5 MiB at 2048 / 1024 / 512",
+        [](common_params & params, int value) {
+            if (value != 0 && (value < 256 || value > 2048)) {
+                throw std::invalid_argument("--fnfl-mmproj-host-chunk is 0 or 256..2048");
+            }
+            params.fnfl.mmproj_host_chunk = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
         {"-mmu", "--mmproj-url"}, "URL",
         "URL to a multimodal projector file. see tools/mtmd/README.md",

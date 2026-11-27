@@ -171,6 +171,12 @@ struct vision_params {
     // one box (it drafts over the rows it supplies): the weights class's image-token row on each card, the draft's
     // input at image rows (vision_service::token_row; the split's back embeds the tokens itself)
     bool    token_row    = false;
+    // VIS1B (Route B, --fnfl-mmproj-host): the projector lives in host memory. "vision weights (VIS1)" reserves no
+    // weight bytes and "vision work (VIS1)" no scratch (the token-row sliver and the lane parts stay); a card's
+    // share is borrowed from the device when the service's image queue gains work and returned when it drains
+    // (vision_service::borrow / unborrow). The fourth class is host-pinned: each card's converted share, the exact
+    // bytes upload produces (vision::weight_bytes a card), read back by one flat H2D copy at each borrow
+    bool host_weights = false;
 };
 
 // the image-token row (vision_params::token_row), each card: the token (int32) and the embed error word, then
