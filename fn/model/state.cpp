@@ -134,7 +134,8 @@ int64_t bytes_per_cell(int32_t card, bool kv_q8, const window & w) {
 }
 
 bool host_class(const std::string & name, bool single, bool kv_host) {
-    return name == "vision staging (VIS1)" || (single && name == "prefill checkpoints (PF1)") ||
+    return name == "vision staging (VIS1)" || name == "vision host weights (VIS1B)" ||
+           (single && name == "prefill checkpoints (PF1)") ||
            (kv_host && (name == "target KV (K0)" || name == "draft KV (F16)" || name == "target index keys (ME6)" ||
                         name == "draft index keys (ME6)"));
 }
@@ -414,19 +415,22 @@ int64_t vision_plane_bytes(int32_t rows) {
 }
 
 std::vector<buffer_class> vision_classes(const vision_params & p) {
+    // VIS1B (p.host_weights): the weight part and the scratch are 0 on the device (Route B borrows them per image)
+    // and the fourth class below holds each card's share in pinned host memory instead
     buffer_class w{ "vision weights (VIS1)",
                     "fn/vision/sizes.h weight_bytes: card 0 blocks 0-13 and the patch embedding, card 1 blocks 14-26 "
-                    "and the merger; one box: the image token's embedding row (state.h vtr_*)",
+                    "and the merger; one box: the image token's embedding row (state.h vtr_*); Route B: 0 weight "
+                    "bytes, the share is host-pinned below and borrowed per image",
                     {} };
     w.parts.push_back({
-        "encoder weights", { p.weights[0], p.weights[1] }
+        "encoder weights", { p.host_weights ? 0 : p.weights[0], p.host_weights ? 0 : p.weights[1] }
     });
     w.parts.push_back(both("image token row (the draft)", p.token_row ? vision_token_row_bytes : 0));
     buffer_class d{ "vision work (VIS1)",
                     "fn/vision/sizes.h plan_scratch(16,384 patches); a lane's encoder rows 4,096 x 2,560 F32, supplied "
                     "rows lane rows x 1,280 F32 and rope planes",
                     {} };
-    d.parts.push_back(both("encoder scratch", p.scratch));
+    d.parts.push_back(both("encoder scratch", p.host_weights ? 0 : p.scratch));
     for (int32_t l = 0; l < 2; ++l) {
         const bool        on   = l < p.lanes;
         const int32_t     rows = on ? p.lane_rows[l] : 0;
@@ -449,7 +453,19 @@ std::vector<buffer_class> vision_classes(const vision_params & p) {
         h.parts.push_back(both("plane slots (lane " + std::to_string(l) + ")",
                                l < p.lanes ? 2 * vision_plane_bytes(p.lane_rows[l]) : 0));
     }
-    return { w, d, h };
+    std::vector<buffer_class> out{ w, d, h };
+    if (p.host_weights) {
+        buffer_class hw{ "vision host weights (VIS1B)",
+                         "Route B: each card's converted share, the exact bytes vision::device_weights::copy_to_host "
+                         "saves from one upload of the same share (fn/vision/sizes.h weight_bytes a card); pinned, "
+                         "not mapped; the device arena is cudaMalloc'd at each borrow and freed when the queue drains",
+                         {} };
+        hw.parts.push_back({
+            "converted weights", { p.weights[0], p.weights[1] }
+        });
+        out.push_back(std::move(hw));
+    }
+    return out;
 }
 
 buffer_class chunk_class(int32_t chunk_rows) {

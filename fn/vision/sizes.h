@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace fn::vision {
 
@@ -18,6 +19,24 @@ struct scratch_plan {
 };
 
 scratch_plan plan_scratch(int32_t max_patches, int32_t chunk = enc_chunk);
+
+// the pieces of one card's share at their offsets: the canonical walk (the order device_weights::upload lays them:
+// each block's vectors then its matrices, FP16 words then F32 column scales, then the embedding's vectors, then the
+// merger's vectors and matrices, every piece 256-byte aligned). weight_bytes is its total; device_weights::place
+// points a borrowed arena with it, so the Route B arena and the reserved class cannot drift from the plan (risk #9)
+struct weight_layout {
+    struct block {
+        size_t ln1_w = 0, ln1_b = 0, ln2_w = 0, ln2_b = 0, qkv_b = 0, o_b = 0, up_b = 0, down_b = 0;
+        size_t qkv = 0, qkv_s = 0, o = 0, o_s = 0, up = 0, up_s = 0, down = 0, down_s = 0;
+    };
+    std::vector<block> blk;  // blk[i] is block b0 + i
+    size_t             patch = 0, patch_b = 0, pos = 0;                        // when embed
+    size_t             post_w = 0, post_b = 0, mm0_b = 0, mm2_b = 0;          // when merger
+    size_t             mm0 = 0, mm0_s = 0, mm2 = 0, mm2_s = 0;                // when merger
+    size_t             total = 0;
+};
+
+weight_layout layout_weights(int32_t b0, int32_t b1, bool embed, bool merger);
 
 // the bytes of one card's share: blocks [b0, b1), the patch embedding and position table when embed, post_ln and the
 // merger when merger (every piece 256-byte aligned, as upload lays them out)

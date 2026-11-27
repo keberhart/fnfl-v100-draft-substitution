@@ -50,6 +50,7 @@ void vision_service::release() {
     if (m_ == nullptr) {
         return;
     }
+    unborrow();  // Route B: a service let go mid-image returns its borrow first (encoders down, arenas freed)
     for (int32_t c = 0; c < 2; ++c) {
         enc_[c].release();  // synchronizes its stream
         w_[c].release();
@@ -60,6 +61,8 @@ void vision_service::release() {
         cudaStreamDestroy(st(own_s1_));
     }
     own_s1_ = s1_ = nullptr;
+    host_mode_   = false;
+    chunk_       = vision::enc_chunk;
     lanes_        = 0;
     queue_.clear();
     next_        = 0;
@@ -94,17 +97,36 @@ bool vision_service::init(model::model & m, const std::string & path, std::strin
         return fail(err, "the vision classes are not reserved (the load had no projector: load_params::mmproj)");
     }
     using namespace fn::vision;
+    host_mode_ = host_weights;
+    // Route B's borrowed scratch chunk: default 1024 (the margin lever: plan_scratch falls 274.0 -> 247.0 MiB a card);
+    // the resident route never consults chunk_ (its encoders keep enc_chunk)
+    chunk_ = chunk > 0 ? chunk : (host_mode_ ? 1024 : enc_chunk);
+    const model::reserved_class * hwc = host_mode_ ? m.state_class("vision host weights (VIS1B)") : nullptr;
+    if (host_mode_ && hwc == nullptr) {
+        return fail(err, "the vision host weights class is not reserved (load_params::mmproj_host)");
+    }
     const int64_t want_w[2] = { int64_t(weight_bytes(0, vision_split, true, false)),
                                 int64_t(weight_bytes(vision_split, blocks, false, true)) };
     const int64_t want_s    = int64_t(plan_scratch(max_patches).total);
     for (int32_t c = 0; c < 2; ++c) {
-        if (wc->plan.parts[0].bytes[c] != want_w[c] || dc->plan.parts[model::vp_scratch].bytes[c] != want_s ||
-            int64_t(weight_stage_bytes(c == 0 ? 0 : vision_split, c == 0 ? vision_split : blocks, c == 1)) > want_s) {
+        // Route B: the device weight and scratch parts are 0 bytes by design, the shares sit in the pinned class
+        if (wc->plan.parts[0].bytes[c] != (host_mode_ ? int64_t(0) : want_w[c]) ||
+            dc->plan.parts[model::vp_scratch].bytes[c] != (host_mode_ ? int64_t(0) : want_s) ||
+            (!host_mode_ &&
+             int64_t(weight_stage_bytes(c == 0 ? 0 : vision_split, c == 0 ? vision_split : blocks, c == 1)) > want_s)) {
             return fail(err, "the vision class differs from fn/vision/sizes.h's plan");
+        }
+        if (host_mode_ && hwc->plan.parts[0].bytes[c] != want_w[c]) {
+            return fail(err, "the vision host weights class differs from fn/vision/sizes.h's plan");
         }
     }
     if (hc->plan.parts[model::vs_patch].bytes[0] != int64_t(patch_stage_bytes(max_patches))) {
         return fail(err, "the vision staging class differs from fn/vision/sizes.h's plan");
+    }
+    host_mode_ = host_weights;
+    chunk_     = chunk > 0 ? chunk : enc_chunk;
+    if (host_mode_ && wc->plan.parts[0].bytes[0] + wc->plan.parts[0].bytes[1] != want_w[0] + want_w[1]) {
+        return fail(err, "the vision host weights class differs from fn/vision/sizes.h's plan");
     }
     host_weights hw;
     range_report rr;
@@ -115,6 +137,39 @@ bool vision_service::init(model::model & m, const std::string & path, std::strin
         return fail(err, path + ": the FP16 range proof failed (an operand bound reaches 65,504)");
     }
     m_ = &m;
+    // VIS1B's boot conversion, once: each share converted on the owned upload path (the same conversion the
+    // resident route does at boot), its exact bytes saved flat to the pinned host class, the arena freed. No
+    // device weight arena and no scratch outlive the boot; borrow() puts them back per image run
+    if (host_mode_) {
+        for (int32_t c = 0; c < 2; ++c) {
+            const int32_t b0 = c == 0 ? 0 : vision_split, b1 = c == 0 ? vision_split : blocks;
+            if (!w_[c].upload(hw, m.device[c], b0, b1, c == 0, c == 1, err) ||
+                !w_[c].copy_to_host(hwc->part_ptr(0, c), err)) {
+                const std::string e = err;
+                w_[c].release();
+                release();
+                return fail(err, "card " + std::to_string(c) + ": " + e);
+            }
+            w_[c].release();  // clears the pointers, frees the conversion arena: the share is host-pinned now
+            cudaSetDevice(m.device[c]);
+            if (!ok(cudaDeviceSynchronize(), "conversion drain", err)) {
+                release();
+                return false;
+            }
+        }
+        hw = host_weights();  // the host tensors are no longer needed (the pinned class holds the placed bytes)
+        std::fprintf(stderr,
+                     "FNFL vision: %s: host route: %.1f + %.1f MiB pinned host (borrowed per image run, enc chunk "
+                     "%d: %.1f MiB a card), 0 weight or scratch MiB resident\n",
+                     path.c_str(), double(want_w[0]) / 1048576.0, double(want_w[1]) / 1048576.0, chunk_,
+                     double(plan_scratch(max_patches, chunk_).total) / 1048576.0);
+        mode_ = mode::encoder;
+        // the idle seam: without encoders the service still owns its card 1 copy stream (queue_rows, copy_run)
+        if (!own_stream(err) || !attach(m, err)) {
+            return false;
+        }
+        return true;
+    }
     for (int32_t c = 0; c < 2; ++c) {
         const int32_t b0 = c == 0 ? 0 : vision_split, b1 = c == 0 ? vision_split : blocks;
         void *        scratch = dc->part_ptr(model::vp_scratch, c);
@@ -313,6 +368,9 @@ bool vision_service::synthetic(const image_span & s, int32_t lane, std::string &
 }
 
 bool vision_service::advance(int32_t budget, std::string & err) {
+    if (host_mode_ && !borrowed_) {
+        return fail(err, "the encoder advanced with nothing borrowed (vision_service::borrow did not run)");
+    }
     const queued &           q  = queue_.front();
     const vision::prepared & im = *q.img;
     const int32_t            d0 = m_->device[0], d1 = m_->device[1];
@@ -413,7 +471,114 @@ bool vision_service::pending(int32_t lane) const {
     return false;
 }
 
+bool vision_service::will_encode(int32_t slot, const image_rows & rows, int32_t lane, const image_chunk & h) const {
+    // queue_rows' held rule replayed against a copy of the lane's held state: a chunk whose images the lane already
+    // holds copies rows and never encodes, so it never borrows
+    held hd = held_[lane];
+    for (const image_run & u : h.runs) {
+        if (u.image < 0 || size_t(u.image) >= rows.spans().size()) {
+            continue;  // queue_rows reports the real defect
+        }
+        const image_span & s = rows.spans()[size_t(u.image)];
+        if (!(hd.slot == slot && hd.cell == s.cell && hd.digest == s.digest && hd.nx == s.nx && hd.ny == s.ny)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool vision_service::borrow(std::string & err) {
+    if (borrowed_) {
+        return true;
+    }
+    if (m_ == nullptr) {
+        return fail(err, "no model: nothing to borrow for");
+    }
+    using namespace fn::vision;
+    const size_t wb[2] = { size_t(weight_bytes(0, vision_split, true, false)),
+                           size_t(weight_bytes(vision_split, blocks, false, true)) };
+    const size_t sb    = size_t(plan_scratch(max_patches, chunk_).total);
+    // the preflight refusal gate: cudaMemGetInfo a card must show its arena, the scratch and 64 MiB of slack over
+    // the text path's peak — a full box refuses the image, it never risks an allocation failure in a running round
+    for (int32_t c = 0; c < 2; ++c) {
+        size_t free_b = 0, total_b = 0;
+        if (!ok(cudaSetDevice(m_->device[c]), "device", err) ||
+            !ok(cudaMemGetInfo(&free_b, &total_b), "borrow preflight", err)) {
+            return false;
+        }
+        const size_t need = wb[c] + sb + (size_t(64) << 20);
+        if (free_b < need) {
+            return fail(err, "the borrow gate: card " + std::to_string(c) + " has " + std::to_string(free_b >> 20) +
+                             " MiB free, an image needs " + std::to_string(need >> 20) +
+                             " MiB borrowed (its weight arena, the encoder scratch, 64 MiB of slack)");
+        }
+    }
+    const model::reserved_class * hwc = m_->state_class("vision host weights (VIS1B)");
+    const model::reserved_class * hc  = m_->state_class("vision staging (VIS1)");
+    if (hwc == nullptr || hc == nullptr) {
+        return fail(err, "the vision host weights or staging class is gone");
+    }
+    for (int32_t c = 0; c < 2 && !err.size(); ++c) {
+        if (!ok(cudaSetDevice(m_->device[c]), "device", err) || !ok(cudaMalloc(&borrow_w_[c], wb[c]), "weight arena",
+                err) ||
+            !ok(cudaMalloc(&borrow_s_[c], sb), "encoder scratch", err)) {
+            break;
+        }
+        // one flat H2D copy a card: the pinned class holds exactly the bytes upload's arena had at boot
+        if (!ok(cudaMemcpy(borrow_w_[c], hwc->part_ptr(0, c), wb[c], cudaMemcpyHostToDevice), "share H2D", err)) {
+            break;
+        }
+    }
+    if (!err.empty()) {
+        const std::string e = err;
+        unborrow();
+        return fail(err, e);
+    }
+    for (int32_t c = 0; c < 2; ++c) {
+        const int32_t b0 = c == 0 ? 0 : vision_split, b1 = c == 0 ? vision_split : blocks;
+        if (!enc_[c].init(m_->device[c], max_patches, err, chunk_, borrow_s_[c],
+                          c == 0 ? reinterpret_cast<float *>(hc->part_ptr(model::vs_patch, 0)) : nullptr) ||
+            !w_[c].place(m_->device[c], b0, b1, c == 0, c == 1, borrow_w_[c], err)) {
+            const std::string e = err;
+            unborrow();
+            return fail(err, "card " + std::to_string(c) + ": " + e);
+        }
+    }
+    borrowed_ = true;
+    return true;
+}
+
+void vision_service::unborrow() {
+    if (!borrowed_) {
+        return;
+    }
+    for (int32_t c = 0; c < 2; ++c) {
+        enc_[c].release();  // synchronizes and destroys its stream; frees nothing (the scratch is the borrower's)
+        w_[c].release();    // place()'s arena: owned_ is false, the pointers clear and nothing is freed here
+    }
+    for (int32_t c = 0; c < 2; ++c) {
+        if (m_ != nullptr) {
+            cudaSetDevice(m_->device[c]);
+        }
+        if (borrow_w_[c] != nullptr) {
+            cudaFree(borrow_w_[c]);
+            borrow_w_[c] = nullptr;
+        }
+        if (borrow_s_[c] != nullptr) {
+            cudaFree(borrow_s_[c]);
+            borrow_s_[c] = nullptr;
+        }
+    }
+    borrowed_ = false;
+}
+
 bool vision_service::encode_step(int32_t lane, int32_t blocks, std::string & err) {
+    // the sliced route's safety net: work already in the queue encodes here, so the borrow happens here too if the
+    // fill gate left it pending
+    if (host_mode_ && !borrowed_ && !queue_.empty() && !borrow(err)) {
+        forget(lane);
+        return false;
+    }
     int32_t budget = std::max(1, blocks);
     while (budget > 0 && pending(lane)) {
         // the queue's front, whichever lane's (one encoder: images one after another)
@@ -457,6 +622,10 @@ bool vision_service::encode_step(int32_t lane, int32_t blocks, std::string & err
             return false;
         }
     }
+    // Route B's drain: the queue empty means no image left to encode, and the borrowed weights and scratch go back
+    if (host_mode_ && borrowed_ && queue_.empty()) {
+        unborrow();
+    }
     return true;
 }
 
@@ -474,6 +643,10 @@ void vision_service::forget(int32_t lane) {
     }
     if (lane >= 0 && lane < 2) {
         held_[lane] = held();
+    }
+    // Route B: nothing queued anymore, so nothing can encode: the borrow goes back with the lane's work
+    if (host_mode_ && borrowed_ && queue_.empty()) {
+        unborrow();
     }
 }
 
@@ -503,6 +676,13 @@ bool vision_service::fill_rows(int32_t               slot,
     }
     if (pending(lane)) {
         return fail(err, "read lane " + std::to_string(lane) + " still waits for an image of its previous chunk");
+    }
+    // VIS1B (Route B)'s refusal point: a chunk carrying a new image borrows the shares before anything touches the
+    // lane or the queue, so a gated refusal leaves no state behind. A chunk of held images alone never borrows
+    if (host_mode_ && mode_ == mode::encoder && !borrowed_ && will_encode(slot, rows, lane, h)) {
+        if (!borrow(err)) {
+            return false;
+        }
     }
     if (!queue_rows(slot, rows, pix, streams, lane, h, c, err)) {
         forget(lane);
