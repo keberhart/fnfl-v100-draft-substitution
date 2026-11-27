@@ -94,6 +94,35 @@ size_t weight_bytes(int32_t b0, int32_t b1, bool embed, bool merger) {
     return layout_weights(b0, b1, embed, merger).total;
 }
 
+stage_plan plan_stages(int32_t b0, int32_t b1, bool embed, bool merger) {
+    // the spans cut out of the canonical walk: each block's bytes are contiguous (its pieces sit between its
+    // successor's first piece - or the embedding's / the merger's first piece - and the walk's total), so one
+    // H2D per span lays a stage's bytes at the offsets place_stages points them at
+    const weight_layout L  = layout_weights(b0, b1, embed, merger);
+    stage_plan          P;
+    const size_t        n = L.blk.size();
+    const size_t        embed_hi = merger ? L.post_w : L.total;  // the embedding's span ends at the merger's start
+    for (size_t i = 0; i < n; ++i) {
+        stage_span s;
+        s.lo1 = L.blk[i].ln1_w;
+        s.hi1 = i + 1 < n ? L.blk[i + 1].ln1_w : (embed ? L.patch : (merger ? L.post_w : L.total));
+        if (embed && i == 0) {
+            s.lo2 = L.patch;
+            s.hi2 = embed_hi;
+        }
+        P.arena = std::max(P.arena, s.bytes());
+        P.stage.push_back(s);
+    }
+    if (merger) {
+        stage_span s;
+        s.lo1 = L.post_w;
+        s.hi1 = L.total;
+        P.arena = std::max(P.arena, s.bytes());
+        P.stage.push_back(s);
+    }
+    return P;
+}
+
 size_t weight_stage_bytes(int32_t b0, int32_t b1, bool merger) {
     size_t s = 0;
     if (b1 > b0) {

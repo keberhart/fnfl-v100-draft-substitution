@@ -455,8 +455,13 @@ fnfl_engine * fnfl_load(const fnfl_load_params & params, fnfl_model_meta & meta,
               "back takes planes only";
         return nullptr;
     }
+    if (params.config.mmproj_host_stream && !params.config.mmproj_host) {
+        err = "--fnfl-mmproj-host-stream needs --fnfl-mmproj-host: it stages the host route's per-image borrow";
+        return nullptr;
+    }
     lp.mmproj_host = fnfl_mmproj_host(params.config);  // VIS1B (Route B)
     c.mmproj_host  = lp.mmproj_host;
+    c.mmproj_host_stream = fnfl_mmproj_host_stream(params.config);  // VIS1B stream (the staged borrow)
     c.vision_chunk = params.config.mmproj_host_chunk;
     auto e          = std::make_unique<fnfl_engine>();
     if (split_k != 0) {

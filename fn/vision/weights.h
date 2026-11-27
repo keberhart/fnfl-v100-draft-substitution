@@ -92,6 +92,19 @@ class device_weights {
     // upload's own refusal against sizes.h's plan is what keeps the two walks agreeing (the layout is the plan)
     bool place(int32_t device, int32_t b0, int32_t b1, bool embed, bool merger, void * arena, std::string & err);
 
+    // VIS1B stream (--fnfl-mmproj-host-stream): the same share pointed at the rotating stage arena of plan_stages:
+    // each block's pieces sit at their offsets inside its own stage (the arena's head), the patch embedding at
+    // stage 0's extra span, the merger at the merger stage. The caller H2D's one stage at a time before the stage's
+    // kernels (vision_service::stream_stage); like place(), nothing is copied, converted or allocated here
+    bool place_stages(int32_t          device,
+                      int32_t          b0,
+                      int32_t          b1,
+                      bool             embed,
+                      bool             merger,
+                      void *           arena,
+                      const stage_plan & stages,
+                      std::string &    err);
+
     // the arena's exact bytes (the converted share: FP16 words, column scales, zero pads) into a host buffer —
     // Route B's pinned class, read back with one flat H2D copy at each borrow. upload ends synchronized
     bool copy_to_host(void * dst, std::string & err) const;
