@@ -565,10 +565,34 @@ bool vision_service::borrow(std::string & err) {
     if (hwc == nullptr || hc == nullptr) {
         return fail(err, "the vision host weights or staging class is gone");
     }
+    // LEAKHUNT: cudaMalloc is not required to clear the out-pointer when it fails, and borrow_n_ is this borrow's
+    // ledger for unborrow()'s recovery line — each pointer starts null and each success is recorded, so a borrow that
+    // fails part way (this loop, or the place()/init loop below) leaves nothing unaccounted and nothing stranded.
     for (int32_t c = 0; c < 2 && !err.size(); ++c) {
-        if (!ok(cudaSetDevice(m_->device[c]), "device", err) || !ok(cudaMalloc(&borrow_w_[c], wa[c]), "weight arena",
-                err) ||
-            !ok(cudaMalloc(&borrow_s_[c], sb), "encoder scratch", err)) {
+        borrow_w_[c] = nullptr;
+        borrow_s_[c] = nullptr;
+        borrow_n_[c] = 0;
+        void *  w = nullptr;
+        void *  s = nullptr;
+        bool    good = ok(cudaSetDevice(m_->device[c]), "device", err);
+        if (good && !ok(cudaMalloc(&w, wa[c]), "weight arena", err)) {
+            w = nullptr;  // a failed cudaMalloc allocates nothing: dropping its pointer cannot strand a buffer
+            good = false;
+        }
+        if (good && !ok(cudaMalloc(&s, sb), "encoder scratch", err)) {
+            s = nullptr;
+            good = false;
+        }
+        // only allocations that actually succeeded reach the members unborrow() frees, and borrow_n_ is their ledger
+        borrow_w_[c] = w;
+        borrow_s_[c] = s;
+        if (w != nullptr) {
+            borrow_n_[c] += wa[c];
+        }
+        if (s != nullptr) {
+            borrow_n_[c] += sb;
+        }
+        if (!good) {
             break;
         }
         // one flat H2D copy a card: the pinned class holds exactly the bytes upload's arena had at boot. Stream
