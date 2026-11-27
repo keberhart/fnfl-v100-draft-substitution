@@ -144,7 +144,13 @@ class vision_service final : public pf_images {
     bool stream_stage(int32_t c, size_t idx, std::string & err);
     // VIS1B: the encoders down, both arenas and both scratch frees, the streams drained; idempotent, runs when the
     // image queue empties (encode_step, forget) and at release. The lane's encoder rows and supplies are class
-    // memory and stay — only the weights and scratch are borrowed
+    // memory and stay — only the weights and scratch are borrowed.
+    // LEAKHUNT (routeb-leakhunt.md): the guard is the arena pointers, not borrowed_. borrow() cudaMallocs the arenas
+    // long before it sets borrowed_ (only after both cards' encoders and places are up), so a borrow that fails part
+    // way — a cudaMalloc or the share H2D breaking the per-card loop at card 1, an encoder::init or place() failing
+    // at card 1 — used to reach a !borrowed_ unborrow() that returned without freeing card 0's arenas (or card 1's
+    // weight stage): a permanent ~290 MiB (card 0) / ~310 MiB (card 1) grab per occurrence, and the next borrow's
+    // cudaMallocs made a fresh pair. unborrow() now frees every non-null borrow_w_/borrow_s_ whatever borrowed_ is.
     void unborrow();
     // the queue front's next encoder blocks, at most `budget` (next_ onward): the patch embedding before block 0, the
     // residual's copy to card 1 before block vision_split, the merger into the lane's encoder rows after the last
@@ -175,6 +181,9 @@ class vision_service final : public pf_images {
     void *    borrow_w_[2]     = { nullptr, nullptr };  // each card's converted share (cudaMalloc'd at borrow:
     // the whole share flat, or --fnfl-mmproj-host-stream's stage arena)
     void *  borrow_s_[2] = { nullptr, nullptr };  // each card's encoder scratch
+    size_t  borrow_n_[2] = { 0, 0 };              // LEAKHUNT: each card's arena + scratch bytes actually cudaMalloc'd
+    // by the current (or half-done) borrow, so a partial borrow's failure is quantified in the unborrow() recovery
+    // line instead of being silent
     vision::stage_plan stage_[2];                 // the stream mode's stage plan (computed once at init)
     int32_t                lanes_        = 0;
     int32_t                lane_rows_[2] = { 0, 0 };

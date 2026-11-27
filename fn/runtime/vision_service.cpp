@@ -632,8 +632,26 @@ bool vision_service::stream_stage(int32_t c, size_t idx, std::string & err) {
 }
 
 void vision_service::unborrow() {
-    if (!borrowed_) {
+    // LEAKHUNT (routeb-leakhunt.md): the guard was `if (!borrowed_) return;`. borrowed_ is set only at the end of a
+    // fully successful borrow(), while borrow()'s cudaMallocs happen earlier — so every partial borrow (a cudaMalloc
+    // or the share H2D failing at card 1, an encoder::init or place() failing in the post-malloc loop) reached this
+    // function with borrowed_ false and card 0's weight arena and scratch (and card 1's weight stage) already
+    // allocated, and this returned without freeing them: a permanent ~290 MiB (card 0) / ~310 MiB (card 1) grab per
+    // occurrence, freezing cudaMemGetInfo against the borrow gate. The guard is the pointers themselves now: every
+    // non-null arena is freed whatever borrowed_ says. enc_[c].release() and w_[c].release() are idempotent (an
+    // encoder never init'd has device_ < 0 and releases nothing; a placed weight owns nothing), so taking both cards'
+    // halves down is safe even when the borrow only reached part of one.
+    const bool any = borrow_w_[0] != nullptr || borrow_w_[1] != nullptr || borrow_s_[0] != nullptr ||
+                     borrow_s_[1] != nullptr;
+    if (!borrowed_ && !any) {
         return;
+    }
+    if (!borrowed_) {
+        // a borrow() that failed part way: name the occurrence so prod telemetry can never miss it again
+        std::fprintf(stderr,
+                     "FNFL vision: borrow recovery: a failed borrow left arenas on the cards (borrowed_ was false); "
+                     "freed card 0: %.1f MiB, card 1: %.1f MiB\n",
+                     double(borrow_n_[0]) / 1048576.0, double(borrow_n_[1]) / 1048576.0);
     }
     for (int32_t c = 0; c < 2; ++c) {
         enc_[c].release();  // synchronizes and destroys its stream; frees nothing (the scratch is the borrower's)
@@ -651,6 +669,7 @@ void vision_service::unborrow() {
             cudaFree(borrow_s_[c]);
             borrow_s_[c] = nullptr;
         }
+        borrow_n_[c] = 0;
     }
     borrowed_ = false;
 }
