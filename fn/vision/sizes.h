@@ -42,6 +42,27 @@ weight_layout layout_weights(int32_t b0, int32_t b1, bool embed, bool merger);
 // merger when merger (every piece 256-byte aligned, as upload lays them out)
 size_t weight_bytes(int32_t b0, int32_t b1, bool embed, bool merger);
 
+// VIS1B stream (--fnfl-mmproj-host-stream): the pinned share's upload stages, in run order. Stage i (block b0 + i)
+// is that block's bytes, one contiguous span [lo1, hi1) of the card's walk; card 0's first stage carries the patch
+// embedding and position table as its extra span [lo2, hi2) (embed runs before block 0 and its weights live with
+// the block's until embed's kernels drain), and a merger card's last stage carries post_ln and the merger (they run
+// after the last block). One rotating device arena of the largest stage holds whichever stage runs next
+struct stage_span {
+    size_t lo1 = 0, hi1 = 0;  // the block stage's span in the card's walk
+    size_t lo2 = 0, hi2 = 0;  // the extra span riding it (the patch embedding), empty when lo2 == hi2
+    size_t bytes() const { return (hi1 - lo1) + (hi2 - lo2); }
+};
+
+struct stage_plan {
+    std::vector<stage_span> stage;  // b1 - b0 block stages, the merger's own span last when merger
+    size_t                  arena = 0;  // the largest stage: the rotating borrow arena's bytes
+    size_t embed_off() const { return stage[0].hi1 - stage[0].lo1; }  // the embedding's arena offset in stage 0
+    size_t merger_stage() const { return stage.size() - 1; }          // the merger stage's index (merger cards)
+};
+
+// the card share's stages from the canonical walk (host arithmetic only, as layout_weights); arena = max stage
+stage_plan plan_stages(int32_t b0, int32_t b1, bool embed, bool merger);
+
 // the largest matrix's BF16 bytes in a share (upload's staging, which the encoder's scratch holds at load)
 size_t weight_stage_bytes(int32_t b0, int32_t b1, bool merger);
 

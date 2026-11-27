@@ -2555,6 +2555,18 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
+        {"--fnfl-mmproj-host-stream"},
+        "FNFL (with --fnfl-mmproj-host): borrow the encoder weights in stages instead of the whole share - one "
+        "rotating device arena (the largest stage: 42.7 MiB on card 0 with the patch embedding, 63.1 MiB on card 1 "
+        "with the merger) H2D'd just before each block's kernels, the arena reused as the encoder advances. The "
+        "borrow gate counts scratch + one stage + 64 MiB of slack (~354 / 374 MiB a card at chunk 1024) instead of "
+        "scratch + the whole share (~733 / 719 MiB), so images serve at the full pool (default: off, the whole "
+        "share uploaded at borrow as today)",
+        [](common_params & params) {
+            params.fnfl.mmproj_host_stream = true;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
         {"-mmu", "--mmproj-url"}, "URL",
         "URL to a multimodal projector file. see tools/mtmd/README.md",
         [](common_params & params, const std::string & value) {

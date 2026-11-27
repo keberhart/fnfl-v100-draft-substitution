@@ -162,9 +162,11 @@ struct engine_config {
     std::string                           mmproj;
     // VIS1B (Route B, --fnfl-mmproj-host): the host-resident projector, per-image device borrow
     // (loader::load_params::mmproj_host, vision_service::init host_weights / borrow / unborrow); vision_chunk is the
-    // borrowed scratch's encoder chunk (0: the service's default 1024)
-    bool                                  mmproj_host  = false;
-    int32_t                               vision_chunk = 0;
+    // borrowed scratch's encoder chunk (0: the service's default 1024); mmproj_host_stream (--fnfl-mmproj-host-stream)
+    // stages the borrowed weights block by block instead of uploading the whole share
+    bool                                  mmproj_host        = false;
+    bool                                  mmproj_host_stream = false;
+    int32_t                               vision_chunk       = 0;
     // VIS1 Stage B: the split's back with images on the front: the planes only (loader::load_params::image_planes)
     bool                                  image_planes = false;
     // TEST (split-test's image case): synthetic image rows in place of the encoder (vision_service::init_synthetic)
