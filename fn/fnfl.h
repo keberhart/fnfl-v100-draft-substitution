@@ -42,7 +42,10 @@ struct fnfl_config {
     // J10-C (--fnfl-cascade-mode off|append|substitute; default append = the T5b/w203 line; --fnfl-cascade-lead
     // 1..8 default 2, --fnfl-cascade-min-order 1..4 default 2): how a found candidate joins the step. 2
     // substitute: the gated candidate REPLACES the chain's last draft slot (s.d unchanged, zero extra row).
+    // J14 (--fnfl-cascade-mode chain = 3, --fnfl-cascade-chain 1..4 default 3): 3 chain: the step's WHOLE draft
+    // prefix is built from gated ngram lookups host-side, zero MTP draft passes (fn/runtime/cascade_chain.h).
     int32_t cascade_mode      = 1;
+    int32_t cascade_chain     = 3;
     int32_t cascade_lead      = 2;
     int32_t cascade_min_order = 2;
     // J12 (--fnfl-adaptive-d 0|1, --fnfl-adaptive-window, --fnfl-adaptive-cooldown, --fnfl-adaptive-margin,
@@ -193,13 +196,16 @@ struct fnfl_model_meta {
 
 // one step's result: the 1-5 accepted tokens (SP2), and whether the slot's generation ended (an end-of-generation
 // token). J11-M (draft telemetry): d/a: the step's draft proposals and how many were accepted (a speculative step;
-// 0: a one-token step, or a path that carries no draft record yet - the split's pipe)
+// 0: a one-token step, or a path that carries no draft record yet - the split's pipe). J14 (chain census):
+// chain/chain_committed: a chain step's links k and its committed links (0 otherwise, like d/a on a lone step)
 struct fnfl_step_result {
     int32_t tokens[5] = {};
     int32_t n_tokens = 0;
     bool end = false;
     int32_t d = 0;
     int32_t a = 0;
+    int32_t chain = 0;
+    int32_t chain_committed = 0;
 };
 
 const char * fnfl_status_str(fnfl_status status);

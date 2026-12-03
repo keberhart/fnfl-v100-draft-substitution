@@ -22,6 +22,7 @@
 #include "fn/kernels/samp/samp.h"
 #include "fn/runtime/adaptive_depth.h" // J12
 #include "fn/runtime/cascade_ngram.h"
+#include "fn/runtime/cascade_chain.h" // J14
 #include "fn/runtime/joint.h"
 #include "fn/runtime/pace.h"
 #include "fn/runtime/prefill.h"
@@ -72,10 +73,14 @@ struct step_info {
     // catch-up; bootstrap and generate: their one round
     double to_draft_s = -1, to_verify_s = -1, to_catchup_s = -1, to_one_s = -1;
     bool joint = false; // FMU2: the verify round was a joint round's lane (step_joint)
-    // J10-T5b: prop[d - 1] was the cascade lookup's row, not an MTP draft (off: always false)
+    // J10-T5b: prop[d - 1] was a cascade lookup's row, not an MTP draft (off: always false). J14 (chain mode 3):
+    // the step's whole prefix was the chain's lookup links and no draft round ran
     bool cascade = false;
     // J10-C (substitute): the fired candidate's key order and lead (0 when the step has no cascade token)
     int32_t cascade_order = 0, cascade_lead = 0;
+    // J14 (cascade chain): the chain's accepted link count k (0: not a chain step) and the draft passes its
+    // skipped draft_step(d) would have paid (the step's would-be draft depth)
+    int32_t chain_k = 0, chain_avoided = 0;
     // TTTS1 (engine_config::record_hash): the step's decision hash (the sampler record's, fn/kernels/samp/samp.h)
     uint64_t hash  = 0;
 };
@@ -89,6 +94,13 @@ using after_draft_fn = std::function<bool(const round_result & r)>;
 // (engine::cascade_subst, fn/runtime/cascade_ngram.h)
 using draft_subst_fn = std::function<void(target & t, step_info & s)>;
 
+// J14 (cascade chain, mode 3): run BEFORE the draft step in step_propose: the engine's hook (engine::
+// cascade_chain_step) builds the gated ngram chain from the committed ledger tail (fn/runtime/cascade_chain.h)
+// and writes up to cap links into links[]; returning k >= 1 replaces the draft (no draft_step - zero GPU draft
+// passes; draft_n() stays at the committed position and step_close's draft_catchup advances it by the accepted
+// rows - the target draft-delta contract), k == 0 leaves the step's path exactly today's
+using chain_propose_fn = std::function<int32_t(target & t, int32_t cap, int32_t * links)>;
+
 // a prompt from empty state: reset, then forced rounds over it at B <= 4 (the last the remainder), each followed by
 // the draft's catch-up of its rows
 bool prefill(target & t, const std::vector<int32_t> & prompt, std::string & err);
@@ -101,14 +113,14 @@ bool extend_ledger(target & t, const int32_t * tokens, int32_t n, std::string & 
 // a row is free; subst (J10-C, null off): a hook allowed to replace the chain's last draft slot after the draft
 bool step(target & t, int32_t budget, int32_t d_max, const std::vector<int32_t> & eog, step_info & s, std::string & err,
           const after_draft_fn * after_draft = nullptr, int32_t cascade_token = -1,
-          const draft_subst_fn * subst = nullptr);
+          const draft_subst_fn * subst = nullptr, const chain_propose_fn * chain = nullptr);
 // a speculative step's halves around its verify round (FMU2: the joint round's members take theirs in between):
 // step_propose, the draft step's min(d, budget - 1) proposals into s (from s.n_before, set by the caller, and the
 // step's start t0); step_close, from the verify round's result rv the step's tokens, the end-of-generation cut and the
 // draft's catch-up
 bool step_propose(target & t, int32_t budget, int32_t d_max, std::chrono::steady_clock::time_point t0, step_info & s,
                   std::string & err, const after_draft_fn * after_draft = nullptr, int32_t cascade_token = -1,
-                  const draft_subst_fn * subst = nullptr);
+                  const draft_subst_fn * subst = nullptr, const chain_propose_fn * chain = nullptr);
 bool step_close(target & t, const std::vector<int32_t> & eog, const round_result & rv,
                 std::chrono::steady_clock::time_point t0, step_info & s, std::string & err);
 // step_close's halves (FMS2 build item 2: a joint catch-up's members take theirs in between): step_cut, the step's
@@ -141,10 +153,13 @@ struct engine_config {
     int32_t cascade_cap   = 150000;
     // J10-C (--fnfl-cascade-mode, --fnfl-cascade-lead, --fnfl-cascade-min-order): 1 append (default: the T5b/w203
     // line, a candidate row while one is free), 2 substitute (the gated candidate replaces the chain's last draft
-    // slot: s.d unchanged, the verify rows stay the d + 1 already paid), 0 off even with an order named
+    // slot: s.d unchanged, the verify rows stay the d + 1 already paid), 0 off even with an order named;
+    // J14 (--fnfl-cascade-mode chain): 3 chain - the whole draft prefix is built from gated ngram lookups with
+    // ZERO GPU draft passes (no draft_step; fn/runtime/cascade_chain.h), cascade_chain its max links per step
     int32_t cascade_mode      = 1;
     int32_t cascade_lead      = 2;
     int32_t cascade_min_order = 2;
+    int32_t cascade_chain     = 3; // J14 (--fnfl-cascade-chain, 1..4, mode 3 only): max chain links a step proposes
     // J12 (--fnfl-adaptive-d 0|1 default 0, --fnfl-adaptive-window N spec steps, --fnfl-adaptive-cooldown M,
     // --fnfl-adaptive-margin per-mille EV band, --fnfl-cascade-adaptive 0|1 default 0): the lagging
     // accept-rate controller for spec_d and the substitution gate coupling (fn/runtime/adaptive_depth.h).
@@ -221,6 +236,9 @@ struct joint_step_out {
     // J11-M (draft telemetry): the step's draft stats (kind 2 only: drafts proposed / accepted; 0 otherwise)
     int32_t d = 0;
     int32_t a = 0;
+    // J14 (cascade chain census): the chain step's link count k and its committed links (0 otherwise)
+    int32_t chain = 0;
+    int32_t chain_committed = 0;
 };
 
 // a request's options (fnfl_set_sampling)
@@ -352,7 +370,7 @@ class engine {
     // out holds max_step_tokens tokens. MU1: the slot's next cells mapped first (the KV pool; an idle slot reclaimed
     // when the pool is full; no_context when it stays full)
     run_status step(int32_t slot, int32_t * out, int32_t & n_out, bool & end, int32_t * d_out = nullptr,
-                    int32_t * a_out = nullptr);
+                    int32_t * a_out = nullptr, int32_t * chain_out = nullptr, int32_t * chain_committed_out = nullptr);
     // FMU2: one step of each of n distinct slots (1..4), as step each: the slots whose step is a speculative one at
     // d = 4 take their verify rounds as one joint round (fn/runtime/joint.h) when two or more do, between their own
     // draft steps and catch-ups; every other slot's step runs alone. res[k] is slots[k]'s (step's outputs and status)
@@ -543,6 +561,12 @@ class engine {
         int64_t casc_cursor = 0; // ledger tokens whose transitions are already in casc
         int32_t casc_widened = 0, casc_hit = 0;
         int32_t casc_sub = 0, casc_sub_hit = 0; // J10-C substitute mode: fired steps, fired-and-committed ones
+        // J14 (chain mode 3): the slot's chain state (fn/runtime/cascade_chain.h; dark - cap 0, no chain output
+        // possible - unless cascade is on and cascade_mode is 3) and its per-request account: chain steps run,
+        // links proposed by length 1..4, committed links, draft passes the skipped rounds would have paid
+        cascade_chain_state chain;
+        int64_t chain_steps = 0, chain_committed = 0, chain_avoided = 0;
+        int64_t chain_hist[5] = { 0, 0, 0, 0, 0 };
         // J12: the slot's adaptive controllers (both off: never observed, the config values pass through)
         adaptive_depth   adapt_d;
         adaptive_cascade adapt_c;
@@ -566,7 +590,8 @@ class engine {
     // step's halves around its rounds: the checks and cells (b: the budget), and the record of a step that ran or not
     run_status step_enter(int32_t slot, const int32_t * out, int32_t & b);
     run_status step_leave(int32_t slot, bool ran, const step_info & s, int32_t * out, int32_t & n_out, bool & end,
-                          int32_t * d_out = nullptr, int32_t * a_out = nullptr);
+                          int32_t * d_out = nullptr, int32_t * a_out = nullptr, int32_t * chain_out = nullptr,
+                          int32_t * chain_committed_out = nullptr);
     // the slot's open request's closing check and summary (ended: why it ended)
     void finish(slot_rt & x, const char * ended);
     // J10-T5b: bring the slot's cascade table up to its ledger (off: does nothing; a shrunken ledger rebuilds from
@@ -576,6 +601,12 @@ class engine {
     // key built from the slot's ledger tail plus the draft prefix s.prop[0 .. s.d - 2]; a gated hit rewrites
     // s.prop[s.d - 1] (s.d unchanged) and reports the fired key's order/lead in s (null-safe: s.d < 2 stands)
     void cascade_subst(slot_rt & x, target & t, step_info & s);
+    // J14 (chain mode 3): the chain decision for one proposed step: arms the slot's chain state from the engine
+    // config (fnfl_arm_cascade_chain; dark unless cascade on and mode 3), cascade_sync, then the gated chain over
+    // the slot's committed ledger tail (cascade_chain_build, key = tail + chosen links, lookup_subst's gate per
+    // link); writes up to min(cap, cap_eff) links, returns the chain length k (0: the step's path stays today's).
+    // Links are speculation until verified - nothing here observes the table (ledger purity)
+    int32_t cascade_chain_step(slot_rt & x, target & t, int32_t cap, int32_t * links);
     int32_t budget(const slot_rt & x) const;
     void lost(slot_rt & x); // a failure: the slot's state is unknown (re-prefill from token 0, no checkpoints)
     bool slot_ok(int32_t slot) const { return slot >= 0 && slot < n_slots(); }

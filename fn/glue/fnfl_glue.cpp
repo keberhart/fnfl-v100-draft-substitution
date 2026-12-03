@@ -415,7 +415,8 @@ fnfl_engine * fnfl_load(const fnfl_load_params & params, fnfl_model_meta & meta,
     c.spec_d = params.config.spec_d;
     c.cascade_ngram = params.config.cascade_ngram; // J10-T5b
     c.cascade_cap   = params.config.cascade_cap;
-    c.cascade_mode      = params.config.cascade_mode;      // J10-C
+    c.cascade_mode      = params.config.cascade_mode;      // J10-C (J14: 3 = chain)
+    c.cascade_chain     = params.config.cascade_chain;     // J14 (--fnfl-cascade-chain)
     c.cascade_lead      = params.config.cascade_lead;
     c.cascade_min_order = params.config.cascade_min_order;
     c.adaptive_d        = params.config.adaptive_d;        // J12 (adaptive depth, STATUS fnfl-speculative §14)
@@ -795,7 +796,8 @@ fnfl_status fnfl_step(fnfl_engine * engine, int32_t slot, fnfl_step_result & res
         result.a        = out.a;
         return to_status(out.st);
     }
-    return to_status(engine->rt.step(slot, result.tokens, result.n_tokens, result.end, &result.d, &result.a));
+    return to_status(engine->rt.step(slot, result.tokens, result.n_tokens, result.end, &result.d, &result.a,
+                                     &result.chain, &result.chain_committed)); // J14 (chain census rides out too)
 }
 
 fnfl_status fnfl_step_joint(fnfl_engine * engine, const int32_t * slots, int32_t n, fnfl_step_result * results,
@@ -825,6 +827,8 @@ fnfl_status fnfl_step_joint(fnfl_engine * engine, const int32_t * slots, int32_t
         results[k].end      = out[k].end;
         results[k].d        = out[k].d; // J11-M
         results[k].a        = out[k].a;
+        results[k].chain    = out[k].chain;            // J14 (chain census)
+        results[k].chain_committed = out[k].chain_committed;
         status[k]           = to_status(out[k].st);
         errors[k]           = out[k].why;
     }

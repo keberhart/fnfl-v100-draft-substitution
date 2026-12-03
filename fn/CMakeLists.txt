@@ -181,6 +181,16 @@ add_executable(fnfl-adaptive-test EXCLUDE_FROM_ALL
 )
 target_include_directories(fnfl-adaptive-test PRIVATE "${CMAKE_SOURCE_DIR}")  # the test includes by repo-root path
 
+# J14: the cascade CHAIN mode 3's CPU-only regression test (no GPU, no model, no llama libs: the chain half and
+# the gate table are header-only; docs/J14-mode3-chain.md's seven invariants, incl. the take-1 wiring guard
+# driving fnfl_arm_cascade_chain, the real arming helper engine init and every cascade hook call use)
+add_executable(fnfl-chain-test EXCLUDE_FROM_ALL
+    runtime/cascade_chain_test.cpp
+    runtime/cascade_chain.h
+    runtime/cascade_ngram.h
+)
+target_include_directories(fnfl-chain-test PRIVATE "${CMAKE_SOURCE_DIR}")  # the test includes by repo-root path
+
 add_executable(fnfl-safety EXCLUDE_FROM_ALL
     tools/fnfl_safety.cpp
     xchg/life.cpp
