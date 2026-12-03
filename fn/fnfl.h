@@ -39,6 +39,12 @@ struct fnfl_config {
     // chain (fn/runtime/cascade_ngram.h). Off is the behaviour without the switch exactly.
     int32_t cascade_ngram = 0;
     int32_t cascade_cap   = 150000;
+    // J10-C (--fnfl-cascade-mode off|append|substitute; default append = the T5b/w203 line; --fnfl-cascade-lead
+    // 1..8 default 2, --fnfl-cascade-min-order 1..4 default 2): how a found candidate joins the step. 2
+    // substitute: the gated candidate REPLACES the chain's last draft slot (s.d unchanged, zero extra row).
+    int32_t cascade_mode      = 1;
+    int32_t cascade_lead      = 2;
+    int32_t cascade_min_order = 2;
     // MUP1 (--fnfl-small-read-rows N, 0 .. 8192; 0 off): beside writers a read of at most N rows runs in one step
     int32_t     small_read_rows = 512;
     // SP2's switch (--fnfl-draft-attention dense|sparse; empty: dense): the draft's attention over its cells; it

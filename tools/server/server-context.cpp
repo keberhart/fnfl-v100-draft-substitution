@@ -684,6 +684,9 @@ private:
         lp.config.spec_d         = params_base.fnfl.spec_d;
         lp.config.cascade_ngram  = params_base.fnfl.cascade_ngram; // J10-T5b
         lp.config.cascade_cap    = params_base.fnfl.cascade_cap;
+        lp.config.cascade_mode   = params_base.fnfl.cascade_mode;      // J10-C
+        lp.config.cascade_lead   = params_base.fnfl.cascade_lead;
+        lp.config.cascade_min_order = params_base.fnfl.cascade_min_order;
         lp.config.small_read_rows     = params_base.fnfl.small_read_rows;  // MUP1
         lp.config.draft_attention = params_base.fnfl.draft_attention;
         lp.config.check_state    = params_base.fnfl.check_state;
