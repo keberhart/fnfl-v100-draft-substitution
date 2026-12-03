@@ -415,6 +415,9 @@ fnfl_engine * fnfl_load(const fnfl_load_params & params, fnfl_model_meta & meta,
     c.spec_d = params.config.spec_d;
     c.cascade_ngram = params.config.cascade_ngram; // J10-T5b
     c.cascade_cap   = params.config.cascade_cap;
+    c.cascade_mode      = params.config.cascade_mode;      // J10-C
+    c.cascade_lead      = params.config.cascade_lead;
+    c.cascade_min_order = params.config.cascade_min_order;
     c.small_read_rows = params.config.small_read_rows;  // MUP1
     c.draft.subset = params.config.draft_subset.empty() ? default_subset : params.config.draft_subset;
     c.eog = params.eog_ids;

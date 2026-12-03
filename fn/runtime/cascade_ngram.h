@@ -36,6 +36,11 @@ struct cascade_lookup {
     int32_t order       = 0;
     int32_t cap         = 150000; // entries kept per order
     int32_t min_count2  = 2;      // the threshold for keys of order 1 and 2
+    // J10-C (substitute): the gate a candidate must clear to REPLACE a paid MTP draft slot: a key of at least
+    // subst_min_order tokens whose argmax holds a lead of at least subst_lead (the entry's count already is the
+    // argmax's successor margin). Set by the engine from engine_config::cascade_min_order / cascade_lead.
+    int32_t subst_min_order = 2;
+    int32_t subst_lead      = 2;
 
     struct entry {
         int32_t tok = -1;   // the argmax successor
@@ -112,6 +117,31 @@ struct cascade_lookup {
             }
             const int32_t need = k <= 2 ? min_count2 : 1;
             return it->second.count >= need ? it->second.tok : -1;
+        }
+        return -1;
+    }
+
+    // J10-C (substitute): the candidate for the chain's last draft slot. The longest available key decides, like
+    // lookup()'s strict rule, and the candidate must clear the substitution gate (key order >= subst_min_order,
+    // argmax lead >= subst_lead). A candidate under the gate fires nothing (the MTP slot stands); order_out and
+    // lead_out report the fired key for telemetry. -1 with no gated candidate.
+    int32_t lookup_subst(const int32_t * tail, int32_t n_tail, int32_t * order_out, int32_t * lead_out) const {
+        const int32_t kk = std::min(order, std::min(k_orders, n_tail));
+        for (int32_t k = kk; k >= 1; --k) {
+            auto it = m[size_t(k - 1)].find(mix(tail + (n_tail - k), k));
+            if (it == m[size_t(k - 1)].end()) {
+                continue; // the longest key without an entry: a shorter key may have one
+            }
+            if (k < subst_min_order || it->second.count < subst_lead) {
+                return -1; // not confident enough to replace a paid MTP slot: the longest key decides alone
+            }
+            if (order_out != nullptr) {
+                *order_out = k;
+            }
+            if (lead_out != nullptr) {
+                *lead_out = it->second.count;
+            }
+            return it->second.tok;
         }
         return -1;
     }
