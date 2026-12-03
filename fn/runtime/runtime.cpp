@@ -1087,7 +1087,7 @@ run_status engine::step_enter(int32_t slot, const int32_t * out, int32_t & b) {
     return run_status::ok;
 }
 
-run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end) {
+run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end, int32_t * d_out, int32_t * a_out) {
     n_out = 0;
     end = false;
     const double     t0 = pace::clock_ms();
@@ -1130,7 +1130,7 @@ run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end
     }
     const bool ran = runtime::step(*s_[size_t(slot)].t, b, c_.spec_d, eog(slot), s, err_, nullptr, cascade_token,
                                    subst ? &subst : nullptr);
-    const run_status st   = step_leave(slot, ran, s, out, n_out, end);
+    const run_status st   = step_leave(slot, ran, s, out, n_out, end, d_out, a_out);
     const bool       left = st != run_status::ok || end;
     pace_steps(&slot, 1, t0, &left);
     return st;
@@ -1174,8 +1174,16 @@ void engine::step_joint(const int32_t * slots, int32_t n, joint_step_out * res) 
     }
 }
 
-run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32_t * out, int32_t & n_out, bool & end) {
+run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32_t * out, int32_t & n_out, bool & end,
+                              int32_t * d_out, int32_t * a_out) {
     slot_rt & x = s_[size_t(slot)];
+    // J11-M (draft telemetry): a step reports no drafts unless its record says otherwise
+    if (d_out != nullptr) {
+        *d_out = 0;
+    }
+    if (a_out != nullptr) {
+        *a_out = 0;
+    }
     if (!ran) {
         const std::string what = "step: " + err_;
         lost(x);
@@ -1189,6 +1197,15 @@ run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32
     x.unchecked = true;
     x.n_gen += s.n_out;
     x.steps.push_back(s);
+    // J11-M: the step's draft stats ride out (kind 2: the speculative step's d proposals, a accepted)
+    if (s.kind == 2) {
+        if (d_out != nullptr) {
+            *d_out = s.d;
+        }
+        if (a_out != nullptr) {
+            *a_out = s.a;
+        }
+    }
     // J10-T5b / J10-C: the cascade's per-request account (its token is the chain's last draft; a hit counts only
     // when the whole chain was accepted). append keeps the w203 definition (widened steps) for control parity;
     // substitute counts fired steps and fired-and-committed ones (committed: the candidate survived an EOS cut).
@@ -1282,7 +1299,7 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
         mem.clear();
     }
     const auto leave = [&](int32_t k, bool ran, const step_info & s) {
-        res[k].st = step_leave(slots[k], ran, s, res[k].out, res[k].n_out, res[k].end);
+        res[k].st = step_leave(slots[k], ran, s, res[k].out, res[k].n_out, res[k].end, &res[k].d, &res[k].a);
         res[k].why = res[k].st == run_status::ok ? std::string() : err_;
     };
     if (!mem.empty()) {
@@ -1335,7 +1352,7 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
             // J10-C (substitute): the per-member fallback draft carries the same substitution hook as the joint one
             draft_subst_fn subst;
             if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
-                subst = [this, k](target & t, step_info & st) { cascade_subst(s_[size_t(slots[k])], t, st); };
+                subst = [this, k, slots](target & t, step_info & st) { cascade_subst(s_[size_t(slots[k])], t, st); };
             }
             if (!step_propose(*dt[i], b[k], c_.spec_d, t0, s[k], err_, nullptr, -1, subst ? &subst : nullptr)) {
                 leave(k, false, s[k]);
@@ -1433,7 +1450,7 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
         // J10-C (substitute): the joint-off fallback gets the hook too (same reason as the joint lane)
         draft_subst_fn subst;
         if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
-            subst = [this, k](target & t, step_info & st) { cascade_subst(s_[size_t(slots[k])], t, st); };
+            subst = [this, k, slots](target & t, step_info & st) { cascade_subst(s_[size_t(slots[k])], t, st); };
         }
         const bool ran = runtime::step(*s_[size_t(slots[k])].t, b[k], c_.spec_d, eog(slots[k]), s, err_, nullptr, -1,
                                        subst ? &subst : nullptr);
