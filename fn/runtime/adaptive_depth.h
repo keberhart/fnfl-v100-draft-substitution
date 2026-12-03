@@ -187,4 +187,26 @@ struct adaptive_cascade {
     }
 };
 
+// J12 arming (take-1 defect fix, w226_adaptive_pair): the controllers read their policy from the engine
+// config (engine_config::adaptive_*), but the structs' own defaults are not the config: without this bind
+// --fnfl-adaptive-d 1 left every slot's controller unarmed - observe() early-returns, d_used stays zero and
+// depth_or() answers with the config depth verbatim (the w226 ON arms' all-zero request-line histograms:
+// what moved d there was llama's own warm-phase ramp, counted server-side, not the controller). Arming is
+// the whole wiring: copy the config's five adaptive values into the slot's two controllers (the gate
+// coupling rides the same window/cooldown knobs, as its header note says). Off-invariance is preserved by
+// construction: config off arms on = false, which is exactly today's inert shape - observe() still returns
+// 0 without touching state and depth_or / order_or still return the config values. The dynamic state (the
+// EMAs, reach, cooldown) is deliberately left alone: a rebind on a config change keeps the controllers'
+// lagging memory, matching the per-request rule at the telemetry line in runtime.cpp.
+inline void fnfl_arm_adaptive(adaptive_depth & d, adaptive_cascade & c, bool adaptive_d, int32_t window,
+                              int32_t cooldown, int32_t margin, bool cascade_adaptive) {
+    d.on       = adaptive_d;
+    d.window   = window;
+    d.cooldown = cooldown;
+    d.margin   = margin;
+    c.on       = cascade_adaptive;
+    c.window   = window;
+    c.cooldown = cooldown;
+}
+
 } // namespace fn::runtime

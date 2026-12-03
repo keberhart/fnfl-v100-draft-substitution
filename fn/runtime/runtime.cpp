@@ -358,6 +358,13 @@ bool engine::init(std::unique_ptr<model::model> m, const engine_config & c, std:
         x.casc_hit     = 0;
         x.casc_sub     = 0; // J10-C
         x.casc_sub_hit = 0;
+        // J12 (arming fix, the w226 take-1 defect): bind the slot's adaptive controllers to the engine
+        // config right here, the cascade bind's own place. Unarmed they are inert whatever the switches
+        // say (observe() early-returns on a false on, depth_or returns the config depth), so --fnfl-
+        // adaptive-d 1 without this line was --fnfl-adaptive-d 0 with extra words in the settings line.
+        // Off config arms exactly the pre-J12 shape (off-invariance by construction).
+        fnfl_arm_adaptive(x.adapt_d, x.adapt_c, c_.adaptive_d, c_.adaptive_window, c_.adaptive_cooldown,
+                          c_.adaptive_margin, c_.cascade_adaptive);
     }
     for (int32_t i = 0; i < n; ++i) {
         o.slot = i;
@@ -1133,6 +1140,17 @@ run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end
     // substitute (mode 2, J10-C): no candidate is looked up here (its key needs the draft's own prefix): the step
     // carries the slot's substitution hook, run once the draft filled the chain (cascade_subst).
     slot_rt & x = s_[size_t(slot)];
+    // J12 (arming fix): re-arm the slot's controllers when the engine's adaptive config drifted since the
+    // last bind (the cascade rebind below is the precedent, same rule); the controllers' lagging memory
+    // survives the rebind, only the policy fields follow the config. Steady state: this compare fails and
+    // nothing happens (the init bind already armed them).
+    if (x.adapt_d.on != c_.adaptive_d || x.adapt_d.window != c_.adaptive_window ||
+        x.adapt_d.cooldown != c_.adaptive_cooldown || x.adapt_d.margin != c_.adaptive_margin ||
+        x.adapt_c.on != c_.cascade_adaptive || x.adapt_c.window != c_.adaptive_window ||
+        x.adapt_c.cooldown != c_.adaptive_cooldown) {
+        fnfl_arm_adaptive(x.adapt_d, x.adapt_c, c_.adaptive_d, c_.adaptive_window, c_.adaptive_cooldown,
+                          c_.adaptive_margin, c_.cascade_adaptive);
+    }
     // J12: the depth this step runs with (adaptive off: c_.spec_d exactly, unchanged behaviour)
     const int32_t spec_d = x.adapt_d.depth_or(c_.spec_d);
     int32_t cascade_token = -1;

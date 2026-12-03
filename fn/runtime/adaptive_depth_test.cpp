@@ -4,7 +4,10 @@
 // generator to rebase the calibration; do not hand-tune the table. Coverage: (1) off == baseline exactly;
 // (2) hold d3 on the real bands (census economics); (3) one probe to d4 then settle d3 on the max band;
 // (4) drop d on the pathological stream; (5) cooldown respected, single-row changes only (no flapping);
-// (6) cascade gate coupling hold/loosen/tighten, anchored on the config (no oscillation).
+// (6) cascade gate coupling hold/loosen/tighten, anchored on the config (no oscillation); (7) arming from
+// the engine config through fnfl_arm_adaptive - the runtime bind's own contract (the w226 take-1 defect:
+// the switches existed but nothing ever armed the controllers, so the ON arms ran inert with all-zero
+// request-line histograms).
 
 #include "fn/runtime/adaptive_depth.h"
 
@@ -169,6 +172,107 @@ int main() {
         const adaptive_cascade middling = run_gate(0.55, 0.75, 13);
         expect(middling.order_or(config_min_order) == 3, "gate: middling quality holds the config gate");
         expect(middling.changes == 0, "gate: middling quality: zero changes");
+    }
+
+    // ---- 7. arming from the engine config (the take-1 wiring defect, w226_adaptive_pair) ----
+    // the runtime arms every slot's two controllers with fnfl_arm_adaptive at its two bind points (the
+    // engine's slot-init loop beside the cascade bind, and the per-step rebind beside the cascade rebind,
+    // fn/runtime/runtime.cpp). These tests call that same function (the real code path: the bind sites
+    // are runtime members and unit-inaccessible, so the arming itself lives in this header). bind_config
+    // mirrors engine_config's adaptive fields and defaults (fn/runtime/runtime.h) verbatim; it is config
+    // data, not wiring logic.
+    struct bind_config { // engine_config's adaptive section (the arg.cpp defaults)
+        bool     adaptive_d       = false;
+        int32_t  adaptive_window   = 64; // 8..512
+        int32_t  adaptive_cooldown = 64; // 4..512
+        int32_t  adaptive_margin   = 50; // 0..400 per-mille
+        bool     cascade_adaptive  = false;
+    };
+
+    // off config: arming is inert exactly like the pre-J12 switch and like the unarmed take-1 shape
+    {
+        const bind_config k; // all off: the prod launch shape (--fnfl-adaptive-d 0, --fnfl-cascade-adaptive 0)
+        adaptive_depth d;
+        adaptive_cascade c;
+        fnfl_arm_adaptive(d, c, k.adaptive_d, k.adaptive_window, k.adaptive_cooldown, k.adaptive_margin,
+                          k.cascade_adaptive);
+        expect(!d.on && !c.on, "arm off: both controllers armed off from config");
+        expect(d.window == 64 && d.cooldown == 64 && d.margin == 50, "arm off: the policy fields are still the config's");
+        expect(c.window == 64 && c.cooldown == 64, "arm off: the gate coupling shares the config's window/cooldown");
+        for (int32_t cfg = 1; cfg <= 4; ++cfg) {
+            for (int32_t i = 0; i < 32; ++i) {
+                expect(d.observe(cfg, cfg, 2, 14.15) == 0, "arm off: depth observe keeps its early return");
+                expect(d.depth_or(cfg) == cfg, "arm off: the config depth passes through verbatim");
+            }
+            expect(d.depth_or(cfg) == cfg && d.seen == 0 && d.changes == 0 && d.d_used[cfg] == 0,
+                   "arm off: the inert all-zero shape equals the unarmed take-1 one");
+        }
+        for (int32_t cfg = 2; cfg <= 4; ++cfg) {
+            for (int32_t i = 0; i < 32; ++i) {
+                expect(c.observe(cfg, i % 2 == 0, i % 4 != 0) == 0, "arm off: gate observe keeps its early return");
+                expect(c.order_or(cfg) == cfg, "arm off: the config gate order passes through verbatim");
+            }
+        }
+        expect(c.fires == 0 && c.changes == 0 && c.order == 0, "arm off: gate state untouched too");
+    }
+
+    // on config with non-default knobs: everything the switches carry must reach the controllers, and the
+    // observations must flow (the take-1 guard: with the defect this whole block observed nothing)
+    {
+        bind_config k;
+        k.adaptive_d = true; k.adaptive_window = 96; k.adaptive_cooldown = 32; k.adaptive_margin = 120;
+        k.cascade_adaptive = true;
+        adaptive_depth d;
+        adaptive_cascade c;
+        fnfl_arm_adaptive(d, c, k.adaptive_d, k.adaptive_window, k.adaptive_cooldown, k.adaptive_margin,
+                          k.cascade_adaptive);
+        expect(d.on && c.on, "arm on: both controllers armed on from config");
+        expect(d.window == 96 && d.cooldown == 32 && d.margin == 120,
+               "arm on: window/cooldown/margin are the config's, not the struct defaults");
+        expect(c.window == 96 && c.cooldown == 32, "arm on: the gate coupling shares the config's knobs");
+        rng r(777);
+        const int32_t steps = 240; // > window 96: the warmup clears on a real band that holds d3 unchanged
+        for (int32_t i = 0; i < steps; ++i) {
+            const int32_t d_eff = d.depth_or(config_d);
+            expect(d_eff >= 1 && d_eff <= 4, "arm on: the effective depth is always legal [1..4]");
+            d.observe(config_d, d_eff, chain_accept(k_profiles[1], d_eff, r), k_profiles[1].wall_ms);
+        }
+        expect(d.seen == steps, "arm on: the observations actually reach observe() (take-1 defect guard)");
+        expect(d.d_used[3] == steps && d.d_used[1] + d.d_used[2] + d.d_used[4] == 0,
+               "arm on: the request-line histogram is non-zero - the soak prod band holds d3");
+        expect(d.changes == 0 && d.depth_or(config_d) == 3,
+               "arm on: the census economics still hold the launch depth at the wide margin");
+        // the armed gate coupling rides the cascade too: the prod R2 stream loosens the config gate 3->2
+        // (700 steps: ~385 fired clears the gate warmup's 3 * window 96 = 288 fired samples)
+        rng g(11);
+        for (int32_t i = 0; i < 700; ++i) {
+            const bool fired = g.under(550);
+            const bool committed = fired && g.under(920);
+            c.observe(config_min_order, fired, committed);
+        }
+        expect(c.fires >= 3 * c.window, "arm on: the gate warmup was fed by real fired samples");
+        expect(c.order_or(config_min_order) == 2, "arm on: the armed gate coupling loosens the min-order 3->2");
+        expect(c.changes == 1, "arm on: loosens once, then holds (config-anchored, no oscillation)");
+        // the per-step rebind's contract: changed config values follow, the lagging memory survives (only
+        // the per-request counters are ever zeroed, at the telemetry line in runtime.cpp)
+        k.adaptive_window = 64; k.adaptive_margin = 60;
+        fnfl_arm_adaptive(d, c, k.adaptive_d, k.adaptive_window, k.adaptive_cooldown, k.adaptive_margin,
+                          k.cascade_adaptive);
+        expect(d.window == 64 && d.margin == 60, "rebind: the policy fields follow the changed config");
+        expect(d.seen == steps && d.ema_acc > 0 && d.reach[3] > 0 && d.depth_or(config_d) == 3,
+               "rebind: the lagging memory survives the rebind, the depth stays d3");
+        expect(d.observe(config_d, 3, 3, 14.15) == 0 && d.seen == steps + 1,
+               "rebind: the controller still observes after the rebind");
+        // flipping the switches off mid-flight re-arms inertness: the depth goes back to the config verbatim
+        k.adaptive_d = false; k.cascade_adaptive = false;
+        fnfl_arm_adaptive(d, c, k.adaptive_d, k.adaptive_window, k.adaptive_cooldown, k.adaptive_margin,
+                          k.cascade_adaptive);
+        expect(!d.on && !c.on, "rebind off: flipped switches re-arm the controllers off");
+        const int32_t seen_before = d.seen;
+        expect(d.observe(config_d, 3, 3, 14.15) == 0 && d.seen == seen_before,
+               "rebind off: observe early-returns again and touches no state");
+        expect(d.depth_or(config_d) == config_d && c.order_or(config_min_order) == config_min_order,
+               "rebind off: depth and gate pass the config values verbatim again");
     }
 
     printf("fnfl-adaptive-test: %d pass, %d fail\n", n_pass, n_fail);
