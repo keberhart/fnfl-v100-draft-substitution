@@ -477,7 +477,8 @@ std::string engine::settings() const {
              "fnfl_set_sampling); decision variants captured: 2 (the second: %d graphs, %.3f s, %.1f / %.1f MiB on "
              "cards 0 / 1); test-fail-step %d (SV1 test switch, 0 off); step log %s (SV1 test switch); executor %s "
              "(ME3; graphs %.1f / %.1f MiB on cards 0 / 1); cascade lookup %s (J10-T5b: order %d, cap %d a order; "
-             "mode %s, substitute gate order >= %d, lead >= %d)",
+             "mode %s, substitute gate order >= %d, lead >= %d); adaptive depth %s (J12: window %d, cooldown "
+             "%d, margin %d per-mille), gate coupling %s",
              n_slots(), c_.n_ctx_slot, c_.draft.attention.c_str(), c_.spec_d, c_.draft.subset.c_str(), eog.c_str(),
              s_.empty() ? 0.0 : double(s_[0].req.sampling.temp), s_.empty() ? 0 : s_[0].req.sampling.top_k,
              s_.empty() ? 0.0 : double(s_[0].req.sampling.top_p), s_.empty() ? 0.0 : double(s_[0].req.sampling.min_p),
@@ -487,7 +488,8 @@ std::string engine::settings() const {
              t ? double(t->graph_bytes(0)) / 1048576.0 : 0.0, t ? double(t->graph_bytes(1)) / 1048576.0 : 0.0,
              c_.cascade_ngram > 0 ? "on" : "off", c_.cascade_ngram, c_.cascade_cap,
              c_.cascade_mode == 2 ? "substitute" : c_.cascade_mode == 1 ? "append" : "off", c_.cascade_min_order,
-             c_.cascade_lead);
+             c_.cascade_lead, c_.adaptive_d ? "on" : "off", c_.adaptive_window, c_.adaptive_cooldown,
+             c_.adaptive_margin, c_.cascade_adaptive ? "on" : "off");
     std::string out = buf;
     if (n_slots() > 1) {
         // MU1: each slot's graphs (captured against its own frame)
@@ -577,6 +579,9 @@ void engine::cascade_subst(slot_rt & x, target & t, step_info & s) {
     if (s.d < 2 || x.casc.order <= 0) {
         return;
     }
+    // J12 (cascade coupling): the effective substitute gate order for this step. Off (the default):
+    // order_or returns c_.cascade_min_order, the value the shape init already assigned - unchanged.
+    x.casc.subst_min_order = x.adapt_c.order_or(c_.cascade_min_order);
     cascade_sync(x);
     const ledger & l = t.slot();
     if (l.pending < 0 || l.tok.empty()) {
@@ -654,6 +659,29 @@ void engine::finish(slot_rt & x, const char * ended) {
     x.casc_hit     = 0;
     x.casc_sub     = 0;
     x.casc_sub_hit = 0;
+    // J12: the adaptive controller's per-request line (its own line, so every existing FNFL parser is
+    // untouched, the J10 cascade line's precedent): the depth histogram the request ran + the policy changes
+    if (c_.adaptive_d) {
+        int32_t adapt_spec = 0;
+        for (const step_info & st : x.steps) {
+            adapt_spec += st.kind == 2 ? 1 : 0;
+        }
+        if (adapt_spec > 0) {
+            fprintf(stderr,
+                    "FNFL adaptive: policy window %d, cooldown %d, margin %d per-mille; d used, speculative "
+                    "steps 1:%lld 2:%lld 3:%lld 4:%lld; policy changes: spec_d %lld, cascade gate %lld\n",
+                    c_.adaptive_window, c_.adaptive_cooldown, c_.adaptive_margin,
+                    static_cast<long long>(x.adapt_d.d_used[1]), static_cast<long long>(x.adapt_d.d_used[2]),
+                    static_cast<long long>(x.adapt_d.d_used[3]), static_cast<long long>(x.adapt_d.d_used[4]),
+                    static_cast<long long>(x.adapt_d.changes), static_cast<long long>(x.adapt_c.changes));
+            fflush(stderr);
+        }
+    }
+    x.adapt_d.changes = 0; // J12: per-request telemetry counters; the controllers' memory (EMAs, reach,
+    x.adapt_c.changes = 0; // cooldowns) is deliberately kept across requests - it is the lagging estimate
+    for (int32_t j = 1; j <= 4; ++j) {
+        x.adapt_d.d_used[j] = 0;
+    }
     request_summary s;
     s.ended = ended;
     std::vector<double> wall, ph[4];
@@ -1105,6 +1133,8 @@ run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end
     // substitute (mode 2, J10-C): no candidate is looked up here (its key needs the draft's own prefix): the step
     // carries the slot's substitution hook, run once the draft filled the chain (cascade_subst).
     slot_rt & x = s_[size_t(slot)];
+    // J12: the depth this step runs with (adaptive off: c_.spec_d exactly, unchanged behaviour)
+    const int32_t spec_d = x.adapt_d.depth_or(c_.spec_d);
     int32_t cascade_token = -1;
     if (c_.cascade_ngram > 0 && c_.cascade_mode != 0) {
         if (x.casc.order != c_.cascade_ngram) {
@@ -1116,7 +1146,7 @@ run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end
             x.casc_cursor = 0;
         }
         cascade_sync(x);
-        if (c_.cascade_mode == 1 && std::min(max_spec_d, b - 1) > std::min(c_.spec_d, b - 1)) {
+        if (c_.cascade_mode == 1 && std::min(max_spec_d, b - 1) > std::min(spec_d, b - 1)) {
             const ledger & l = x.t->slot();
             if (l.pending >= 0 && !l.tok.empty()) {
                 const int32_t k = std::min(c_.cascade_ngram, int32_t(l.tok.size()));
@@ -1128,7 +1158,7 @@ run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end
     if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
         subst = [this, &x](target & t, step_info & st) { cascade_subst(x, t, st); };
     }
-    const bool ran = runtime::step(*s_[size_t(slot)].t, b, c_.spec_d, eog(slot), s, err_, nullptr, cascade_token,
+    const bool ran = runtime::step(*s_[size_t(slot)].t, b, spec_d, eog(slot), s, err_, nullptr, cascade_token,
                                    subst ? &subst : nullptr);
     const run_status st   = step_leave(slot, ran, s, out, n_out, end, d_out, a_out);
     const bool       left = st != run_status::ok || end;
@@ -1222,6 +1252,16 @@ run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32
             }
         }
     }
+    // J12: the slot's controllers ride on the closed step's d/a ledger (the lagging indicator; off:
+    // observe returns 0 without touching state). The cascade commit rule is step_leave's own casc_sub_hit
+    // definition, the same quantity the request line counts.
+    if (s.kind == 2 && c_.adaptive_d) {
+        x.adapt_d.observe(c_.spec_d, s.d, s.a, s.wall_s * 1e3);
+    }
+    if (s.kind == 2 && c_.cascade_adaptive) {
+        const bool committed = s.cascade && s.a >= s.d && (!s.cut || s.n_out > s.d);
+        x.adapt_c.observe(c_.cascade_min_order, s.cascade, committed);
+    }
     if (c_.record_hash && !x.t->stage_front()) {
         // TTTS1: the step's decision hash (spec run's records; a front stage's comes from the back)
         uint64_t    h = 0;
@@ -1289,9 +1329,10 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
             continue;
         }
         const target & t = *s_[size_t(slots[k])].t;
+        const int32_t  dk = s_[size_t(slots[k])].adapt_d.depth_or(c_.spec_d);  // J12 (off: c_.spec_d exactly)
         const bool     lane = joint_ != nullptr && !joint_off_ && t.graph_executor() != joint_->eager() &&
                               t.slot().u != 0 && b[k] >= 2 &&
-                              std::min(c_.spec_d, b[k] - 1) == c_.spec_d;  // FMS13: the round's full d, any d in 1 .. 4
+                              std::min(dk, b[k] - 1) == dk;  // FMS13: the round's full d, any d in 1 .. 4
         (lane ? mem : alone).push_back(k);
     }
     if (mem.size() < 2) {
@@ -1316,7 +1357,12 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
         const int32_t nm = static_cast<int32_t>(mem.size());
         bool drafted = false;
         if (joint_frame::draft_fits(dt, nm)) {
-            const int32_t dd = c_.spec_d;  // every member's min(spec_d, budget - 1) (FMS13: any d)
+            int32_t dd = 4;  // J12: the shared round's depth: the shallowest member's policy depth
+                             // (off: every member is c_.spec_d, so dd == c_.spec_d: unchanged).
+                             // every member's min(d, budget - 1) (FMS13: any d)
+            for (int32_t i = 0; i < nm; ++i) {
+                dd = std::min(dd, s_[size_t(slots[mem[i]])].adapt_d.depth_or(c_.spec_d));
+            }
             round_result rr[fn::xchg::max_lanes];
             bool dok[fn::xchg::max_lanes] = {};
             std::string dwhy[fn::xchg::max_lanes], derr;
@@ -1354,7 +1400,8 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
             if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
                 subst = [this, k, slots](target & t, step_info & st) { cascade_subst(s_[size_t(slots[k])], t, st); };
             }
-            if (!step_propose(*dt[i], b[k], c_.spec_d, t0, s[k], err_, nullptr, -1, subst ? &subst : nullptr)) {
+            const int32_t dk = s_[size_t(slots[k])].adapt_d.depth_or(c_.spec_d);  // J12 (off: c_.spec_d)
+            if (!step_propose(*dt[i], b[k], dk, t0, s[k], err_, nullptr, -1, subst ? &subst : nullptr)) {
                 leave(k, false, s[k]);
                 continue;
             }
@@ -1452,7 +1499,8 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
         if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
             subst = [this, k, slots](target & t, step_info & st) { cascade_subst(s_[size_t(slots[k])], t, st); };
         }
-        const bool ran = runtime::step(*s_[size_t(slots[k])].t, b[k], c_.spec_d, eog(slots[k]), s, err_, nullptr, -1,
+        const int32_t dk = s_[size_t(slots[k])].adapt_d.depth_or(c_.spec_d);  // J12 (off: c_.spec_d)
+        const bool ran = runtime::step(*s_[size_t(slots[k])].t, b[k], dk, eog(slots[k]), s, err_, nullptr, -1,
                                        subst ? &subst : nullptr);
         leave(k, ran, s);
     }

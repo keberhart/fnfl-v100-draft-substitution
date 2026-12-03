@@ -116,6 +116,13 @@ struct server_slot {
     // from the engine's step record; merged into metrics.n_accepted_per_pos on reset)
     std::vector<uint64_t> n_accepted_per_pos;
 
+    // J12 (adaptive depth): this slot's adaptive telemetry for the request (the depth a speculative step
+    // actually ran + spec_d transitions seen in the step ledger == the policy's changes; zero while
+    // --fnfl-adaptive-d 0). Merged into metrics.fnfl_adaptive_* on reset, the J11-M per-pos precedent
+    uint64_t adaptive_d_hist[5] = {0, 0, 0, 0, 0};
+    uint64_t adaptive_changes   = 0;
+    int32_t  adaptive_prev_d    = 0;
+
     std::function<void(int /* id_slot */)>   callback_on_release;
     std::function<void(const server_slot &)> callback_on_reset; // called before reset()
     // PC1: server_context installs this to snapshot the slot's engine state before a release resets it
@@ -146,6 +153,11 @@ struct server_slot {
         // note: callback_on_reset() must have run before this, see release()
         stats = {};
         n_accepted_per_pos.clear(); // J11-M: flushed with stats by callback_on_reset
+        for (auto & v : adaptive_d_hist) {
+            v = 0; // J12: flushed with stats by callback_on_reset
+        }
+        adaptive_changes = 0;
+        adaptive_prev_d  = 0;
 
         n_predict_max = -1;
     }
@@ -692,6 +704,11 @@ private:
         lp.config.cascade_mode   = params_base.fnfl.cascade_mode;      // J10-C
         lp.config.cascade_lead   = params_base.fnfl.cascade_lead;
         lp.config.cascade_min_order = params_base.fnfl.cascade_min_order;
+        lp.config.adaptive_d        = params_base.fnfl.adaptive_d;        // J12 (adaptive depth, §14)
+        lp.config.adaptive_window   = params_base.fnfl.adaptive_window;
+        lp.config.adaptive_cooldown = params_base.fnfl.adaptive_cooldown;
+        lp.config.adaptive_margin   = params_base.fnfl.adaptive_margin;
+        lp.config.cascade_adaptive  = params_base.fnfl.cascade_adaptive;
         lp.config.small_read_rows     = params_base.fnfl.small_read_rows;  // MUP1
         lp.config.draft_attention = params_base.fnfl.draft_attention;
         lp.config.check_state    = params_base.fnfl.check_state;
@@ -1955,6 +1972,16 @@ private:
             for (int32_t j = 0; j < r.d; ++j) {
                 slot.n_accepted_per_pos[j] += r.a > j ? 1 : 0;
             }
+            // J12: the adaptive controller's telemetry, filled only while it is armed (off: these counters
+            // stay zero and the fnfl_adaptive_* /metrics lines never appear). Used depth per speculative
+            // step + spec_d transitions in the step ledger (the policy changes, host-side observable)
+            if (params_base.fnfl.adaptive_d) {
+                slot.adaptive_d_hist[(size_t) r.d]++;
+                if (slot.adaptive_prev_d != 0 && r.d != slot.adaptive_prev_d) {
+                    slot.adaptive_changes++;
+                }
+                slot.adaptive_prev_d = r.d;
+            }
         }
 
         // the engine state now holds every token but the last of this step, which the next step feeds
@@ -2902,6 +2929,11 @@ private:
                 metrics.n_accepted_per_pos[i] += slot.n_accepted_per_pos[i];
             }
         }
+        // J12: the adaptive depth histogram + policy changes of the finished request (host-side only)
+        for (int i = 1; i <= 4; ++i) {
+            metrics.fnfl_adaptive_d_hist[i] += slot.adaptive_d_hist[i];
+        }
+        metrics.fnfl_adaptive_changes += slot.adaptive_changes;
     }
 };
 

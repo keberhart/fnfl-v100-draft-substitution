@@ -418,6 +418,11 @@ fnfl_engine * fnfl_load(const fnfl_load_params & params, fnfl_model_meta & meta,
     c.cascade_mode      = params.config.cascade_mode;      // J10-C
     c.cascade_lead      = params.config.cascade_lead;
     c.cascade_min_order = params.config.cascade_min_order;
+    c.adaptive_d        = params.config.adaptive_d;        // J12 (adaptive depth, STATUS fnfl-speculative §14)
+    c.adaptive_window   = params.config.adaptive_window;
+    c.adaptive_cooldown = params.config.adaptive_cooldown;
+    c.adaptive_margin   = params.config.adaptive_margin;
+    c.cascade_adaptive  = params.config.cascade_adaptive;
     c.small_read_rows = params.config.small_read_rows;  // MUP1
     c.draft.subset = params.config.draft_subset.empty() ? default_subset : params.config.draft_subset;
     c.eog = params.eog_ids;

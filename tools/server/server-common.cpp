@@ -99,6 +99,16 @@ json server_slot_stats::to_json() const {
         base["draft_n_accepted"] = n_draft_accepted;
     }
 
+    // J12 (adaptive depth, fnfl-speculative §14): emitted only once the controller has actually run
+    // (off: the keys never appear, /metrics stays byte-identical to the cascade-subst baseline)
+    if (fnfl_adaptive_d_hist[1] + fnfl_adaptive_d_hist[2] + fnfl_adaptive_d_hist[3] + fnfl_adaptive_d_hist[4] > 0) {
+        base["fnfl_adaptive_d_hist1"]       = fnfl_adaptive_d_hist[1];
+        base["fnfl_adaptive_d_hist2"]       = fnfl_adaptive_d_hist[2];
+        base["fnfl_adaptive_d_hist3"]       = fnfl_adaptive_d_hist[3];
+        base["fnfl_adaptive_d_hist4"]       = fnfl_adaptive_d_hist[4];
+        base["fnfl_adaptive_changes_total"] = fnfl_adaptive_changes;
+    }
+
     return base;
 }
 
