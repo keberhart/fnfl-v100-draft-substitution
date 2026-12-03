@@ -184,11 +184,14 @@ struct fnfl_model_meta {
 };
 
 // one step's result: the 1-5 accepted tokens (SP2), and whether the slot's generation ended (an end-of-generation
-// token)
+// token). J11-M (draft telemetry): d/a: the step's draft proposals and how many were accepted (a speculative step;
+// 0: a one-token step, or a path that carries no draft record yet - the split's pipe)
 struct fnfl_step_result {
     int32_t tokens[5] = {};
     int32_t n_tokens = 0;
     bool end = false;
+    int32_t d = 0;
+    int32_t a = 0;
 };
 
 const char * fnfl_status_str(fnfl_status status);

@@ -112,6 +112,10 @@ struct server_slot {
 
     server_slot_stats stats;
 
+    // J11-M (draft telemetry): accepted count at each proposal position for this slot's request (fed by apply_step
+    // from the engine's step record; merged into metrics.n_accepted_per_pos on reset)
+    std::vector<uint64_t> n_accepted_per_pos;
+
     std::function<void(int /* id_slot */)>   callback_on_release;
     std::function<void(const server_slot &)> callback_on_reset; // called before reset()
     // PC1: server_context installs this to snapshot the slot's engine state before a release resets it
@@ -141,6 +145,7 @@ struct server_slot {
 
         // note: callback_on_reset() must have run before this, see release()
         stats = {};
+        n_accepted_per_pos.clear(); // J11-M: flushed with stats by callback_on_reset
 
         n_predict_max = -1;
     }
@@ -1936,6 +1941,22 @@ private:
             return;
         }
 
+        // J11-M (draft telemetry): the engine's draft record for this step (d 0: a one-token step, or the split's
+        // pipe whose wire record carries none yet). n_draft_verif_steps: draft tokens the target actually ran rows
+        // over - the accepted ones plus the first rejected (mainline llama.cpp semantics). per position: accepted
+        // count at each proposal index, mainline n_accepted_per_pos semantics
+        if (r.d > 0) {
+            slot.stats.n_draft_tokens      += (uint64_t) r.d;
+            slot.stats.n_draft_accepted    += (uint64_t) r.a;
+            slot.stats.n_draft_verif_steps += (uint64_t) (r.a < r.d ? r.a + 1 : r.d);
+            if (slot.n_accepted_per_pos.size() < (size_t) r.d) {
+                slot.n_accepted_per_pos.resize((size_t) r.d, 0);
+            }
+            for (int32_t j = 0; j < r.d; ++j) {
+                slot.n_accepted_per_pos[j] += r.a > j ? 1 : 0;
+            }
+        }
+
         // the engine state now holds every token but the last of this step, which the next step feeds
         if (slot.sampled != LLAMA_TOKEN_NULL) {
             slot.prompt.tokens.push_back(slot.sampled);
@@ -2872,6 +2893,15 @@ private:
         metrics.n_draft_tokens      += slot.stats.n_draft_tokens;
         metrics.n_draft_accepted    += slot.stats.n_draft_accepted;
         metrics.n_draft_verif_steps += slot.stats.n_draft_verif_steps;
+        // J11-M: the per-position acceptance histogram (already shaped for the /metrics draft_n_accepted_per_pos lines)
+        if (!slot.n_accepted_per_pos.empty()) {
+            if (metrics.n_accepted_per_pos.size() < slot.n_accepted_per_pos.size()) {
+                metrics.n_accepted_per_pos.resize(slot.n_accepted_per_pos.size(), 0);
+            }
+            for (size_t i = 0; i < slot.n_accepted_per_pos.size(); ++i) {
+                metrics.n_accepted_per_pos[i] += slot.n_accepted_per_pos[i];
+            }
+        }
     }
 };
 

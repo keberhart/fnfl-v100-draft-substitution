@@ -786,9 +786,11 @@ fnfl_status fnfl_step(fnfl_engine * engine, int32_t slot, fnfl_step_result & res
         }
         result.n_tokens = out.n_out;
         result.end      = out.end;
+        result.d        = out.d; // J11-M (0 on the split: group_end's wire record carries no draft stats yet)
+        result.a        = out.a;
         return to_status(out.st);
     }
-    return to_status(engine->rt.step(slot, result.tokens, result.n_tokens, result.end));
+    return to_status(engine->rt.step(slot, result.tokens, result.n_tokens, result.end, &result.d, &result.a));
 }
 
 fnfl_status fnfl_step_joint(fnfl_engine * engine, const int32_t * slots, int32_t n, fnfl_step_result * results,
@@ -816,6 +818,8 @@ fnfl_status fnfl_step_joint(fnfl_engine * engine, const int32_t * slots, int32_t
         }
         results[k].n_tokens = out[k].n_out;
         results[k].end      = out[k].end;
+        results[k].d        = out[k].d; // J11-M
+        results[k].a        = out[k].a;
         status[k]           = to_status(out[k].st);
         errors[k]           = out[k].why;
     }
@@ -862,6 +866,8 @@ fnfl_status fnfl_step_pipe(fnfl_engine *      engine,
         }
         results[k].n_tokens = out[k].n_out;
         results[k].end = out[k].end;
+        results[k].d = out[k].d; // J11-M (0 on the split until the back's wire record carries the draft stats)
+        results[k].a = out[k].a;
         status[k] = to_status(out[k].st);
         errors[k] = out[k].why;
     }

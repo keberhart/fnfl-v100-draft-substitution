@@ -207,6 +207,9 @@ struct joint_step_out {
     bool joint = false; // its verify round was a joint round's lane
     run_status st = run_status::ok;
     std::string why; // the failure's reason (the engine's error() for this slot)
+    // J11-M (draft telemetry): the step's draft stats (kind 2 only: drafts proposed / accepted; 0 otherwise)
+    int32_t d = 0;
+    int32_t a = 0;
 };
 
 // a request's options (fnfl_set_sampling)
@@ -337,7 +340,8 @@ class engine {
                                      const std::vector<prompt_image> * images   = nullptr);
     // out holds max_step_tokens tokens. MU1: the slot's next cells mapped first (the KV pool; an idle slot reclaimed
     // when the pool is full; no_context when it stays full)
-    run_status step(int32_t slot, int32_t * out, int32_t & n_out, bool & end);
+    run_status step(int32_t slot, int32_t * out, int32_t & n_out, bool & end, int32_t * d_out = nullptr,
+                    int32_t * a_out = nullptr);
     // FMU2: one step of each of n distinct slots (1..4), as step each: the slots whose step is a speculative one at
     // d = 4 take their verify rounds as one joint round (fn/runtime/joint.h) when two or more do, between their own
     // draft steps and catch-ups; every other slot's step runs alone. res[k] is slots[k]'s (step's outputs and status)
@@ -547,7 +551,8 @@ class engine {
     run_status failed(run_status s, const std::string & what);
     // step's halves around its rounds: the checks and cells (b: the budget), and the record of a step that ran or not
     run_status step_enter(int32_t slot, const int32_t * out, int32_t & b);
-    run_status step_leave(int32_t slot, bool ran, const step_info & s, int32_t * out, int32_t & n_out, bool & end);
+    run_status step_leave(int32_t slot, bool ran, const step_info & s, int32_t * out, int32_t & n_out, bool & end,
+                          int32_t * d_out = nullptr, int32_t * a_out = nullptr);
     // the slot's open request's closing check and summary (ended: why it ended)
     void finish(slot_rt & x, const char * ended);
     // J10-T5b: bring the slot's cascade table up to its ledger (off: does nothing; a shrunken ledger rebuilds from
