@@ -45,6 +45,14 @@ struct fnfl_config {
     int32_t cascade_mode      = 1;
     int32_t cascade_lead      = 2;
     int32_t cascade_min_order = 2;
+    // J12 (--fnfl-adaptive-d 0|1, --fnfl-adaptive-window, --fnfl-adaptive-cooldown, --fnfl-adaptive-margin,
+    // --fnfl-cascade-adaptive): the adaptive spec_d controller + gate coupling (fn/runtime/adaptive_depth.h).
+    // Defaults 0/false: the behaviour without the switches exactly.
+    bool     adaptive_d        = false;
+    int32_t  adaptive_window   = 64;
+    int32_t  adaptive_cooldown = 64;
+    int32_t  adaptive_margin   = 50;
+    bool     cascade_adaptive  = false;
     // MUP1 (--fnfl-small-read-rows N, 0 .. 8192; 0 off): beside writers a read of at most N rows runs in one step
     int32_t     small_read_rows = 512;
     // SP2's switch (--fnfl-draft-attention dense|sparse; empty: dense): the draft's attention over its cells; it

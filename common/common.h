@@ -449,6 +449,11 @@ struct common_params_fnfl {
     int32_t              cascade_mode   = 1;     // J10-C: 0 off, 1 append (T5b/w203), 2 substitute: --fnfl-cascade-mode
     int32_t              cascade_lead   = 2;     // J10-C: substitute gate, the key's argmax lead: --fnfl-cascade-lead
     int32_t              cascade_min_order = 2;  // J10-C: substitute gate, the shortest key: --fnfl-cascade-min-order
+    bool                 adaptive_d        = false; // J12: adaptive spec_d (0|1): --fnfl-adaptive-d (0 = baseline exactly)
+    int32_t              adaptive_window   = 64;    // J12: the accept-rate EMA's time constant, spec steps: --fnfl-adaptive-window
+    int32_t              adaptive_cooldown = 64;    // J12: spec steps between policy changes: --fnfl-adaptive-cooldown
+    int32_t              adaptive_margin   = 50;   // J12: the EV hysteresis band, per-mille: --fnfl-adaptive-margin
+    bool                 cascade_adaptive  = false; // J12: substitution gate coupling (0|1): --fnfl-cascade-adaptive
     int32_t              small_read_rows = 512;   // MUP1: beside writers a read of at most N rows runs in one step
     // APF1 (--fnfl-writer-pause-ms P, 10 .. 1,000; live through POST /props tu.writer_pause_ms): beside writers each
     // box runs read units only before the latest start that keeps every writer group's next step within P ms
