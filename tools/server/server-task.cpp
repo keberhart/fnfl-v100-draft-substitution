@@ -1672,6 +1672,24 @@ std::string server_task_result_metrics::to_metrics() {
                    << "llamacpp:fnfl_adaptive_changes_total " << metrics.fnfl_adaptive_changes << "\n";
     }
 
+    // J14 (cascade chain): the chain mode's telemetry, emitted once chain steps actually ran (off / modes
+    // append / substitute: the counters stay zero and these lines never appear)
+    if (metrics.fnfl_chain_steps > 0) {
+        prometheus << "# HELP llamacpp:fnfl_chain_steps_total FNFL chain steps (whole draft built from gated "
+                      "ngram lookups, no MTP draft passes)\n"
+                   << "# TYPE llamacpp:fnfl_chain_steps_total counter\n"
+                   << "llamacpp:fnfl_chain_steps_total " << metrics.fnfl_chain_steps << "\n";
+        prometheus << "# HELP llamacpp:fnfl_chain_len_hist FNFL chain steps per chain length (links per step)\n"
+                   << "# TYPE llamacpp:fnfl_chain_len_hist counter\n";
+        for (int len = 1; len <= 4; len++) {
+            prometheus << "llamacpp:fnfl_chain_len_hist{len=\"" << len << "\"} "
+                       << metrics.fnfl_chain_len_hist[len] << "\n";
+        }
+        prometheus << "# HELP llamacpp:fnfl_chain_hits_total FNFL chain links verified and committed\n"
+                   << "# TYPE llamacpp:fnfl_chain_hits_total counter\n"
+                   << "llamacpp:fnfl_chain_hits_total " << metrics.fnfl_chain_hits << "\n";
+    }
+
     return prometheus.str();
 }
 

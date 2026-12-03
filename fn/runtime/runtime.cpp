@@ -100,7 +100,8 @@ bool extend_ledger(target & t, const int32_t * tokens, int32_t n, std::string & 
 }
 
 bool step(target & t, int32_t budget, int32_t d_max, const std::vector<int32_t> & eog, step_info & s,
-          std::string & err, const after_draft_fn * after_draft, int32_t cascade_token, const draft_subst_fn * subst) {
+          std::string & err, const after_draft_fn * after_draft, int32_t cascade_token, const draft_subst_fn * subst,
+          const chain_propose_fn * chain) {
     s = step_info();
     const auto t0 = clk::now();
     s.n_before = t.slot().n;
@@ -132,7 +133,7 @@ bool step(target & t, int32_t budget, int32_t d_max, const std::vector<int32_t> 
         s.waits = 1;
         s.to_one_s = after(t0, r.t_done_s);
     } else {
-        if (!step_propose(t, budget, d_max, t0, s, err, after_draft, cascade_token, subst)) {
+        if (!step_propose(t, budget, d_max, t0, s, err, after_draft, cascade_token, subst, chain)) {
             return false;
         }
         round_result rv;
@@ -148,9 +149,30 @@ bool step(target & t, int32_t budget, int32_t d_max, const std::vector<int32_t> 
 
 bool step_propose(target & t, int32_t budget, int32_t d_max, std::chrono::steady_clock::time_point t0, step_info & s,
                   std::string & err, const after_draft_fn * after_draft, int32_t cascade_token,
-                  const draft_subst_fn * subst) {
+                  const draft_subst_fn * subst, const chain_propose_fn * chain) {
     round_result r;
     const int32_t d = std::min(d_max, budget - 1);
+    // J14 (cascade chain, mode 3): the engine installs chain only with cascade on and cascade_mode == 3; the hook's
+    // own arming (fnfl_arm_cascade_chain in engine::cascade_chain_step) keeps it dark otherwise. A chain of k >= 1
+    // gated links replaces the draft: no draft_step call - the draft's draft-delta contract (fn/runtime/target.h)
+    // is that a draft round writes its d speculative cells WITHOUT advancing draft_n(), and only draft_catchup
+    // advances it; a step that never drafts leaves draft_n() at the committed position, and step_close's
+    // draft_catchup(n_out) advances it by exactly the accepted rows - no rollback machinery needed, none added.
+    // The substitute hook does not run either (mode doctrine: exactly one cascade mode fires a step; the engine
+    // installs subst for mode 2 and chain for mode 3, never both). k == 0 (no gated first link, a cold ledger, or
+    // a dark state): the path below is today's, unchanged. chain == nullptr (cascade off, modes 0/1/2): nothing
+    // here changes - off-invariance by construction
+    if (chain != nullptr) {
+        const int32_t k = (*chain)(t, d, s.prop);
+        if (k >= 1) {
+            s.kind          = 2;
+            s.d             = k;
+            s.cascade       = true;
+            s.chain_k       = k;
+            s.chain_avoided = d; // the draft passes the skipped draft_step(d) would have paid for this step
+            return true;
+        }
+    }
     if (!t.draft_step(d, r, err)) {
         return false;
     }
@@ -358,6 +380,19 @@ bool engine::init(std::unique_ptr<model::model> m, const engine_config & c, std:
         x.casc_hit     = 0;
         x.casc_sub     = 0; // J10-C
         x.casc_sub_hit = 0;
+        // J14 (arming, the same lesson as the J12 line below): bind the slot's chain state to the engine config
+        // right here, at the cascade bind's own place. Dark unless cascade is on AND cascade_mode is 3 (cap 0:
+        // engine::cascade_chain_step returns 0 whatever the tail says and step_propose's chain branch never
+        // fires), so cascade off and modes 0/1/2 are byte-identical today's behaviour - the zero-histogram
+        // guard for a chain window
+        fnfl_arm_cascade_chain(x.chain, c_.cascade_ngram, c_.cascade_mode, c_.cascade_chain, c_.cascade_min_order,
+                               c_.cascade_lead);
+        x.chain_steps = 0;
+        x.chain_committed = 0;
+        x.chain_avoided = 0;
+        for (auto & v : x.chain_hist) {
+            v = 0;
+        }
         // J12 (arming fix, the w226 take-1 defect): bind the slot's adaptive controllers to the engine
         // config right here, the cascade bind's own place. Unarmed they are inert whatever the switches
         // say (observe() early-returns on a false on, depth_or returns the config depth), so --fnfl-
@@ -478,13 +513,24 @@ std::string engine::settings() const {
     }
     const target * t = s_.empty() ? nullptr : s_[0].t.get();
     char buf[1792];
+    // J14 (settings self-declaration, the settings-proof law): mode 3 declares itself as chain with its chain
+    // length and the exact gate; modes 0/1/2 and off keep the wording they had before this feature, byte for byte
+    char casc_txt[192];
+    if (c_.cascade_mode == 3) {
+        snprintf(casc_txt, sizeof(casc_txt), "mode chain, chain length %d (gate order >= %d, lead >= %d)",
+                 c_.cascade_chain, c_.cascade_min_order, c_.cascade_lead);
+    } else {
+        snprintf(casc_txt, sizeof(casc_txt), "mode %s, substitute gate order >= %d, lead >= %d",
+                 c_.cascade_mode == 2 ? "substitute" : c_.cascade_mode == 1 ? "append" : "off", c_.cascade_min_order,
+                 c_.cascade_lead);
+    }
     snprintf(buf, sizeof(buf),
              "FNFL settings: slots %d; cells %d; draft on, attention %s (SP2's switch), d %d, subset %s; "
              "end-of-generation IDs [%s]; launch sampler T %.2f top-k %d top-p %.2f min-p %.2f (per request: "
              "fnfl_set_sampling); decision variants captured: 2 (the second: %d graphs, %.3f s, %.1f / %.1f MiB on "
              "cards 0 / 1); test-fail-step %d (SV1 test switch, 0 off); step log %s (SV1 test switch); executor %s "
              "(ME3; graphs %.1f / %.1f MiB on cards 0 / 1); cascade lookup %s (J10-T5b: order %d, cap %d a order; "
-             "mode %s, substitute gate order >= %d, lead >= %d); adaptive depth %s (J12: window %d, cooldown "
+             "%s); adaptive depth %s (J12: window %d, cooldown "
              "%d, margin %d per-mille), gate coupling %s",
              n_slots(), c_.n_ctx_slot, c_.draft.attention.c_str(), c_.spec_d, c_.draft.subset.c_str(), eog.c_str(),
              s_.empty() ? 0.0 : double(s_[0].req.sampling.temp), s_.empty() ? 0 : s_[0].req.sampling.top_k,
@@ -494,8 +540,7 @@ std::string engine::settings() const {
              c_.test_fail_step, c_.log_steps ? "on" : "off", t && t->graph_executor() ? "graph" : "eager",
              t ? double(t->graph_bytes(0)) / 1048576.0 : 0.0, t ? double(t->graph_bytes(1)) / 1048576.0 : 0.0,
              c_.cascade_ngram > 0 ? "on" : "off", c_.cascade_ngram, c_.cascade_cap,
-             c_.cascade_mode == 2 ? "substitute" : c_.cascade_mode == 1 ? "append" : "off", c_.cascade_min_order,
-             c_.cascade_lead, c_.adaptive_d ? "on" : "off", c_.adaptive_window, c_.adaptive_cooldown,
+             casc_txt, c_.adaptive_d ? "on" : "off", c_.adaptive_window, c_.adaptive_cooldown,
              c_.adaptive_margin, c_.cascade_adaptive ? "on" : "off");
     std::string out = buf;
     if (n_slots() > 1) {
@@ -614,6 +659,58 @@ void engine::cascade_subst(slot_rt & x, target & t, step_info & s) {
     }
 }
 
+// J14 (chain mode 3): the chain decision for one proposed step (chain_propose_fn; engine::step and step_joint_body's
+// alone lanes install it only when --fnfl-cascade-mode chain). A chain step builds its whole draft prefix host-side
+// and pays zero GPU draft passes: link j's key tail is the slot's committed ledger tail (the last cascade_ngram
+// tokens, chronological - the same source cascade_subst reads) plus the already chosen links 0 .. j - 1, and each
+// link clears exactly the substitution gate (cascade_lookup::lookup_subst: the longest available key decides alone,
+// order >= cascade_min_order and entry lead >= cascade_lead, no fallback to a shorter key). The chain stops at the
+// first lookup miss / gate failure and never skips ahead (cascade_chain_build). The table only ever observes
+// committed transitions (cascade_sync): links are speculation until verified, nothing here teaches it (ledger
+// purity). Wiring (J12's take-1 lesson - the switches existed but nothing armed the live state): the slot's chain
+// state is armed from the engine config at every call (fnfl_arm_cascade_chain); cascade off or mode != 3 keeps it
+// dark (cap 0: k is 0 whatever the tail says, the step's path stays today's exactly). Returning k >= 1 makes
+// step_propose skip draft_step (target's draft-delta contract: draft_n() stands at the committed position, and
+// step_close's draft_catchup advances it by exactly the accepted rows) and skip the substitute hook - exactly one
+// cascade mode fires a step.
+int32_t engine::cascade_chain_step(slot_rt & x, target & t, int32_t cap, int32_t * links) {
+    fnfl_arm_cascade_chain(x.chain, c_.cascade_ngram, c_.cascade_mode, c_.cascade_chain, c_.cascade_min_order,
+                           c_.cascade_lead); // per-step rebind: engine_config is the single source
+    if (x.chain.dark() || x.casc.order <= 0 || cap < 1) {
+        return 0; // dark: no chain output is possible, and the table is not touched
+    }
+    // J12 (cascade coupling): the effective substitute gate order for this step, exactly as cascade_subst computes
+    // it. Off (the default; the J14 windows run cascade_adaptive 0): order_or returns c_.cascade_min_order verbatim.
+    x.casc.subst_min_order = x.adapt_c.order_or(c_.cascade_min_order);
+    cascade_sync(x);
+    const ledger & l = t.slot();
+    if (l.pending < 0 || l.tok.empty()) {
+        x.chain.last_order = 0;
+        x.chain.last_lead  = 0;
+        return 0; // no committed context to key on: the zero-hit fallback
+    }
+    // the key's seed sequence: the ledger's last cascade_ngram tokens (chronological); cascade_chain_build then
+    // extends it with the chosen links, one link at a time
+    std::vector<int32_t> tail;
+    tail.reserve(size_t(c_.cascade_ngram) + size_t(x.chain.cap));
+    const int32_t nled = std::min(c_.cascade_ngram, int32_t(l.tok.size()));
+    for (int32_t j = 0; j < nled; ++j) {
+        tail.push_back(l.tok[size_t(l.tok.size() - size_t(nled) + size_t(j))]);
+    }
+    const cascade_chain_out cr =
+        cascade_chain_build(tail.data(), int32_t(tail.size()), x.chain.cap, cap,
+                            [&x](const int32_t * key_tail, int32_t n_tail, int32_t * order_out, int32_t * lead_out) {
+                                return x.casc.lookup_subst(key_tail, n_tail, order_out, lead_out);
+                            });
+    x.chain.last_order = cr.first_order;
+    x.chain.last_lead  = cr.first_lead;
+    const int32_t k = std::min(cr.k, max_spec_d); // row ceiling twice rather than trust one clamp
+    for (int32_t j = 0; j < k; ++j) {
+        links[j] = cr.links[size_t(j)];
+    }
+    return k;
+}
+
 int32_t engine::budget(const slot_rt & x) const {
     const ledger & l = x.t->slot();
     const int64_t n_ctx = x.req.n_ctx > 0 ? std::min(x.req.n_ctx, c_.n_ctx_slot) : c_.n_ctx_slot;
@@ -666,6 +763,26 @@ void engine::finish(slot_rt & x, const char * ended) {
     x.casc_hit     = 0;
     x.casc_sub     = 0;
     x.casc_sub_hit = 0;
+    // J14 (chain mode 3): the chain's per-request census line (its own line, the J10 cascade / J12 adaptive
+    // precedent: every existing FNFL parser untouched): printed ONLY when mode 3 ran at least one chain step -
+    // a cascade-off arm, a mode 0/1/2 arm and an armed-but-no-hit chain arm print zero such lines (the
+    // zero-histogram guard: an empty census in a chain window is an engine defect, not a quiet arm)
+    if (c_.cascade_ngram > 0 && c_.cascade_mode == 3 && x.chain_steps > 0) {
+        fprintf(stderr,
+                "FNFL chain: steps %lld, links 1:%lld 2:%lld 3:%lld 4:%lld; committed %lld; mtp passes avoided "
+                "%lld\n",
+                static_cast<long long>(x.chain_steps), static_cast<long long>(x.chain_hist[1]),
+                static_cast<long long>(x.chain_hist[2]), static_cast<long long>(x.chain_hist[3]),
+                static_cast<long long>(x.chain_hist[4]), static_cast<long long>(x.chain_committed),
+                static_cast<long long>(x.chain_avoided));
+        fflush(stderr);
+    }
+    x.chain_steps     = 0; // per-request telemetry counters (reset like the cascade and adaptive ones)
+    x.chain_committed = 0;
+    x.chain_avoided   = 0;
+    for (int32_t j = 1; j <= cascade_chain_max; ++j) {
+        x.chain_hist[j] = 0;
+    }
     // J12: the adaptive controller's per-request line (its own line, so every existing FNFL parser is
     // untouched, the J10 cascade line's precedent): the depth histogram the request ran + the policy changes
     if (c_.adaptive_d) {
@@ -1122,7 +1239,8 @@ run_status engine::step_enter(int32_t slot, const int32_t * out, int32_t & b) {
     return run_status::ok;
 }
 
-run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end, int32_t * d_out, int32_t * a_out) {
+run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end, int32_t * d_out, int32_t * a_out,
+                        int32_t * chain_out, int32_t * chain_committed_out) {
     n_out = 0;
     end = false;
     const double     t0 = pace::clock_ms();
@@ -1176,9 +1294,24 @@ run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end
     if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
         subst = [this, &x](target & t, step_info & st) { cascade_subst(x, t, st); };
     }
+    // J14 (chain mode 3): the chain hook, the mode 3 counterpart of subst. Mode doctrine: exactly one cascade
+    // mode fires a step - subst is installed only for mode 2, chain only for mode 3, and append's cascade_token
+    // only for mode 1 (above), so no step ever carries two modes. The hook self-arms (engine::cascade_chain_step):
+    // a dark state returns 0 and the step runs today's path unchanged
+    chain_propose_fn chain;
+    if (c_.cascade_ngram > 0 && c_.cascade_mode == 3) {
+        chain = [this, &x, &s](target & t, int32_t cap, int32_t * links) {
+            const int32_t k = cascade_chain_step(x, t, cap, links);
+            if (k >= 1) {
+                s.cascade_order = x.chain.last_order; // the census gate report, like cascade_subst's
+                s.cascade_lead  = x.chain.last_lead;
+            }
+            return k;
+        };
+    }
     const bool ran = runtime::step(*s_[size_t(slot)].t, b, spec_d, eog(slot), s, err_, nullptr, cascade_token,
-                                   subst ? &subst : nullptr);
-    const run_status st   = step_leave(slot, ran, s, out, n_out, end, d_out, a_out);
+                                   subst ? &subst : nullptr, chain ? &chain : nullptr);
+    const run_status st   = step_leave(slot, ran, s, out, n_out, end, d_out, a_out, chain_out, chain_committed_out);
     const bool       left = st != run_status::ok || end;
     pace_steps(&slot, 1, t0, &left);
     return st;
@@ -1223,7 +1356,7 @@ void engine::step_joint(const int32_t * slots, int32_t n, joint_step_out * res) 
 }
 
 run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32_t * out, int32_t & n_out, bool & end,
-                              int32_t * d_out, int32_t * a_out) {
+                              int32_t * d_out, int32_t * a_out, int32_t * chain_out, int32_t * chain_committed_out) {
     slot_rt & x = s_[size_t(slot)];
     // J11-M (draft telemetry): a step reports no drafts unless its record says otherwise
     if (d_out != nullptr) {
@@ -1231,6 +1364,13 @@ run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32
     }
     if (a_out != nullptr) {
         *a_out = 0;
+    }
+    // J14 (chain census): a step reports no chain unless its record says otherwise
+    if (chain_out != nullptr) {
+        *chain_out = 0;
+    }
+    if (chain_committed_out != nullptr) {
+        *chain_committed_out = 0;
     }
     if (!ran) {
         const std::string what = "step: " + err_;
@@ -1257,7 +1397,24 @@ run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32
     // J10-T5b / J10-C: the cascade's per-request account (its token is the chain's last draft; a hit counts only
     // when the whole chain was accepted). append keeps the w203 definition (widened steps) for control parity;
     // substitute counts fired steps and fired-and-committed ones (committed: the candidate survived an EOS cut).
-    if (s.cascade) {
+    // J14: a chain step (s.chain_k > 0, only possible with cascade on and mode 3) rides its OWN account instead -
+    // it must not inflate the append census (modes 0/1/2 never set chain_k: off-invariance by construction).
+    // A committed chain link is the verify rule in fn/runtime/cascade_chain.h (link j verified iff j < a, and
+    // its token survived the EOS cut: j + 1 < n_out) - links accepted only if verified
+    if (s.chain_k > 0) {
+        ++x.chain_steps;
+        if (s.chain_k <= cascade_chain_max) {
+            ++x.chain_hist[s.chain_k];
+        }
+        x.chain_committed += cascade_chain_committed(s.chain_k, s.a, s.n_out);
+        x.chain_avoided += s.chain_avoided; // the draft passes the skipped draft_step(d) would have paid
+        if (chain_out != nullptr) {
+            *chain_out = s.chain_k;
+        }
+        if (chain_committed_out != nullptr) {
+            *chain_committed_out = cascade_chain_committed(s.chain_k, s.a, s.n_out);
+        }
+    } else if (s.cascade) {
         if (c_.cascade_mode == 2) {
             ++x.casc_sub;
             if (s.a >= s.d && (!s.cut || s.n_out > s.d)) {
@@ -1358,7 +1515,8 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
         mem.clear();
     }
     const auto leave = [&](int32_t k, bool ran, const step_info & s) {
-        res[k].st = step_leave(slots[k], ran, s, res[k].out, res[k].n_out, res[k].end, &res[k].d, &res[k].a);
+        res[k].st = step_leave(slots[k], ran, s, res[k].out, res[k].n_out, res[k].end, &res[k].d, &res[k].a,
+                               &res[k].chain, &res[k].chain_committed);
         res[k].why = res[k].st == run_status::ok ? std::string() : err_;
     };
     if (!mem.empty()) {
@@ -1373,8 +1531,15 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
             s[mem[i]].n_before = dt[i]->slot().n;
         }
         const int32_t nm = static_cast<int32_t>(mem.size());
+        // J14 (chain mode 3): a chain step has NO draft round to share - a member that skipped the shared draft
+        // alone would break the shared round's shape (it exists to run ONE draft round for all members), so a
+        // chain mode does not enter the shared draft: its members propose through the chain hook below (and an
+        // alone draft on a chain miss, exactly as configured), while the joint VERIFY round and the joint
+        // catch-up stay shared, unchanged. cascade_mode is engine-wide, so a frame is either all-chain or not;
+        // modes 0/1/2 and cascade off take the shared draft exactly as before (off-invariance)
+        const bool chain_mode = c_.cascade_ngram > 0 && c_.cascade_mode == 3;
         bool drafted = false;
-        if (joint_frame::draft_fits(dt, nm)) {
+        if (!chain_mode && joint_frame::draft_fits(dt, nm)) {
             int32_t dd = 4;  // J12: the shared round's depth: the shallowest member's policy depth
                              // (off: every member is c_.spec_d, so dd == c_.spec_d: unchanged).
                              // every member's min(d, budget - 1) (FMS13: any d)
@@ -1418,8 +1583,22 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
             if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
                 subst = [this, k, slots](target & t, step_info & st) { cascade_subst(s_[size_t(slots[k])], t, st); };
             }
+            // J14 (chain mode 3): the per-member proposal here is the chain hook first (see above: a chain mode
+            // never shares the draft round); k >= 1 replaces the draft entirely, k == 0 drafts alone as before
+            chain_propose_fn chain;
+            if (chain_mode) {
+                chain = [this, k, slots, &s](target & t, int32_t cap, int32_t * links) {
+                    const int32_t kk = cascade_chain_step(s_[size_t(slots[k])], t, cap, links);
+                    if (kk >= 1) {
+                        s[k].cascade_order = s_[size_t(slots[k])].chain.last_order;
+                        s[k].cascade_lead  = s_[size_t(slots[k])].chain.last_lead;
+                    }
+                    return kk;
+                };
+            }
             const int32_t dk = s_[size_t(slots[k])].adapt_d.depth_or(c_.spec_d);  // J12 (off: c_.spec_d)
-            if (!step_propose(*dt[i], b[k], dk, t0, s[k], err_, nullptr, -1, subst ? &subst : nullptr)) {
+            if (!step_propose(*dt[i], b[k], dk, t0, s[k], err_, nullptr, -1, subst ? &subst : nullptr,
+                              chain ? &chain : nullptr)) {
                 leave(k, false, s[k]);
                 continue;
             }
@@ -1517,9 +1696,22 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
         if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
             subst = [this, k, slots](target & t, step_info & st) { cascade_subst(s_[size_t(slots[k])], t, st); };
         }
+        // J14 (chain mode 3): the alone lanes get the chain hook too (a chain-mode slot lands here when the
+        // frame has no joint path); k >= 1 replaces the draft, k == 0 drafts alone as before
+        chain_propose_fn chain;
+        if (c_.cascade_ngram > 0 && c_.cascade_mode == 3) {
+            chain = [this, k, slots, &s](target & t, int32_t cap, int32_t * links) {
+                const int32_t kk = cascade_chain_step(s_[size_t(slots[k])], t, cap, links);
+                if (kk >= 1) {
+                    s.cascade_order = s_[size_t(slots[k])].chain.last_order;
+                    s.cascade_lead  = s_[size_t(slots[k])].chain.last_lead;
+                }
+                return kk;
+            };
+        }
         const int32_t dk = s_[size_t(slots[k])].adapt_d.depth_or(c_.spec_d);  // J12 (off: c_.spec_d)
         const bool ran = runtime::step(*s_[size_t(slots[k])].t, b[k], dk, eog(slots[k]), s, err_, nullptr, -1,
-                                       subst ? &subst : nullptr);
+                                       subst ? &subst : nullptr, chain ? &chain : nullptr);
         leave(k, ran, s);
     }
 }
