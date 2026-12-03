@@ -140,7 +140,7 @@ def main():
     if not samples:
         print("[audit] no corpus samples (use --input/--windows)", file=sys.stderr)
         sys.exit(0)
-    if args.server: stream = tokenize_server(args.server, samples, args.sleep, args.max_req)
+    if args.server: stream = tokenize_server(args.server, samples, args.sleep, args.max_requests)
     elif args.tokenizer: stream = tokenize_offline(args.tokenizer, samples)
     else: sys.exit(3)   # no tokenizer route: never guess tokenization
 
