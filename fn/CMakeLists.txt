@@ -179,6 +179,7 @@ add_executable(fnfl-adaptive-test EXCLUDE_FROM_ALL
     runtime/adaptive_depth_test.cpp
     runtime/adaptive_depth.h
 )
+target_include_directories(fnfl-adaptive-test PRIVATE "${CMAKE_SOURCE_DIR}")  # the test includes by repo-root path
 
 add_executable(fnfl-safety EXCLUDE_FROM_ALL
     tools/fnfl_safety.cpp
