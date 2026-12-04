@@ -122,7 +122,18 @@ measurement.
    prompt-end resume behaviour - must be re-measured in paired windows before any number is quoted in a
    PR against v0.5.0.
 
-2 and 3 are done, but the carried branch still stays **local and unpublished** for one more reason: the resume
+4. **Is draft substitution still worth it on the carried base?** **Done** 2026-12-04 in the paired flag-pair
+   window `w237_carry_depth` (run dir `out/20261204-132122-w237_carry_depth`): ONE binary (the carried build),
+   two configs - the live ungated chain-3 posture against the same binary with the cascade quintet removed, which
+   is the paid MTP draft path at `--fnfl-spec-d 3`. The quintet is genuinely live on prod, so the control is not a
+   fiction (52 chain-witness lines on the chain arm, 0 on the incumbent arm). Result: decode `308.11` vs `247.81`
+   tokens/s (**+24.3%**), acceptance `2.592` vs `2.109` (**+22.9%**), chain verification wall `-7.6%`, prefill and
+   VRAM unmoved. Recorded against us: the chain arm's minimum-concurrency rail came in 13.0% lower and boot is 6 s
+   slower. These are the first substitution numbers measured on a v0.5.0 base and they are a **different axis** from
+   the `+9.98 / +4.84` and `12.26%` rows in `docs/methodology/UPSTREAM-PR-DRAFT.md`, which compare ungated chain
+   drafting against a fixed 3-of-1 draft gate; the document labels them as such.
+
+2, 3 and 4 are done, but the carried branch still stays **local and unpublished** for one more reason: the resume
 difference above is unresolved. Publishing a carried branch whose big-context resume behaves differently from
 the prod build - without saying so in the branch itself - would be the kind of claim this document exists to
 avoid. The operator's call is whether to settle the resume question first or publish it labelled as open. A pull request today
