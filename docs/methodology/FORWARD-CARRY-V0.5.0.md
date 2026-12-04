@@ -89,15 +89,42 @@ measurement.
 ## What a correct carry still needs (and what we will not fake)
 
 1. Merge the 7 files. **Done** - 15 regions resolved, each decision recorded above and in the commit.
-2. **Full build.** **Done** (`-j40`, exit 0, all targets, `llama-server` linked). A **smoke run on the
-   cards** is not done: production is resident on both V100s, so loading the carried binary means pausing
-   serving, which is the operator's call, not a background chore.
+2. **Full build.** **Done** (`-j40`, exit 0, all targets, `llama-server` linked).
+3. **Run on the cards.** **Done** 2026-12-04 in the paired binary-pair window `w236_carry_pair` (four takes;
+   the passing one `w236d`, run dir `out/20261204-124636-w236_carry_pair`), against the live prod build at a
+   byte-identical config. **The first two takes failed on a capacity decision, and that is a finding:**
+
+   The carry initially kept this lineage's `host_class` gate `(single && name == "prefill checkpoints (PF1)")`,
+   which was sized for the v0.4.0 regime of ONE shared book of 8 checkpoints. v0.5.0 gives each slot its own
+   book of `prefill_checkpoints_per_slot(n_cells)` entries - 33 a slot at the live pool, so 2 slots x 33 = 66
+   books x 59.1 / 59.1 MiB = 7.623 GiB - and held on the cards that over-subscribes both V100s, failing later
+   at the arena: `load: prefill arena (PB1): cudaMalloc of 1285944576 bytes on device 0: out of memory`.
+   Shrinking the pool a whole 16384-cell rung did not help, so it was not a pool-size accident. Upstream
+   v0.5.0 places this class in pinned host memory in every mode; **with the per-slot book that placement is
+   what makes the shape fit on 2x32 GiB**, and it leaves more room, not less: the load-gate `free` lines came
+   out `1.067 / 0.989 GiB` for the prod build and `1.514 / 1.436 GiB` for the carried build. The carry now
+   takes upstream's placement (`17bfae6`); the `(single && PF1)` gate stays on the v0.4.0-line branch, where
+   it was measured.
+
+   Paired result (same config, same stems, same rails, inside-window pairing): the carried build is inside
+   ~1% of the prod build on every throughput and acceptance rail (pp24k 3458.62 vs 3499.5, tg1k 306.94 vs
+   308.56, cacc 2.592 vs 2.58, crate 307.28 vs 308.89, identical 26/13/26 sample counts), boots ~9 s slower
+   (32 s vs 23 s), and uses ~440 MiB less VRAM per card (peak 31434 vs 31872). Where the two **differ in kind**
+   is the checkpoint resume: the prod build resumed a 57,271-token return from rung 49152
+   (`8161 tokens processed (57270 kept by the shell, 43 new; 2.517 s)`) while the carried build produced no
+   large resumed prefill at all and its return leg reported a 1-token step from a shallow rung (99/104/157).
+   The `2521 ms` vs `188 ms` cell is therefore a difference in what the engine did, not a measured speedup, and
+   it is written that way. On the small cache-return leg the carried arm did strictly better in the expected
+   way - it returned from a rung and processed 1 new token where the prod build re-evaluated all 156 tokens
+   (`89 ms` vs `166 ms`).
 3. **Re-measure on the box.** Our headline numbers are v0.4.0-line numbers. v0.5.0 edits the same step
    path, so the draft-substitution gains - and whether the partitioned checkpoint book preserves the
    prompt-end resume behaviour - must be re-measured in paired windows before any number is quoted in a
    PR against v0.5.0.
 
-2 is done; 3 is not, so the carried branch stays **local and unpublished** until it has run on the cards (or the
-operator chooses to publish it as build-and-test-verified only). A pull request today
+2 and 3 are done, but the carried branch still stays **local and unpublished** for one more reason: the resume
+difference above is unresolved. Publishing a carried branch whose big-context resume behaves differently from
+the prod build - without saying so in the branch itself - would be the kind of claim this document exists to
+avoid. The operator's call is whether to settle the resume question first or publish it labelled as open. A pull request today
 therefore targets the v0.4.0 lineage semantics, and `docs/methodology/UPSTREAM-PR-DRAFT.md` says so out
 loud rather than hiding it.
