@@ -14,7 +14,12 @@
 //   6. "a chain link is accepted only if verified": the committed-links rule truncates at the accepted
 //      prefix a and at an EOS cut (link j's token is out[j+1], so n_out - 1 bounds it);
 //   7. off-invariance at the wiring level: modes 0/1/2 (the append/substitute/off arms) leave the chain dark
-//      with a cap of 0, so no chain output or telemetry is possible in them.
+//      with a cap of 0, so no chain output or telemetry is possible in them;
+//   8. J17 band gate (--fnfl-cascade-chain-min-gen, cascade_chain_gate_open): the >= boundary exact at the
+//      candidate values {0, 256, 512}, inert default (N 0 == today's chain behavior at every step), gate
+//      refusal costs zero lookups, one evaluation per step (never inside the link loop), the witness rule
+//      (first chained step records the completion's generated count), and dark arms never evaluate or count
+//      the gate (invisible off / append / substitute). CPU-only, no GPU, no server boot, no model.
 #include "fn/runtime/cascade_chain.h"
 #include "fn/runtime/cascade_ngram.h"
 
@@ -281,6 +286,173 @@ int main() {
                 expect(st.dark() == dark, "off-invariance: the chain is armed ONLY for cascade on + mode 3");
                 expect(dark ? st.cap == 0 : st.cap >= 1, "off-invariance: dark states carry a cap of 0 (no links, no counters possible)");
             }
+        }
+    }
+
+    // 8) J17 band gate: --fnfl-cascade-chain-min-gen (docs/J17-band-conditional-chain.md) -----------------
+    {
+        // 8a) the predicate, exactly: >= boundary at the candidate values, inert default, negatives open
+        expect(cascade_chain_gate_open(0, 0) && cascade_chain_gate_open(1, 0) && cascade_chain_gate_open(1000000, 0),
+               "gate off (min_gen 0, the default): open at every gen_so_far - every completion chains as today");
+        expect(!cascade_chain_gate_open(255, 256) && cascade_chain_gate_open(256, 256) && cascade_chain_gate_open(257, 256),
+               "gate boundary is >=: 255 closed, 256 open at N 256 (no off-by-one at the operating value)");
+        expect(!cascade_chain_gate_open(511, 512) && cascade_chain_gate_open(512, 512) && cascade_chain_gate_open(513, 512),
+               "gate boundary is >=: 511 closed, 512 open at N 512 (candidate set {0, 256, 512})");
+        {
+            bool exact = true;
+            for (int32_t g = 0; g < 1024; ++g) {
+                if (cascade_chain_gate_open(g, 256) != (g >= 256)) {
+                    exact = false;
+                    break;
+                }
+            }
+            expect(exact, "gate: closed at every gen < 256 and open at every gen >= 256 - a plain >=, no hysteresis");
+        }
+        expect(cascade_chain_gate_open(0, -5) && cascade_chain_gate_open(0, -1),
+               "gate: a negative min_gen is open everywhere (the engine clamps config negatives to 0 anyway)");
+
+        // 8b) arming (the J12 take-1 wiring guard again): min_gen lands in the LIVE state at every rebind
+        {
+            cascade_chain_state st;
+            fnfl_arm_cascade_chain(st, 6, 3, 3, 3, 1); // the pre-J17 call shape (no 7th argument)
+            expect(st.min_gen == 0, "arming: the pre-J17 call shape arms min_gen 0 - the knob is inert by default");
+            fnfl_arm_cascade_chain(st, 6, 3, 3, 3, 1, 256);
+            expect(st.armed && st.min_gen == 256, "arming: --fnfl-cascade-chain-min-gen 256 lands in the live armed state");
+            fnfl_arm_cascade_chain(st, 6, 2, 3, 3, 1, 256);
+            expect(st.dark() && st.min_gen == 256, "arming: a substitute-mode arm stays dark - the gate copies but can never fire there");
+            fnfl_arm_cascade_chain(st, 6, 3, 3, 3, 1, -9);
+            expect(st.armed && st.min_gen == 0, "clamp: a negative min_gen arms at 0 (the CLI rejects it; the engine clamps anyway)");
+            fnfl_arm_cascade_chain(st, 6, 3, 3, 3, 1, 512);
+            expect(st.min_gen == 512, "rebind: min_gen follows engine_config verbatim at every rebind");
+        }
+
+        // The engine's per-step sequence, mirrored at header level EXACTLY as engine::cascade_chain_step orders
+        // it (runtime.cpp: arm -> dark check -> gate decision ONCE -> build; a refusal touches no lookup and
+        // no table sync; the first build records the witness on the pre-step generated count):
+        cascade_lookup tbl = table_a(3, 1);
+        cascade_link_lookup lk = [&tbl](const int32_t * t, int32_t n, int32_t * o, int32_t * l) {
+            return tbl.lookup_subst(t, n, o, l);
+        };
+        const std::vector<int32_t> tail = {10, 11, 12};
+        auto engine_step = [&](cascade_chain_state & st, int64_t gen, probe & p, int & gate_evals,
+                               int64_t & gated_out, int64_t & first_gen, cascade_chain_out & out) {
+            out = cascade_chain_out{};
+            if (st.dark()) {
+                return; // dark: the gate is NEVER evaluated and no census event is possible
+            }
+            ++gate_evals; // ONE decision per step, at the head of the hook, before any lookup
+            if (!cascade_chain_gate_open(static_cast<int32_t>(gen), st.min_gen)) {
+                ++gated_out; // refusal: no build, hence zero lookups; the step takes its incumbent path
+                return;
+            }
+            out = cascade_chain_build(tail.data(), 3, st.cap, 4, p.fn()); // cap 3 + verify row: budget 5
+            if (out.k >= 1 && first_gen < 0) {
+                first_gen = gen; // witness: n_gen at the FIRST chained step (the value the gate compared)
+            }
+        };
+
+        // 8c) the gate refuses a short completion entirely (the design fixture: N 256, ~96-token band)
+        {
+            cascade_chain_state st;
+            fnfl_arm_cascade_chain(st, 6, 3, 3, 3, 1, 256);
+            probe p{ [lk](const int32_t * t, int32_t n, int32_t * o, int32_t * l) { return lk(t, n, o, l); }, {}, 0 };
+            int evals = 0;
+            int64_t gated = 0, first = -1, steps = 0;
+            cascade_chain_out out;
+            for (int64_t gen = 0; gen < 96; gen += 4, ++steps) {
+                engine_step(st, gen, p, evals, gated, first, out);
+            }
+            expect(steps == 24 && evals == 24 && gated == 24 && out.k == 0,
+                   "gate 256 on a 96-token completion: every eligible step gated out - the census line says steps 0");
+            expect(p.calls == 0, "a gate refusal costs ZERO lookups and no table sync: the short band pays no chain cost at all");
+            expect(first == -1, "witness: a fully gated completion records no first chain step (gate N_gen -1 on the line)");
+        }
+
+        // 8d) the gate opens exactly at the boundary (the design fixture: one completion crossing 256)
+        {
+            cascade_chain_state st;
+            fnfl_arm_cascade_chain(st, 6, 3, 3, 3, 1, 256);
+            probe p{ [lk](const int32_t * t, int32_t n, int32_t * o, int32_t * l) { return lk(t, n, o, l); }, {}, 0 };
+            int evals = 0;
+            int64_t gated = 0, first = -1;
+            cascade_chain_out out;
+            for (int64_t gen = 0; gen < 256; gen += 4) {
+                engine_step(st, gen, p, evals, gated, first, out);
+            }
+            expect(gated == 64 && evals == 64 && p.calls == 0 && first == -1,
+                   "gate 256: gen 0..252 closed - 64 steps gated out with zero lookups before the crossing");
+            engine_step(st, 256, p, evals, gated, first, out);
+            expect(out.k == 3 && out.links[0] == 101 && out.links[1] == 102 && out.links[2] == 103,
+                   "the gate opens at the boundary: at gen 256 the chain builds 101,102,103 at cap 3 - the right step, not one late");
+            expect(first == 256, "witness: gate N_gen records 256 - the generated count at the first chained step");
+            engine_step(st, 257, p, evals, gated, first, out);
+            expect(out.k == 3 && first == 256 && gated == 64,
+                   "open stays open: a >= on the monotone counter re-closes never; gated-out stops growing at the crossing");
+        }
+
+        // 8e) one evaluation per step (never inside a loop that could drift mid-batch)
+        {
+            cascade_chain_state st;
+            fnfl_arm_cascade_chain(st, 6, 3, 3, 3, 1, 256);
+            probe p{ [lk](const int32_t * t, int32_t n, int32_t * o, int32_t * l) { return lk(t, n, o, l); }, {}, 0 };
+            int evals = 0;
+            int64_t gated = 0, first = -1;
+            cascade_chain_out out;
+            engine_step(st, 1000, p, evals, gated, first, out);
+            expect(evals == 1 && p.calls == 3 && gated == 0 && out.k == 3,
+                   "once per step: an open step pays ONE gate decision and only the 3 link lookups - the gate is never inside the link loop");
+        }
+
+        // 8f) N = 0 equivalence: the gated sequence == today's chain-3 sequence at every completion length
+        {
+            cascade_chain_state st;
+            fnfl_arm_cascade_chain(st, 6, 3, 3, 3, 1); // default 0: the pre-J17 arming, knob inert
+            probe p{ [lk](const int32_t * t, int32_t n, int32_t * o, int32_t * l) { return lk(t, n, o, l); }, {}, 0 };
+            int evals = 0;
+            int64_t gated = 0, first = -1;
+            bool all_same = true;
+            for (const int64_t gen : { 0LL, 1LL, 96LL, 255LL, 256LL, 900LL, 1600LL, 4096LL }) {
+                cascade_chain_out gated_run;
+                engine_step(st, gen, p, evals, gated, first, gated_run);
+                const cascade_chain_out plain = cascade_chain_build(tail.data(), 3, st.cap, 4, lk); // the pre-J17 sequence
+                if (gated_run.k != plain.k || gated_run.links != plain.links || gated_run.cap_eff != plain.cap_eff ||
+                    gated_run.miss_at != plain.miss_at || gated_run.first_order != plain.first_order ||
+                    gated_run.first_lead != plain.first_lead) {
+                    all_same = false;
+                    break;
+                }
+            }
+            expect(all_same, "min_gen 0 (default): gated links/k/cap/miss/census identical to today's chain 3 at gen 0, 1, 96, 255, 256, 900, 1600, 4096");
+            expect(gated == 0, "min_gen 0: the gate refuses nothing anywhere - the gated-out census stays 0");
+            expect(first == 0, "witness at min_gen 0: first chain step at gen 0, exactly today's behavior");
+            expect(evals == 8, "once per step holds at min_gen 0 too: one decision per step, step count unchanged");
+        }
+
+        // 8g) off-invariance with the gate armed at 256: dark arms never evaluate the gate, never count a refusal
+        {
+            for (const int32_t mode : { 0, 1, 2 }) {
+                for (const int32_t ngram : { 0, 6 }) {
+                    cascade_chain_state st;
+                    fnfl_arm_cascade_chain(st, ngram, mode, 3, 2, 2, 256);
+                    probe p{ [lk](const int32_t * t, int32_t n, int32_t * o, int32_t * l) { return lk(t, n, o, l); }, {}, 0 };
+                    int evals = 0;
+                    int64_t gated = 0, first = -1;
+                    cascade_chain_out out;
+                    engine_step(st, 0, p, evals, gated, first, out);
+                    engine_step(st, 5000, p, evals, gated, first, out);
+                    expect(evals == 0 && gated == 0 && first == -1 && p.calls == 0,
+                           "off-invariance: dark arms (off/append/substitute, cascade off) skip the gate entirely - invisible telemetry");
+                }
+            }
+            cascade_chain_state st3;
+            fnfl_arm_cascade_chain(st3, 6, 3, 3, 2, 2, 256); // armed chain, cold completion
+            probe p3{ [lk](const int32_t * t, int32_t n, int32_t * o, int32_t * l) { return lk(t, n, o, l); }, {}, 0 };
+            int evals = 0;
+            int64_t gated = 0, first = -1;
+            cascade_chain_out out;
+            engine_step(st3, 0, p3, evals, gated, first, out);
+            expect(gated == 1 && p3.calls == 0,
+                   "armed chain at gen 0 under min_gen 256: exactly one counted refusal, zero lookups - the steps-0 census is a measurement, not an inference");
         }
     }
 

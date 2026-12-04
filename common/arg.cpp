@@ -4455,6 +4455,21 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
+        {"--fnfl-cascade-chain-min-gen"}, "N",
+        "FNFL (J17): chain mode (--fnfl-cascade-mode chain) only: the band gate on chain drafting - a step may "
+        "draft through the chain only once its completion has already generated >= N tokens (default: 0, the gate "
+        "open everywhere - today's chain behavior; the w229 knee says the chain win is on long completions and "
+        "flat-to-negative on short ones; operating candidates 256, 512). A gated-out step takes the arm's incumbent "
+        "path (draft + substitute as configured), never a half-chain state; the knob is meaningless in modes "
+        "off/append/substitute, where it arms nothing",
+        [](common_params & params, int value) {
+            if (value < 0 || value > 1000000) {
+                throw std::invalid_argument("--fnfl-cascade-chain-min-gen is 0..1000000");
+            }
+            params.fnfl.cascade_chain_min_gen = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
         {"--fnfl-cascade-lead"}, "N",
         "FNFL (J10-C): substitute mode only: the successor lead (argmax margin) a lookup key must hold to replace "
         "a paid MTP draft slot (default: 2)",

@@ -448,6 +448,7 @@ struct common_params_fnfl {
     int32_t              cascade_cap    = 150000; // J10-T5b: cascade table entries a order: --fnfl-cascade-cap
     int32_t              cascade_mode   = 1;     // J10-C: 0 off, 1 append (T5b/w203), 2 substitute, 3 chain (J14): --fnfl-cascade-mode
     int32_t              cascade_chain  = 3;     // J14: chain mode only, max links a chain step proposes, 1..4: --fnfl-cascade-chain
+    int32_t              cascade_chain_min_gen = 0; // J17: chain mode only, band gate: chain drafts only after >= N generated tokens (0 open): --fnfl-cascade-chain-min-gen
     int32_t              cascade_lead   = 2;     // J10-C: substitute gate, the key's argmax lead: --fnfl-cascade-lead
     int32_t              cascade_min_order = 2;  // J10-C: substitute gate, the shortest key: --fnfl-cascade-min-order
     bool                 adaptive_d        = false; // J12: adaptive spec_d (0|1): --fnfl-adaptive-d (0 = baseline exactly)

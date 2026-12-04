@@ -393,6 +393,10 @@ struct server_metrics {
     uint64_t fnfl_chain_steps       = 0;
     uint64_t fnfl_chain_len_hist[5] = {0, 0, 0, 0, 0};
     uint64_t fnfl_chain_hits        = 0;
+    // J17 (band gate): chain-eligible steps refused by --fnfl-cascade-chain-min-gen, and the gate value the
+    // window ran with (gauge, the configured knob; both zero unless mode 3 actually ran)
+    uint64_t fnfl_chain_gated       = 0;
+    uint64_t fnfl_chain_gate_min_gen = 0;
 
     void init() {
         t_start = ggml_time_us();

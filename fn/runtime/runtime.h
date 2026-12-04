@@ -81,6 +81,10 @@ struct step_info {
     // J14 (cascade chain): the chain's accepted link count k (0: not a chain step) and the draft passes its
     // skipped draft_step(d) would have paid (the step's would-be draft depth)
     int32_t chain_k = 0, chain_avoided = 0;
+    // J17 (band gate): 1 when an armed chain-mode step was chain-eligible but --fnfl-cascade-chain-min-gen
+    // refused it (the completion had generated fewer tokens); 0 everywhere else - gate off (min_gen 0), dark
+    // arms, modes 0/1/2 and cascade off (off-invariance by construction)
+    int32_t chain_gated = 0;
     // TTTS1 (engine_config::record_hash): the step's decision hash (the sampler record's, fn/kernels/samp/samp.h)
     uint64_t hash  = 0;
 };
@@ -160,6 +164,10 @@ struct engine_config {
     int32_t cascade_lead      = 2;
     int32_t cascade_min_order = 2;
     int32_t cascade_chain     = 3; // J14 (--fnfl-cascade-chain, 1..4, mode 3 only): max chain links a step proposes
+    // J17 (--fnfl-cascade-chain-min-gen N, default 0, mode 3 only): the band gate - host-side chain drafting is
+    // permitted only for steps whose completion has already generated >= N tokens (slot_rt::n_gen, the engine's
+    // own per-completion counter). 0: the gate is open everywhere - today's chain behavior byte for byte
+    int32_t cascade_chain_min_gen = 0;
     // J12 (--fnfl-adaptive-d 0|1 default 0, --fnfl-adaptive-window N spec steps, --fnfl-adaptive-cooldown M,
     // --fnfl-adaptive-margin per-mille EV band, --fnfl-cascade-adaptive 0|1 default 0): the lagging
     // accept-rate controller for spec_d and the substitution gate coupling (fn/runtime/adaptive_depth.h).
@@ -239,6 +247,8 @@ struct joint_step_out {
     // J14 (cascade chain census): the chain step's link count k and its committed links (0 otherwise)
     int32_t chain = 0;
     int32_t chain_committed = 0;
+    // J17 (band gate): 1 when the step was chain-eligible and refused by --fnfl-cascade-chain-min-gen (0 otherwise)
+    int32_t chain_gated = 0;
 };
 
 // a request's options (fnfl_set_sampling)
@@ -370,7 +380,8 @@ class engine {
     // out holds max_step_tokens tokens. MU1: the slot's next cells mapped first (the KV pool; an idle slot reclaimed
     // when the pool is full; no_context when it stays full)
     run_status step(int32_t slot, int32_t * out, int32_t & n_out, bool & end, int32_t * d_out = nullptr,
-                    int32_t * a_out = nullptr, int32_t * chain_out = nullptr, int32_t * chain_committed_out = nullptr);
+                    int32_t * a_out = nullptr, int32_t * chain_out = nullptr, int32_t * chain_committed_out = nullptr,
+                    int32_t * chain_gated_out = nullptr);
     // FMU2: one step of each of n distinct slots (1..4), as step each: the slots whose step is a speculative one at
     // d = 4 take their verify rounds as one joint round (fn/runtime/joint.h) when two or more do, between their own
     // draft steps and catch-ups; every other slot's step runs alone. res[k] is slots[k]'s (step's outputs and status)
@@ -567,6 +578,11 @@ class engine {
         cascade_chain_state chain;
         int64_t chain_steps = 0, chain_committed = 0, chain_avoided = 0;
         int64_t chain_hist[5] = { 0, 0, 0, 0, 0 };
+        // J17 (band gate census): steps the min-gen gate refused while the chain was armed, and the generated-
+        // token count (slot_rt::n_gen at the step) of the request's FIRST chain step (-1: none). Per-request,
+        // reset in finish() like the rest of the chain account
+        int64_t chain_gated_out = 0;
+        int64_t chain_first_gen = -1;
         // J12: the slot's adaptive controllers (both off: never observed, the config values pass through)
         adaptive_depth   adapt_d;
         adaptive_cascade adapt_c;
@@ -591,7 +607,7 @@ class engine {
     run_status step_enter(int32_t slot, const int32_t * out, int32_t & b);
     run_status step_leave(int32_t slot, bool ran, const step_info & s, int32_t * out, int32_t & n_out, bool & end,
                           int32_t * d_out = nullptr, int32_t * a_out = nullptr, int32_t * chain_out = nullptr,
-                          int32_t * chain_committed_out = nullptr);
+                          int32_t * chain_committed_out = nullptr, int32_t * chain_gated_out = nullptr);
     // the slot's open request's closing check and summary (ended: why it ended)
     void finish(slot_rt & x, const char * ended);
     // J10-T5b: bring the slot's cascade table up to its ledger (off: does nothing; a shrunken ledger rebuilds from
@@ -605,8 +621,14 @@ class engine {
     // config (fnfl_arm_cascade_chain; dark unless cascade on and mode 3), cascade_sync, then the gated chain over
     // the slot's committed ledger tail (cascade_chain_build, key = tail + chosen links, lookup_subst's gate per
     // link); writes up to min(cap, cap_eff) links, returns the chain length k (0: the step's path stays today's).
-    // Links are speculation until verified - nothing here observes the table (ledger purity)
-    int32_t cascade_chain_step(slot_rt & x, target & t, int32_t cap, int32_t * links);
+    // Links are speculation until verified - nothing here observes the table (ledger purity).
+    // J17 (band gate): before any link lookup, one gate decision on the engine's own per-completion counter
+    // (slot_rt::n_gen, evaluated once per step, boundary >=): chain drafting runs only when the open completion
+    // has already generated >= cascade_chain_min_gen tokens (0: open everywhere, today's behavior). A refusal
+    // counts x.chain_gated_out, reports 1 through gate_refused when non-null (the step's record), touches no
+    // lookup, and leaves the step on its arm's incumbent path - never a half-chain state
+    int32_t cascade_chain_step(slot_rt & x, target & t, int32_t cap, int32_t * links,
+                               int32_t * gate_refused = nullptr);
     int32_t budget(const slot_rt & x) const;
     void lost(slot_rt & x); // a failure: the slot's state is unknown (re-prefill from token 0, no checkpoints)
     bool slot_ok(int32_t slot) const { return slot >= 0 && slot < n_slots(); }
