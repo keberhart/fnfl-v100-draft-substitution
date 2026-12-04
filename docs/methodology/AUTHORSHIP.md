@@ -44,13 +44,13 @@ to; they move only when the change set moves, not when documentation moves):
 
 ```
 [1] upstream tag v0.4.0 == 2fc45b8: True | base tree == upstream v0.4.0 tree: True
-[2] base+delta vs engine: checked=73 identical=66 differing=7   (the redaction-only set)
-[3] published stamped files vs engine: identical_after_stripping_notice=53
-    redaction_or_other=3 fork-only tooling (not in engine tree)=17 total_stamped=75
+[2] base+delta vs engine 3e637cf: checked=73 identical=54 differing=19   (the redaction-only set)
+[3] published stamped files vs engine: identical_after_stripping_notice=44
+    redaction_or_other=12 fork-only tooling (not in engine tree)=21 total_stamped=77
 ```
 
 Whole-tree cross-check (same day, comparing a `v0.4.0` + cumulative-delta checkout against the
-production engine tree file by file): 1,439 source files, **1,431 byte-identical**, 7 differing by
+production engine tree file by file): 1,439 source files, **1,419 byte-identical**, 19 differing by
 redaction strings only, 1 excluded (`.gitignore`). Build outputs (`build-*/`, `*.o`, `*.a`,
 `__pycache__/`) are excluded from both sides because they are not source.
 
@@ -59,12 +59,12 @@ Plain reading of those lines:
 - Our branch descends from **upstream's own commit**, not from a copy of it: `git log` from
   `v0.4.0` to our tip is our work, and upstream's history is shared, not paraphrased.
 - Applying `patches/cumulative/` onto a clean `v0.4.0` reproduces the engine source we run,
-  **66 of 73 files byte-identical**; the 7 exceptions are publication redactions (private
-  hostnames, ports, scratch paths, internal codenames in comments) - listed in
-  `patches/README.md`. No logic differs.
+  **54 of 73 files byte-identical**; the 19 exceptions are publication redactions (private
+  hostnames, ports, scratch paths, internal worktree references in comments) - the list is in
+  `AUTHORSHIP.json` under `redaction_only_differences_vs_engine`. No logic differs.
 - In the published branch, stripping the 4-line disclosure header from each stamped file gives
-  content byte-identical to the production engine for **53** files, 3 differ only by those same
-  redactions, and 17 are publishing-only tooling that never existed in the engine tree.
+  content byte-identical to the production engine for **44** files, 12 differ only by those same
+  redactions, and 21 are publishing-only tooling that never existed in the engine tree.
 
 ## What the disclosure header in the code says
 

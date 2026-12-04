@@ -4,7 +4,7 @@ Three ways to consume the same work, from most authoritative to most readable:
 
 | path | what it is | verified? |
 |---|---|---|
-| `cumulative/lineage-source-delta-v0.4.0-to-prod-tip.patch` | **One replayable delta** covering our entire lineage: upstream tag `v0.4.0` (`2fc45b8`) -> our production lineage tip (engine tree of `3e637cf`, source commit `8d733e7`) | applied onto a clean `v0.4.0` checkout, blob-by-blob against the production tree: **1,431 of 1,439 source files byte-identical, 7 differ by redaction strings only** (listed below), **1 excluded** (`.gitignore` - the publishing repo keeps its own) |
+| `cumulative/lineage-source-delta-v0.4.0-to-prod-tip.patch` | **One replayable delta** covering our entire lineage: upstream tag `v0.4.0` (`2fc45b8`) -> our production lineage tip (engine tree of `3e637cf`, source commit `8d733e7`) | applied onto a clean `v0.4.0` checkout, blob-by-blob against the production tree: **1,419 of 1,439 source files byte-identical, 19 differ by redaction strings only** (listed below), **1 excluded** (`.gitignore` - the publishing repo keeps its own) |
 | `features/<name>/*.patch` | Per-feature dossiers (11 features) for review and selective adoption | individually applicable only where a feature has no cross-feature prior; see `docs/methodology/NAMING.md` for the dependency story |
 | `lineage/00NN-*.patch` | The chronological history of the lineage, code-only | **reading aid, not a replay script**: the lineage is not linear (it contains a merge, and one fix landed twice on two branches), so replaying this series onto `v0.4.0` conflicts partway |
 
@@ -36,9 +36,7 @@ python3 tools/authorship-stamp/verify_published_tree.py --engine <checkout of th
 ```
 
 Recorded output (2026-12-04): `[1] True` (branch base is upstream's `v0.4.0` commit, tree hash
-identical), `[2] checked=73 identical=66 differing=7`, `[3] identical_after_stripping_notice=53
-redaction_or_other=3 fork-only_tooling=17`. The 4-line disclosure header described in
-`docs/methodology/AUTHORSHIP.md` is the only content difference in the 53.
+identical), `[2] checked=73 identical=54 differing=19`, `[3] identical_after_stripping_notice=44 redaction_or_other=12 fork-only_tooling=21 total_stamped=77`, and the whole-tree check `1,439 source files / 1,419 byte-identical / 19 redaction-differ / 1 excluded`. The 4-line disclosure header described in `docs/methodology/AUTHORSHIP.md` is the only content difference in the 44.
 
 ## What is deliberately excluded
 

@@ -7,18 +7,24 @@ hard to review feature by feature. These branches replay the same work as the **
 
 | branch | what its tip adds | ladder commits from `v0.4.0` |
 |---|---|---|
-| `fnfl/prompt-state-cache` | state blob wire format, engine dump/adopt at the C API, `--fnfl-pc` server prompt cache (RAM-budgeted), adopted-blob depth plumbing, transfer timing (plus 2 build-portability commits at the start of the lineage) | 7 ladder commits |
-| `fnfl/ple-host-embedding-table-q8` | host embedding table IQ4_NL -> Q8_0, `ple_row_bytes` 90 -> 170, format-driven host reference in the test | 12 |
-| `fnfl/checkpoint-fair-share` | a slot evicts its own oldest checkpoint before stealing another slot's; balance before self-cycling | 17 |
-| `fnfl/vision-projector-host-streaming` | `--fnfl-mmproj-host`, its compile closure, `--fnfl-mmproj-host-stream` block-stage borrowing, `FNFL_VISION_FP64` test knob | 21 |
-| `fnfl/vision-arena-leak-fixes` | `unborrow()` frees every non-null arena; `borrow()` records only successful allocations | 23 |
-| `fnfl/draft-step-telemetry` | the server's draft stats filled from the engine's step record | 27 |
-| `fnfl/adaptive-draft-depth` | default-off adaptive draft depth + substitution-gate coupling, `/metrics` fix, controller arming fix | 32 |
-| `fnfl/draft-substitution-chain` | n-gram lookup draft after the MTP chain, substitution modes, host-built chain mode, band-conditional gate | 36 (tip) |
+| `fnfl/prompt-state-cache` | state blob wire format, engine dump/adopt at the C API, `--fnfl-pc` server prompt cache (RAM-budgeted), adopted-blob depth plumbing, transfer timing (plus 2 build-portability commits at the start of the lineage) | 8 ladder commits |
+| `fnfl/ple-host-embedding-table-q8` | host embedding table IQ4_NL -> Q8_0, `ple_row_bytes` 90 -> 170, format-driven host reference in the test | 13 |
+| `fnfl/checkpoint-fair-share` | a slot evicts its own oldest checkpoint before stealing another slot's; balance before self-cycling | 18 |
+| `fnfl/vision-projector-host-streaming` | `--fnfl-mmproj-host`, its compile closure, `--fnfl-mmproj-host-stream` block-stage borrowing, `FNFL_VISION_FP64` test knob | 22 |
+| `fnfl/vision-arena-leak-fixes` | `unborrow()` frees every non-null arena; `borrow()` records only successful allocations | 24 |
+| `fnfl/draft-step-telemetry` | the server's draft stats filled from the engine's step record | 28 |
+| `fnfl/adaptive-draft-depth` | default-off adaptive draft depth + substitution-gate coupling, `/metrics` fix, controller arming fix | 33 |
+| `fnfl/draft-substitution-chain` | n-gram lookup draft after the MTP chain, substitution modes, host-built chain mode, band-conditional gate | 43 (tip) |
 
 **Every tip is a state this project actually built and ran** (a prefix of the real history), so each
 branch is a buildable review point, and `git diff <previous label>..<label>` is that feature's diff
 alone - which is what a reviewer, or a pull request, should look at.
+
+Every ladder branch also carries `DISCLOSURE.md` at its root: it is the **first commit** of the
+series, so the "who wrote this" notice is present wherever you land. Per-file disclosure headers are
+added at the **end** of the series (on `fnfl/draft-substitution-chain` and `fnfl/prod-lineage`),
+because stamping mid-series would change file content and break the context lines of the patches
+that follow.
 
 ## How they are built (auditable, not asserted)
 
