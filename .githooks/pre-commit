@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# pre-commit gate for fnfl-scheduling (STANDARD §8).
+# Gate 0: credential-shape scan on the staged diff (cred_scan.py).
+# Docs-only repo so far; code gates (bash -n + shellcheck -S error for shell, py_compile for
+# python) are kept armed and join fully when code lands (pattern: fnfl-speculative ramp).
+set -uo pipefail
+REPO="$(git rev-parse --show-toplevel)"
+python3 "$REPO/.githooks/cred_scan.py" || exit 1
+
+fail=0
+while IFS= read -r f; do
+    [ -f "$REPO/$f" ] || continue
+    case "$f" in
+        *.sh)
+            bash -n "$REPO/$f" || { echo "pre-commit: bash -n FAIL $f"; fail=1; }
+            shellcheck -S error "$REPO/$f" || { echo "pre-commit: shellcheck FAIL $f"; fail=1; }
+            ;;
+        *.py)
+            python3 -m py_compile "$REPO/$f" || { echo "pre-commit: py_compile FAIL $f"; fail=1; }
+            ;;
+    esac
+done < <(git diff --name-only --cached --diff-filter=ACM)
+exit $fail
