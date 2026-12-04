@@ -1,3 +1,7 @@
+// fnfl-lab machine-authorship notice (machine generated, see NOTICE and docs/methodology/AUTHORSHIP.md).
+// In this fork line this file was authored or modified by an AI coding agent under human
+// direction. Upstream authorship and the MIT license still cover everything not written
+// here; measurements in results/ are single-box and self-reported. Not a warranty.
 #pragma once
 
 // Every buffer FNFL reserves at load beside the weights (R1), as classes of named parts with their per-card bytes.

@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# fnfl-lab machine-authorship notice (machine generated, see NOTICE and docs/methodology/AUTHORSHIP.md).
+# In this fork line this file was authored or modified by an AI coding agent under human
+# direction. Upstream authorship and the MIT license still cover everything not written
+# here; measurements in results/ are single-box and self-reported. Not a warranty.
 """fnfl-speculative TASK A: draft-subset coverage audit (CPU-only, no GPU, no inference).
 
 Question: the MTP draft head only knows a 65,536-ID subset of the 248,320-ID vocabulary

@@ -1,3 +1,7 @@
+# fnfl-lab machine-authorship notice (machine generated, see NOTICE and docs/methodology/AUTHORSHIP.md).
+# In this fork line this file was authored or modified by an AI coding agent under human
+# direction. Upstream authorship and the MIT license still cover everything not written
+# here; measurements in results/ are single-box and self-reported. Not a warranty.
 # FNFL: our engine (fnfl/STANDARDS.md). The server reaches it through fn/fnfl.h only; borrowed llama.cpp and ggml CPU
 # code is reached through fn/borrowed/ only, no fn/ target links ggml-cuda, and fn/tools/check-includes.py fails the
 # build otherwise.
