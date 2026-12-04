@@ -1,0 +1,58 @@
+{
+ "generated_utc": "2026-12-04T14:42:08+00:00",
+ "generator": "tools/authorship-stamp/stamp_disclosure.py",
+ "base_commit": "refs/tags/v0.5.0",
+ "base_tag": "v0.5.0",
+ "base_tree": "upstream fnfl-v100 v0.5.0 (tag commit 765d857)",
+ "published_head": "d18b76db3b7f8bad1de6bcdc2281aa295f820a16",
+ "engine_production_tip": "4eeda68",
+ "engine_production_source_commit": "17bfae6",
+ "classes": {
+  "fork_modified": [
+   "fn/kernels/ple/ple_test.cpp",
+   "fn/runtime/ple_host.cpp",
+   "fn/runtime/ple_host.h"
+  ],
+  "fork_added": []
+ },
+ "counts": {
+  "upstream_verbatim": 1422,
+  "fork_modified": 3,
+  "fork_added": 0,
+  "headers_added": 3
+ },
+ "headers_added": [
+  "fn/kernels/ple/ple_test.cpp",
+  "fn/runtime/ple_host.cpp",
+  "fn/runtime/ple_host.h"
+ ],
+ "delta_files_excluded": [
+  ".gitignore"
+ ],
+ "redaction_only_differences_vs_engine": [
+  "design/DESIGN.md",
+  "design/patches/0001-J10-T5b-cascade-lookup-draft-after-the-MTP-chain-fnf.patch",
+  "design/patches/0002-J10-T5b-cascade-fields-on-the-fnfl_config-load-struc.patch",
+  "design/patches/C_full_vs_8d20584.diff",
+  "design/patches/README.md",
+  "design/report.json",
+  "docs/J17-band-conditional-chain.md",
+  "fn/fnfl.h",
+  "fn/glue/fnfl_glue.cpp",
+  "fn/runtime/adaptive_depth.h",
+  "fn/runtime/cascade_ngram.h",
+  "fn/runtime/prefill.cpp",
+  "fn/runtime/prefill.h",
+  "fn/runtime/runtime.h",
+  "fn/runtime/state_blob.cpp",
+  "fn/runtime/state_blob.h",
+  "fn/runtime/target.h",
+  "tools/adaptive-sim/sim.py",
+  "tools/subset-audit/subset_audit.py"
+ ],
+ "disclosure_artifacts_excluded_from_counts": [
+  "AUTHORSHIP.json",
+  "NOTICE"
+ ],
+ "note": "fork_added/fork_modified includes measurement records under results/ and patch files under patches/; those are agent-generated data and carry no header because a comment would corrupt checksums, patch format or machine-parsed records."
+}

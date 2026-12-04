@@ -1,3 +1,7 @@
+// fnfl-lab machine-authorship notice (machine generated, see NOTICE and docs/methodology/AUTHORSHIP.md).
+// In this fork line this file was authored or modified by an AI coding agent under human
+// direction. Upstream authorship and the MIT license still cover everything not written
+// here; measurements in results/ are single-box and self-reported. Not a warranty.
 #include "fn/kernels/ple/ple_test.h"
 
 #include "fn/borrowed/gguf_tensors.h"
@@ -239,6 +243,19 @@ bool host_checks(const rt::ple_params & p, const files & f, const uint8_t * tabl
     if (t == nullptr) {
         return false;
     }
+    // The reference follows the TABLE's own geometry, not a fixed format: the PLE table is IQ4_NL
+    // (18-byte blocks, 90 bytes a row) in the shipped assets and Q8_0 (34-byte blocks, 170 a row) in
+    // the U1 slot. A table whose row size disagrees with the engine's compiled ple_row_bytes is a
+    // hard fault - it means the build and the asset disagree about the row, which is what the
+    // runtime's load gate refuses at boot.
+    const int64_t blk_bytes = t->block_bytes > 0 ? t->block_bytes : 18;
+    const int64_t row_bytes = blk_bytes * (rt::ple_head_dim / 32);
+    const fn::quant::wfmt row_fmt = blk_bytes == 34 ? fn::quant::wfmt::q8_0 : fn::quant::wfmt::iq4_nl;
+    if (row_bytes != rt::ple_row_bytes) {
+        fprintf(stderr, "ple-test: host: the table is %s: %lld bytes a row, the engine's ple_row_bytes is %d\n",
+                t->type_name.c_str(), static_cast<long long>(row_bytes), rt::ple_row_bytes);
+        return false;
+    }
     for (int32_t k = 0; k < 64; ++k) {
         const int32_t tok[4] = {g.below(V), k % 3 == 0 ? p.eos : g.below(V), k % 5 == 0 ? p.image : g.below(V),
                                 g.below(V)};
@@ -251,12 +268,13 @@ bool host_checks(const rt::ple_params & p, const files & f, const uint8_t * tabl
         for (int32_t j = 0; j < 64; ++j) {
             uint8_t raw[rt::ple_row_bytes];
             float want[rt::ple_head_dim];
-            if (!read_at(f.dirs[d].path, t->offset + uint64_t(idx[j]) * rt::ple_row_bytes, raw, sizeof(raw))) {
+            if (!read_at(f.dirs[d].path, t->offset + uint64_t(idx[j]) * uint64_t(row_bytes), raw,
+                         size_t(row_bytes))) {
                 r.row_bad++;
                 continue;
             }
             for (int32_t b = 0; b < rt::ple_head_dim / 32; ++b) {
-                fn::quant::decode_block(fn::quant::wfmt::iq4_nl, raw + int64_t{18} * b, want + int64_t{32} * b);
+                fn::quant::decode_block(row_fmt, raw + blk_bytes * b, want + int64_t{32} * b);
             }
             r.rows++;
             r.row_bad += std::memcmp(want, e.data() + int64_t(j / 16) * D + int64_t(j % 16) * rt::ple_head_dim,

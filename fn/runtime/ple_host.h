@@ -1,7 +1,11 @@
+// fnfl-lab machine-authorship notice (machine generated, see NOTICE and docs/methodology/AUTHORSHIP.md).
+// In this fork line this file was authored or modified by an AI coding agent under human
+// direction. Upstream authorship and the MIT license still cover everything not written
+// here; measurements in results/ are single-box and self-reported. Not a warranty.
 #pragma once
 
 // The PLE n-gram gather on the host (E1; FC-PLE1): each round row's 16 hashed rows of per_layer_token_embd, read from
-// the mapped table, decoded to F32 by fn/quant's IQ4_NL decoder (C1b) and laid out head-major as the 2,560-value input
+// the mapped table, decoded to F32 by fn/quant's Q8_0 decoder (C1b) and laid out head-major as the 2,560-value input
 // e that both cards' PLE layers read. Pinned source (66e11c3): qwen4exp.cpp llm_graph_input_ple::set_input (lines
 // 1899-1964), the hash and the window rule, and build_inp_ple (2022-2041), the head-major layout; the table and keys
 // as qwen4exp.cpp's loader reads them (lines 97-155). The hash is adapted from set_input (integer, exact).
@@ -27,7 +31,7 @@ constexpr int32_t ple_ngram = 3;
 constexpr int32_t ple_heads_per_ngram = 8;
 constexpr int32_t ple_heads = (ple_ngram - 1) * ple_heads_per_ngram; // 16
 constexpr int32_t ple_head_dim = 160;                                // n_embd_per_layer
-constexpr int32_t ple_row_bytes = ple_head_dim / 32 * 18;            // 5 IQ4_NL blocks: 90 bytes
+constexpr int32_t ple_row_bytes = ple_head_dim / 32 * 34;            // 5 Q8_0 blocks: 170 bytes
 constexpr int32_t ple_input = ple_heads * ple_head_dim;              // 2,560 = D
 constexpr int32_t ple_conv_kernel = 4;
 constexpr int32_t ple_layer = 1;
@@ -45,7 +49,7 @@ struct ple_params {
 
 // Reads the ple.* keys and the table's shape from the model's GGUF files (first shard; the table may be in any
 // shard) and checks them against FNFL's constants: layers [1], ngram 3, 8 heads an n-gram, conv kernel 4, EOS
-// 248,044, 16 offsets and vocabularies whose rows lie inside the table, the table IQ4_NL with 160 values a row.
+// 248,044, 16 offsets and vocabularies whose rows lie inside the table, the table Q8_0 with 160 values a row.
 // False, with err set, on any difference.
 bool read_ple_params(const std::string & first_shard, ple_params & p, std::string & err);
 

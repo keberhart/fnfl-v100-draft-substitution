@@ -1,3 +1,7 @@
+// fnfl-lab machine-authorship notice (machine generated, see NOTICE and docs/methodology/AUTHORSHIP.md).
+// In this fork line this file was authored or modified by an AI coding agent under human
+// direction. Upstream authorship and the MIT license still cover everything not written
+// here; measurements in results/ are single-box and self-reported. Not a warranty.
 #include "fn/runtime/ple_host.h"
 
 #include "fn/borrowed/gguf_tensors.h"
@@ -93,9 +97,9 @@ bool read_ple_params(const std::string & first_shard, ple_params & p, std::strin
         }
         for (const fnfl_gguf_tensor & t : dir.tensors) {
             if (t.name == "per_layer_token_embd.weight") {
-                if (t.type_name != "iq4_nl" || t.ne[0] != ple_head_dim || t.ne[2] != 1 ||
+                if (t.type_name != "q8_0" || t.ne[0] != ple_head_dim || t.ne[2] != 1 ||
                     t.bytes != uint64_t(t.ne[1]) * ple_row_bytes) {
-                    err = "per_layer_token_embd.weight is not IQ4_NL with 160 values a row";
+                    err = "per_layer_token_embd.weight is not Q8_0 with 160 values a row";
                     return false;
                 }
                 p.table_rows = t.ne[1];
@@ -430,7 +434,7 @@ bool ple_gather(const ple_params & p, const uint8_t * table, const int32_t * idx
         for (int32_t h = 0; h < ple_heads; ++h) {
             const int32_t r = idx[t * ple_heads + h];
             if (r < 0 || r >= p.table_rows ||
-                !fn::quant::decode_row(fn::quant::wfmt::iq4_nl, table + int64_t(r) * ple_row_bytes,
+                !fn::quant::decode_row(fn::quant::wfmt::q8_0, table + int64_t(r) * ple_row_bytes,
                                        e + int64_t(t) * ple_input + int64_t(h) * ple_head_dim, ple_head_dim)) {
                 return false;
             }
