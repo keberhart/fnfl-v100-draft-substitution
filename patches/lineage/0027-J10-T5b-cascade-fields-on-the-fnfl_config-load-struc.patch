@@ -1,0 +1,43 @@
+From 088d524b82823d7a54479e3d5fbcc91473e05895 Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 09:09:27 +0000
+Subject: [PATCH 27/38] J10-T5b: cascade fields on the fnfl_config load struct
+ + the server's copy line (fnfl-glue reads fnfl_config, not
+ common_params_fnfl)
+
+---
+ fn/fnfl.h                       | 4 ++++
+ tools/server/server-context.cpp | 2 ++
+ 2 files changed, 6 insertions(+)
+
+diff --git a/fn/fnfl.h b/fn/fnfl.h
+index 1d7be8e..13fd2fe 100644
+--- a/fn/fnfl.h
++++ b/fn/fnfl.h
+@@ -35,6 +35,10 @@ struct fnfl_config {
+     // once loaded; it expires when the engineer decides lazy residency keeps the warm as its only path
+     bool        ple_warm = true;
+     int32_t spec_d = 2;       // SP2: the drafts a speculative step proposes, 1..4 (--fnfl-spec-d)
++    // J10-T5b (--fnfl-cascade-ngram 0..4, 0 off; --fnfl-cascade-cap): the cascade lookup draft after the MTP
++    // chain (fn/runtime/cascade_ngram.h). Off is the behaviour without the switch exactly.
++    int32_t cascade_ngram = 0;
++    int32_t cascade_cap   = 150000;
+     // MUP1 (--fnfl-small-read-rows N, 0 .. 8192; 0 off): beside writers a read of at most N rows runs in one step
+     int32_t     small_read_rows = 512;
+     // SP2's switch (--fnfl-draft-attention dense|sparse; empty: dense): the draft's attention over its cells; it
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 86f602d..c8d9101 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -682,6 +682,8 @@ private:
+         lp.config.ple_table      = params_base.fnfl.ple_table;
+         lp.config.ple_warm       = params_base.fnfl.ple_warm;
+         lp.config.spec_d         = params_base.fnfl.spec_d;
++        lp.config.cascade_ngram  = params_base.fnfl.cascade_ngram; // J10-T5b
++        lp.config.cascade_cap    = params_base.fnfl.cascade_cap;
+         lp.config.small_read_rows     = params_base.fnfl.small_read_rows;  // MUP1
+         lp.config.draft_attention = params_base.fnfl.draft_attention;
+         lp.config.check_state    = params_base.fnfl.check_state;
+-- 
+2.53.0
+

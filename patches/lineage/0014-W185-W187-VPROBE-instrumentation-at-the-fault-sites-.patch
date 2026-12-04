@@ -1,0 +1,274 @@
+From 0661cee894b59be136e0c811df81a713c6bb9e69 Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 11:36:34 +0000
+Subject: [PATCH 14/38] W185/W187 VPROBE instrumentation at the fault sites
+ (head.cu, hc.cu, samp.cu)
+
+Fault-site censuses used to localize the IQ3E all-NaN logits fault:
+- head.cu: vocab-row finiteness census right where the product writes (env FNFL_VPROBE=1), plus the
+  greedy-read-side single-row census (W187 probe #2/#4).
+- hc.cu: hc_probe_rows_kernel - full 2,560-float trunk row census, prints only fully-nonfinite rows
+  (env-gated), which is what produced "hmix nonfinite 2560 of 2560" and exonerated the head product.
+- samp.cu: VPROBE-S merge/norm fault-site lines, unconditional by design (they print only at a fault)
+  and numbers-only (poison discipline: no sample text reaches logs or agents).
+
+These prints are in the live production binary. head.cu/hc.cu are gated on FNFL_VPROBE, which prod's
+launcher env does not set; samp.cu's lines fire only at an actual fault. No numeric behavior changes.
+---
+ fn/kernels/hc/hc.cu     |  30 ++++++++++
+ fn/kernels/head/head.cu | 128 +++++++++++++++++++++++++++++++++++++++-
+ fn/kernels/samp/samp.cu |   7 +++
+ 3 files changed, 163 insertions(+), 2 deletions(-)
+
+diff --git a/fn/kernels/hc/hc.cu b/fn/kernels/hc/hc.cu
+index f1dc82d..eeb1589 100644
+--- a/fn/kernels/hc/hc.cu
++++ b/fn/kernels/hc/hc.cu
+@@ -9,7 +9,10 @@
+ #include <cuda_runtime.h>
+ 
+ #include <atomic>
++#include <cmath>
+ #include <cstdint>
++#include <cstdio>
++#include <cstdlib>
+ 
+ namespace fn::hc {
+ namespace {
+@@ -3045,6 +3048,25 @@ bool head_up2_q8(int32_t rows, const up2_q8_args & a, void * stream) {
+     }
+ }
+ 
++// W187 probe #3 kernel: full row (2 x n_own = 2,560 floats) census; prints only dead rows.
++__global__ void hc_probe_rows_kernel(const float * __restrict__ full, int32_t card) {
++    const float * fr = full + int64_t(blockIdx.x) * 2 * n_own;
++    int32_t fin = 0;
++    for (int32_t i = threadIdx.x; i < 2 * n_own / 4; i += blockDim.x) {
++        const float4 v = reinterpret_cast<const float4 *>(fr)[i];
++        fin += isfinite(v.x) + isfinite(v.y) + isfinite(v.z) + isfinite(v.w);
++    }
++    __shared__ int sf;
++    if (threadIdx.x == 0) {
++        sf = 0;
++    }
++    __syncthreads();
++    atomicAdd(&sf, fin);
++    __syncthreads();
++    if (threadIdx.x == 0 && sf == 0)
++        printf("VPROBE-H c%d row %d: hc full row fully nonfinite (0 of %d)\n", card, (int)blockIdx.x, 2 * n_own);
++}
++
+ bool ready(int32_t rows, const ready_args & a, void * stream) {
+     if (stream == nullptr || rows < 1 || rows > max_rows || !aligned16(a.slot) || !aligned16(a.full) ||
+         (a.codes != nullptr && (!aligned16(a.codes) || !aligned16(a.scales))) || a.err == nullptr ||
+@@ -3052,6 +3074,14 @@ bool ready(int32_t rows, const ready_args & a, void * stream) {
+         return false;
+     }
+     hc_ready_kernel<<<rows, n_own / 4, 0, static_cast<cudaStream_t>(stream)>>>(a);
++    // W187 probe #3 (env FNFL_VPROBE=1): is the trunk's mixed row (full) already dead when ready runs?
++    // Prints only for fully-nonfinite rows. Dead full => producer upstream of HC; silent while the head
++    // still sees a dead hmix => the ready kernel or the X-HMIX slot in flight is the writer of the death.
++    static const bool vprobe = getenv("FNFL_VPROBE") != nullptr;
++    if (vprobe) {
++        cudaStream_t st = static_cast<cudaStream_t>(stream);
++        hc_probe_rows_kernel<<<rows, 256, 0, st>>>(a.full, a.card);
++    }
+     return cudaPeekAtLastError() == cudaSuccess;
+ }
+ 
+diff --git a/fn/kernels/head/head.cu b/fn/kernels/head/head.cu
+index 8f49fe5..46c7acd 100644
+--- a/fn/kernels/head/head.cu
++++ b/fn/kernels/head/head.cu
+@@ -7,7 +7,10 @@
+ #include <cuda_runtime.h>
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <cstdint>
++#include <cstdio>
++#include <cstdlib>
+ #include <vector>
+ 
+ static_assert(fn::embed::err_token != fn::head::err_all_nan, "embedding and head errors must be distinct");
+@@ -293,6 +296,113 @@ bool pack_draft_head(const uint8_t * vocab, size_t row_bytes, const int32_t * id
+     return true;
+ }
+ 
++// W187 probe (env FNFL_VPROBE=1): the vocab rows' finiteness census right where the head's product wrote them.
++// WHY: the live fault (all-NaN logit rows, err 1<<22) survives every twin EXCEPT a Q6_K output.weight (Q5_K and
++// Q8_0 twins serve clean), yet the dp suite clears the same product shape (124,160 x 2,560, split 1) on synthetic
++// bytes in both directions. The probe splits producer from consumer on the live server: hmix nonfinite > 0 names
++// the upstream writer (trunk/X-HMIX), a finite hmix with a dead logits row convicts the product/weights. Silent
++// unless a row is FULLY nonfinite - the fault signature - so it is safe to carry in a serving window.
++__global__ void probe_vocab_rows_kernel(const float * __restrict__ lg, const float * __restrict__ hx, int32_t n,
++                                        int32_t card) {
++    const int32_t  row = blockIdx.x;
++    const float   *lr  = lg + int64_t(row) * n;
++    int32_t        nan = 0, pinf = 0, ninf = 0, hnonf = 0, ffirst = 1 << 30, flast = -1;
++    for (int32_t i = threadIdx.x; i < n / 4; i += blockDim.x) {
++        const float4 v = reinterpret_cast<const float4 *>(lr)[i];
++        const float  c[4] = {v.x, v.y, v.z, v.w};
++        for (int32_t j = 0; j < 4; ++j) {
++            nan += (c[j] != c[j]) ? 1 : 0;
++            pinf += (c[j] == INFINITY) ? 1 : 0;
++            ninf += (c[j] == -INFINITY) ? 1 : 0;
++        }
++        const int32_t anynf = (v.x != v.x || v.y != v.y || v.z != v.z || v.w != v.w || v.x == INFINITY || v.y == INFINITY ||
++                               v.z == INFINITY || v.w == INFINITY || v.x == -INFINITY || v.y == -INFINITY || v.z == -INFINITY ||
++                               v.w == -INFINITY)
++                                  ? 4 * i
++                                  : (1 << 30);
++        if (anynf < (1 << 30)) {
++            ffirst = min(ffirst, anynf);
++            flast  = max(flast, anynf + 3);
++        }
++    }
++    for (int32_t i = threadIdx.x; i < k_in; i += blockDim.x)
++        hnonf += !isfinite(hx[int64_t(row) * k_in + i]);
++    // magnitudes: the overflow family (inf - inf in the fp32 accumulate) needs huge inputs; a finite hmix with
++    // |x| ~ 1e30 convicts requant-overflow, small |x| convicts the decode itself
++    float amax_h = 0.f, amax_l = 0.f;
++    for (int32_t i = threadIdx.x; i < k_in; i += blockDim.x)
++        amax_h = fmaxf(amax_h, fabsf(hx[int64_t(row) * k_in + i]) < 1e38f ? fabsf(hx[int64_t(row) * k_in + i]) : 0.f);
++    for (int32_t i = threadIdx.x; i < n / 4; i += blockDim.x) {
++        const float4 v = reinterpret_cast<const float4 *>(lr)[i];
++        const float  c[4] = {v.x, v.y, v.z, v.w};
++#pragma unroll
++        for (int32_t j = 0; j < 4; ++j)
++            amax_l = fmaxf(amax_l, isfinite(c[j]) ? fabsf(c[j]) : 0.f);
++    }
++    __shared__ int sn, sp, sf, sh, sfirst, slast;
++    __shared__ float smaxh, smaxl;
++    if (threadIdx.x == 0) {
++        sn = sp = sf = sh = 0;
++        sfirst = 1 << 30;
++        slast  = -1;
++        smaxh = smaxl = 0.f;
++    }
++    __syncthreads();
++    atomicAdd(&sn, nan);
++    atomicAdd(&sp, pinf);
++    atomicAdd(&sf, ninf);
++    atomicAdd(&sh, hnonf);
++    atomicMin(&sfirst, ffirst);
++    atomicMax(&slast, flast < 0 ? 0 : flast); // trip means some lane has a real flast >= 3; clean lanes contribute 0
++    atomicMax(reinterpret_cast<int *>(&smaxh), __float_as_int(amax_h));
++    atomicMax(reinterpret_cast<int *>(&smaxl), __float_as_int(amax_l));
++    __syncthreads();
++    if (threadIdx.x == 0 && ((sn | sp | sf) != 0 || sh != 0))
++        printf("VPROBE c%d row %d: logits nan %d +inf %d -inf %d of %d (cols %d..%d max %.4g); hmix nonfinite %d of "
++               "%d max %.4g\n",
++               card, row, sn, sp, sf, n, sfirst, slast, smaxl, sh, k_in, smaxh);
++}
++
++void probe_vocab_rows_if(int32_t rows, const logits_args & a, const void * stream) {
++    static const bool on = getenv("FNFL_VPROBE") != nullptr;
++    if (!on || rows < 1 || rows > max_rows) {
++        return;
++    }
++    probe_vocab_rows_kernel<<<rows, 256, 0, static_cast<cudaStream_t>(const_cast<void *>(stream))>>>(a.logits, a.hmix,
++                                                                                                     a.n, a.card);
++}
++
++// single-row census for the greedy read side (caller gates on FNFL_VPROBE). W187 v3: trips on ANY nonfinite
++// (a single +inf max logit zeroes the sampler's weights: exp((li-M)/T) with M=inf is NaN -> zt==0), printing
++// the NaN/+inf/-inf breakdown - the all-rows-nonfinite trip was the wrong net for err_samp_empty (1<<22).
++__global__ void probe_row_kernel(const float * __restrict__ lr, int32_t n, int32_t row) {
++    int32_t nan = 0, pinf = 0, ninf = 0;
++    for (int32_t i = threadIdx.x; i < n / 4; i += blockDim.x) {
++        const float4 v = reinterpret_cast<const float4 *>(lr)[i];
++        const float c[4] = {v.x, v.y, v.z, v.w};
++        for (int32_t j = 0; j < 4; ++j) {
++            nan += (c[j] != c[j]) ? 1 : 0;
++            pinf += (c[j] == INFINITY) ? 1 : 0;
++            ninf += (c[j] == -INFINITY) ? 1 : 0;
++        }
++    }
++    __shared__ int sn, sp, snf;
++    if (threadIdx.x == 0) {
++        sn = sp = snf = 0;
++    }
++    __syncthreads();
++    atomicAdd(&sn, nan);
++    atomicAdd(&sp, pinf);
++    atomicAdd(&snf, ninf);
++    __syncthreads();
++    if (threadIdx.x == 0 && (sn | sp | snf) != 0)
++        printf("VPROBE-R row %d: logits nonfinite (nan %d +inf %d -inf %d of %d)\n", row, sn, sp, snf, n);
++}
++
++void probe_logits_row_if(const float * lr, int32_t n, int32_t row, cudaStream_t st) {
++    probe_row_kernel<<<1, 256, 0, st>>>(lr, n, row);
++}
++
+ bool logits(int32_t rows, const logits_args & a, void * stream) {
+     if (rows < 1 || rows > max_rows || !logits_ok(a, stream)) {
+         return false;
+@@ -302,7 +412,9 @@ bool logits(int32_t rows, const logits_args & a, void * stream) {
+         return false;
+     }
+     p.work = a.work;
+-    return fn::dense::product(rows, p, stream);
++    const bool ok = fn::dense::product(rows, p, stream);
++    probe_vocab_rows_if(rows, a, stream);  // W187: env-gated finiteness census on the same stream (no numerics touched)
++    return ok;
+ }
+ 
+ bool logits_joint(int32_t             lanes,
+@@ -332,7 +444,10 @@ bool logits_joint(int32_t             lanes,
+     if (fn::dense::joint_work_bytes(p) > 0) {
+         return false;
+     }
+-    return fn::dense::product_joint(p, j, stream);
++    const bool ok = fn::dense::product_joint(p, j, stream);
++    for (int32_t k = 0; k < lanes; ++k)
++        probe_vocab_rows_if(rows, a[k], stream);  // W187 probe, lane by lane (silent unless a row is dead)
++    return ok;
+ }
+ 
+ bool greedy_reduce(int32_t rows, const reduce_args & a, void * stream) {
+@@ -342,6 +457,15 @@ bool greedy_reduce(int32_t rows, const reduce_args & a, void * stream) {
+         (a.hash_words != nullptr && !aligned(a.hash_words, 16))) {
+         return false;
+     }
++    // W187 probe #2: the READ side. If this prints, the logits died between the product's write (probe #1)
++    // and greedy's keys - an in-flight overwrite; if it stays silent while err_all_nan still fires, the
++    // zero-keys came from elsewhere (xchg slot or key arithmetic), convicting the consumers.
++    static const bool vprobe = getenv("FNFL_VPROBE") != nullptr;
++    if (vprobe) {
++        cudaStream_t st0 = static_cast<cudaStream_t>(stream);
++        for (int32_t b = 0; b < rows; ++b)
++            probe_logits_row_if(a.logits + int64_t(b) * a.n, a.n, b, st0);
++    }
+     cudaStream_t st = static_cast<cudaStream_t>(stream);
+     switch (rows) {
+         case 1:
+diff --git a/fn/kernels/samp/samp.cu b/fn/kernels/samp/samp.cu
+index 9a9b257..cb68b2b 100644
+--- a/fn/kernels/samp/samp.cu
++++ b/fn/kernels/samp/samp.cu
+@@ -920,6 +920,11 @@ __global__ void __launch_bounds__(n_thread) tk_decide_kernel(const kargs a) {
+     if (kk == 0 || !(M == M)) {
+         if (tid == 0) {
+             atomicOr(a.v.err, fn::xchg::err_samp_empty);
++            // W187 probe #4: why the row is empty. Unconditional: this line only prints at a fault, and carries
++            // numbers only (poison discipline).
++            if (tid == 0)
++                printf("VPROBE-S merge row %d: EMPTY (kk %d own %d peer %d M %.6g nan %d greedy %d)\n", (int)t, kk,
++                       s.n_own, s.n_peer, M, (M != M) ? 1 : 0, greedy ? 1 : 0);
+         }
+     } else if (greedy) {
+         res.draw = comp_id(s.L[0]);
+@@ -959,6 +964,8 @@ __global__ void __launch_bounds__(n_thread) tk_decide_kernel(const kargs a) {
+         if (zt == 0ull) {
+             if (tid == 0) {
+                 atomicOr(a.v.err, fn::xchg::err_samp_empty);
++                printf("VPROBE-S norm row %d: zt==0 (nk %d kk %d M %.6g temp %.6g top_p %.6g min_p %.6g)\n", (int)t,
++                       nk, kk, M, P.temp, P.top_p, P.min_p);
+             }
+         } else {
+             const uint32_t pur = a.draft != 0 ? p_draft : p_shard;
+-- 
+2.53.0
+

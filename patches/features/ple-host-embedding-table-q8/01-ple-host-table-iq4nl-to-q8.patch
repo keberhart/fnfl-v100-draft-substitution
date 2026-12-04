@@ -1,0 +1,86 @@
+From 52f95d9526e79e339acc9103b9dbde282c91252f Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 09:33:47 +0000
+Subject: [PATCH] ple-q8-table (U1 pilot, SPEC-ple-q8-patch.md 2.1-2.4 direct
+ route): placement 486 IQ4_NL->Q8_0 {160,320001536,1} 54400261120;
+ ple_row_bytes 90->170; load gate + decode_row q8_0. Generator inputs absent
+ on this box (fnfl/design/ history jsons) - upstream regeneration owed.
+
+---
+ fn/model/placement.cpp  | 2 +-
+ fn/runtime/ple_host.cpp | 6 +++---
+ fn/runtime/ple_host.h   | 6 +++---
+ 3 files changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/fn/model/placement.cpp b/fn/model/placement.cpp
+index 805adc4..fdca970 100644
+--- a/fn/model/placement.cpp
++++ b/fn/model/placement.cpp
+@@ -2451,7 +2451,7 @@ const tensor_place tensors[n_tensors] = {
+      layout::gguf, 1077, {{-1, 0, -1, 0, 0}, {8584, 1, 8585, 1, 512}}},
+     {"blk.47.indexer.q_proj.weight", 485, "BF16", 1, 2, {2560, 512, 1}, 2621440,
+      layout::gguf, 1078, {{-1, 0, -1, 0, 0}, {8586, 1, 8587, 1, 2621440}}},
+-    {"per_layer_token_embd.weight", 486, "IQ4_NL", 32, 18, {160, 320001536, 1}, 28800138240,
++    {"per_layer_token_embd.weight", 486, "Q8_0", 32, 34, {160, 320001536, 1}, 54400261120,
+      layout::host, -1, {{-1, 0, -1, 0, 0}, {-1, 0, -1, 0, 0}}},
+     {"blk.48.attn_k.weight", 487, "Q8_0", 32, 34, {2560, 512, 1}, 1392640,
+      layout::gguf, 1079, {{8588, 1, 8589, 1, 696320}, {8590, 1, 8591, 1, 696320}}},
+diff --git a/fn/runtime/ple_host.cpp b/fn/runtime/ple_host.cpp
+index 2c50535..e0edb44 100644
+--- a/fn/runtime/ple_host.cpp
++++ b/fn/runtime/ple_host.cpp
+@@ -93,9 +93,9 @@ bool read_ple_params(const std::string & first_shard, ple_params & p, std::strin
+         }
+         for (const fnfl_gguf_tensor & t : dir.tensors) {
+             if (t.name == "per_layer_token_embd.weight") {
+-                if (t.type_name != "iq4_nl" || t.ne[0] != ple_head_dim || t.ne[2] != 1 ||
++                if (t.type_name != "q8_0" || t.ne[0] != ple_head_dim || t.ne[2] != 1 ||
+                     t.bytes != uint64_t(t.ne[1]) * ple_row_bytes) {
+-                    err = "per_layer_token_embd.weight is not IQ4_NL with 160 values a row";
++                    err = "per_layer_token_embd.weight is not Q8_0 with 160 values a row";
+                     return false;
+                 }
+                 p.table_rows = t.ne[1];
+@@ -430,7 +430,7 @@ bool ple_gather(const ple_params & p, const uint8_t * table, const int32_t * idx
+         for (int32_t h = 0; h < ple_heads; ++h) {
+             const int32_t r = idx[t * ple_heads + h];
+             if (r < 0 || r >= p.table_rows ||
+-                !fn::quant::decode_row(fn::quant::wfmt::iq4_nl, table + int64_t(r) * ple_row_bytes,
++                !fn::quant::decode_row(fn::quant::wfmt::q8_0, table + int64_t(r) * ple_row_bytes,
+                                        e + int64_t(t) * ple_input + int64_t(h) * ple_head_dim, ple_head_dim)) {
+                 return false;
+             }
+diff --git a/fn/runtime/ple_host.h b/fn/runtime/ple_host.h
+index 9fbb2ad..6d2e312 100644
+--- a/fn/runtime/ple_host.h
++++ b/fn/runtime/ple_host.h
+@@ -1,7 +1,7 @@
+ #pragma once
+ 
+ // The PLE n-gram gather on the host (E1; FC-PLE1): each round row's 16 hashed rows of per_layer_token_embd, read from
+-// the mapped table, decoded to F32 by fn/quant's IQ4_NL decoder (C1b) and laid out head-major as the 2,560-value input
++// the mapped table, decoded to F32 by fn/quant's Q8_0 decoder (C1b) and laid out head-major as the 2,560-value input
+ // e that both cards' PLE layers read. Pinned source (66e11c3): qwen4exp.cpp llm_graph_input_ple::set_input (lines
+ // 1899-1964), the hash and the window rule, and build_inp_ple (2022-2041), the head-major layout; the table and keys
+ // as qwen4exp.cpp's loader reads them (lines 97-155). The hash is adapted from set_input (integer, exact).
+@@ -27,7 +27,7 @@ constexpr int32_t ple_ngram = 3;
+ constexpr int32_t ple_heads_per_ngram = 8;
+ constexpr int32_t ple_heads = (ple_ngram - 1) * ple_heads_per_ngram; // 16
+ constexpr int32_t ple_head_dim = 160;                                // n_embd_per_layer
+-constexpr int32_t ple_row_bytes = ple_head_dim / 32 * 18;            // 5 IQ4_NL blocks: 90 bytes
++constexpr int32_t ple_row_bytes = ple_head_dim / 32 * 34;            // 5 Q8_0 blocks: 170 bytes
+ constexpr int32_t ple_input = ple_heads * ple_head_dim;              // 2,560 = D
+ constexpr int32_t ple_conv_kernel = 4;
+ constexpr int32_t ple_layer = 1;
+@@ -45,7 +45,7 @@ struct ple_params {
+ 
+ // Reads the ple.* keys and the table's shape from the model's GGUF files (first shard; the table may be in any
+ // shard) and checks them against FNFL's constants: layers [1], ngram 3, 8 heads an n-gram, conv kernel 4, EOS
+-// 248,044, 16 offsets and vocabularies whose rows lie inside the table, the table IQ4_NL with 160 values a row.
++// 248,044, 16 offsets and vocabularies whose rows lie inside the table, the table Q8_0 with 160 values a row.
+ // False, with err set, on any difference.
+ bool read_ple_params(const std::string & first_shard, ple_params & p, std::string & err);
+ 
+-- 
+2.53.0
+

@@ -1,0 +1,92 @@
+From b29e1867e012fa9147368d14a359305ae412af6f Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 13:58:02 +0000
+Subject: [PATCH] leakhunt 1/2: unborrow() frees every non-null borrow arena
+ even when borrowed_ is false
+
+borrow() cudaMallocs the per-card weight arena and encoder scratch long before it sets
+borrowed_ (only after both cards' place()/encoder init succeed). Any borrow that failed
+part way - a cudaMalloc or the share H2D breaking the per-card loop at card 1, a
+place() or encoder::init failing in the post-malloc loop - reached unborrow() with
+borrowed_ false, where the old guard returned without freeing what was already
+allocated: a permanent ~290 MiB (card 0) / ~310 MiB (card 1) grab per occurrence,
+visible as a frozen cudaMemGetInfo against the borrow gate (routeb-leakhunt.md).
+The guard is the arena pointers now; a recovery line names each occurrence.
+---
+ fn/runtime/vision_service.cpp | 21 ++++++++++++++++++++-
+ fn/runtime/vision_service.h   | 11 ++++++++++-
+ 2 files changed, 30 insertions(+), 2 deletions(-)
+
+diff --git a/fn/runtime/vision_service.cpp b/fn/runtime/vision_service.cpp
+index 63b0d7e..345fd9c 100644
+--- a/fn/runtime/vision_service.cpp
++++ b/fn/runtime/vision_service.cpp
+@@ -632,9 +632,27 @@ bool vision_service::stream_stage(int32_t c, size_t idx, std::string & err) {
+ }
+ 
+ void vision_service::unborrow() {
+-    if (!borrowed_) {
++    // LEAKHUNT (routeb-leakhunt.md): the guard was `if (!borrowed_) return;`. borrowed_ is set only at the end of a
++    // fully successful borrow(), while borrow()'s cudaMallocs happen earlier — so every partial borrow (a cudaMalloc
++    // or the share H2D failing at card 1, an encoder::init or place() failing in the post-malloc loop) reached this
++    // function with borrowed_ false and card 0's weight arena and scratch (and card 1's weight stage) already
++    // allocated, and this returned without freeing them: a permanent ~290 MiB (card 0) / ~310 MiB (card 1) grab per
++    // occurrence, freezing cudaMemGetInfo against the borrow gate. The guard is the pointers themselves now: every
++    // non-null arena is freed whatever borrowed_ says. enc_[c].release() and w_[c].release() are idempotent (an
++    // encoder never init'd has device_ < 0 and releases nothing; a placed weight owns nothing), so taking both cards'
++    // halves down is safe even when the borrow only reached part of one.
++    const bool any = borrow_w_[0] != nullptr || borrow_w_[1] != nullptr || borrow_s_[0] != nullptr ||
++                     borrow_s_[1] != nullptr;
++    if (!borrowed_ && !any) {
+         return;
+     }
++    if (!borrowed_) {
++        // a borrow() that failed part way: name the occurrence so prod telemetry can never miss it again
++        std::fprintf(stderr,
++                     "FNFL vision: borrow recovery: a failed borrow left arenas on the cards (borrowed_ was false); "
++                     "freed card 0: %.1f MiB, card 1: %.1f MiB\n",
++                     double(borrow_n_[0]) / 1048576.0, double(borrow_n_[1]) / 1048576.0);
++    }
+     for (int32_t c = 0; c < 2; ++c) {
+         enc_[c].release();  // synchronizes and destroys its stream; frees nothing (the scratch is the borrower's)
+         w_[c].release();    // place()'s arena: owned_ is false, the pointers clear and nothing is freed here
+@@ -651,6 +669,7 @@ void vision_service::unborrow() {
+             cudaFree(borrow_s_[c]);
+             borrow_s_[c] = nullptr;
+         }
++        borrow_n_[c] = 0;
+     }
+     borrowed_ = false;
+ }
+diff --git a/fn/runtime/vision_service.h b/fn/runtime/vision_service.h
+index 5666ce7..dea449b 100644
+--- a/fn/runtime/vision_service.h
++++ b/fn/runtime/vision_service.h
+@@ -144,7 +144,13 @@ class vision_service final : public pf_images {
+     bool stream_stage(int32_t c, size_t idx, std::string & err);
+     // VIS1B: the encoders down, both arenas and both scratch frees, the streams drained; idempotent, runs when the
+     // image queue empties (encode_step, forget) and at release. The lane's encoder rows and supplies are class
+-    // memory and stay — only the weights and scratch are borrowed
++    // memory and stay — only the weights and scratch are borrowed.
++    // LEAKHUNT (routeb-leakhunt.md): the guard is the arena pointers, not borrowed_. borrow() cudaMallocs the arenas
++    // long before it sets borrowed_ (only after both cards' encoders and places are up), so a borrow that fails part
++    // way — a cudaMalloc or the share H2D breaking the per-card loop at card 1, an encoder::init or place() failing
++    // at card 1 — used to reach a !borrowed_ unborrow() that returned without freeing card 0's arenas (or card 1's
++    // weight stage): a permanent ~290 MiB (card 0) / ~310 MiB (card 1) grab per occurrence, and the next borrow's
++    // cudaMallocs made a fresh pair. unborrow() now frees every non-null borrow_w_/borrow_s_ whatever borrowed_ is.
+     void unborrow();
+     // the queue front's next encoder blocks, at most `budget` (next_ onward): the patch embedding before block 0, the
+     // residual's copy to card 1 before block vision_split, the merger into the lane's encoder rows after the last
+@@ -175,6 +181,9 @@ class vision_service final : public pf_images {
+     void *    borrow_w_[2]     = { nullptr, nullptr };  // each card's converted share (cudaMalloc'd at borrow:
+     // the whole share flat, or --fnfl-mmproj-host-stream's stage arena)
+     void *  borrow_s_[2] = { nullptr, nullptr };  // each card's encoder scratch
++    size_t  borrow_n_[2] = { 0, 0 };              // LEAKHUNT: each card's arena + scratch bytes actually cudaMalloc'd
++    // by the current (or half-done) borrow, so a partial borrow's failure is quantified in the unborrow() recovery
++    // line instead of being silent
+     vision::stage_plan stage_[2];                 // the stream mode's stage plan (computed once at init)
+     int32_t                lanes_        = 0;
+     int32_t                lane_rows_[2] = { 0, 0 };
+-- 
+2.53.0
+

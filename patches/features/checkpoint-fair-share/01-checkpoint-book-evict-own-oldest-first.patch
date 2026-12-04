@@ -1,0 +1,58 @@
+From bce230b86d1a3b35788ad15574739e77b2e4723e Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 12:11:04 +0000
+Subject: [PATCH] J11: checkpoint book evicts the owner's own oldest before
+ stealing another slot's (w205: a -np 2 read flushed the other slot's whole
+ resume lineage -> continuation re-prefills from 0; np1 behavior unchanged)
+
+---
+ fn/runtime/prefill.cpp | 24 ++++++++++++++++++++----
+ 1 file changed, 20 insertions(+), 4 deletions(-)
+
+diff --git a/fn/runtime/prefill.cpp b/fn/runtime/prefill.cpp
+index d9d0761..cdc94ce 100644
+--- a/fn/runtime/prefill.cpp
++++ b/fn/runtime/prefill.cpp
+@@ -68,7 +68,15 @@ uint64_t token_key(const int32_t * tok, int64_t n) {
+ }
+ 
+ int32_t checkpoint_book::slot_for(int64_t pos, int32_t owner) const {
+-    int32_t empty = -1, oldest = 0;
++    // J11 (w205): a slot's checkpoints are THAT slot's resume lineage. The old rule wrote into an
++    // empty entry, else the oldest written (any owner's) - so one slot's 170k read (21 chunk
++    // recordings over 8 buffers) flushed the other slot's whole book, and its next continuation
++    // re-prefilled from token 0 (49.8 s at -np 2; tu_admit had 169,886 tokens kept and nothing to
++    // resume from). Owner-first: a slot evicts its OWN oldest checkpoint before it may steal
++    // another slot's; two slots then settle at their own latest 4 (a 170k continuation still finds
++    // the checkpoint <= n_reuse within the last 8,192-token rungs). Single-slot behavior is
++    // unchanged: with one owner, "own oldest" IS the global oldest.
++    int32_t empty = -1, own_old = -1, any_old = -1;
+     for (int32_t i = 0; i < pf_max_checkpoints; ++i) {
+         if (e_[i].pos == pos && e_[i].owner == owner) {
+             return i;
+@@ -76,11 +84,19 @@ int32_t checkpoint_book::slot_for(int64_t pos, int32_t owner) const {
+         if (e_[i].pos < 0 && empty < 0) {
+             empty = i;
+         }
+-        if (e_[i].age < e_[oldest].age) {
+-            oldest = i;
++        if (e_[i].pos >= 0) {
++            if (e_[i].owner == owner && (own_old < 0 || e_[i].age < e_[own_old].age)) {
++                own_old = i;
++            }
++            if (any_old < 0 || e_[i].age < e_[any_old].age) {
++                any_old = i;
++            }
+         }
+     }
+-    return empty >= 0 ? empty : oldest;
++    if (empty >= 0) {
++        return empty;
++    }
++    return own_old >= 0 ? own_old : any_old;
+ }
+ 
+ void checkpoint_book::record(int32_t slot, int64_t pos, uint64_t key, int32_t owner) {
+-- 
+2.53.0
+

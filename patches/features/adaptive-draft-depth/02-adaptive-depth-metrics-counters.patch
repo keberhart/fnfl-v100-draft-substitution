@@ -1,0 +1,49 @@
+From e4f8bba8a92e49c1d9e576c858b2e455381bf0f5 Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 11:16:48 +0000
+Subject: [PATCH] J12 fix: /metrics adaptive counters ride the prometheus lines
+ only (server-task.cpp, the J11-M per-position precedent) - the
+ server_slot_stats JSON block referenced the metrics-class fields wrongly;
+ fnfl-adaptive-test cmake target needs the repo-root include dir
+
+---
+ fn/CMakeLists.txt              |  1 +
+ tools/server/server-common.cpp | 10 ----------
+ 2 files changed, 1 insertion(+), 10 deletions(-)
+
+diff --git a/fn/CMakeLists.txt b/fn/CMakeLists.txt
+index 4187219..66ebd6c 100644
+--- a/fn/CMakeLists.txt
++++ b/fn/CMakeLists.txt
+@@ -179,6 +179,7 @@ add_executable(fnfl-adaptive-test EXCLUDE_FROM_ALL
+     runtime/adaptive_depth_test.cpp
+     runtime/adaptive_depth.h
+ )
++target_include_directories(fnfl-adaptive-test PRIVATE "${CMAKE_SOURCE_DIR}")  # the test includes by repo-root path
+ 
+ add_executable(fnfl-safety EXCLUDE_FROM_ALL
+     tools/fnfl_safety.cpp
+diff --git a/tools/server/server-common.cpp b/tools/server/server-common.cpp
+index 1b8441c..63489aa 100644
+--- a/tools/server/server-common.cpp
++++ b/tools/server/server-common.cpp
+@@ -99,16 +99,6 @@ json server_slot_stats::to_json() const {
+         base["draft_n_accepted"] = n_draft_accepted;
+     }
+ 
+-    // J12 (adaptive depth, fnfl-speculative §14): emitted only once the controller has actually run
+-    // (off: the keys never appear, /metrics stays byte-identical to the cascade-subst baseline)
+-    if (fnfl_adaptive_d_hist[1] + fnfl_adaptive_d_hist[2] + fnfl_adaptive_d_hist[3] + fnfl_adaptive_d_hist[4] > 0) {
+-        base["fnfl_adaptive_d_hist1"]       = fnfl_adaptive_d_hist[1];
+-        base["fnfl_adaptive_d_hist2"]       = fnfl_adaptive_d_hist[2];
+-        base["fnfl_adaptive_d_hist3"]       = fnfl_adaptive_d_hist[3];
+-        base["fnfl_adaptive_d_hist4"]       = fnfl_adaptive_d_hist[4];
+-        base["fnfl_adaptive_changes_total"] = fnfl_adaptive_changes;
+-    }
+-
+     return base;
+ }
+ 
+-- 
+2.53.0
+

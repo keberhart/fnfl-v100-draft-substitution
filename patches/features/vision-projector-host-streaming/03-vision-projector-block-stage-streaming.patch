@@ -1,0 +1,623 @@
+From 714f415d72a6cf02a68741aec9b610fb3afc9173 Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 05:26:35 +0000
+Subject: [PATCH] Route B stream: --fnfl-mmproj-host-stream borrows the
+ projector one block stage at a time
+
+Default-off knob (needs --fnfl-mmproj-host; refused without it in fnfl_load). Sizes
+plans the pinned share's stages (plan_stages: one contiguous span per block, card 0's
+stage 0 carries the patch embedding, card 1's last stage the merger; arena = the
+largest stage: 42.71 MiB card 0, 63.06 MiB card 1; the 28 stages sum to the 865.1 MiB
+share exactly). borrow() cudaMallocs that arena instead of the whole share and gates
+on scratch + stage + 64 MiB slack (~354/374 MiB a card at chunk 1024, ~340/361 at
+512 - vs 733/753 and 720/740 flat), refusing with the stream numbers; advance() runs
+one block per slice in stream mode and stream_stage() H2Ds that stage into the arena's
+head after the card's stream drains (stage 0 before embed, the merger stage before
+merge). Knob-off paths unchanged: the same flat borrow, the same multi-block slices,
+the same boot ledger.
+---
+ common/arg.cpp                  |  12 +++
+ common/common.h                 |   4 +-
+ fn/fnfl.h                       |  10 +++
+ fn/glue/fnfl_glue.cpp           |   5 ++
+ fn/runtime/runtime.cpp          |   6 +-
+ fn/runtime/runtime.h            |   8 +-
+ fn/runtime/vision_service.cpp   | 127 +++++++++++++++++++++++++++-----
+ fn/runtime/vision_service.h     |  30 ++++++--
+ fn/vision/sizes.cpp             |  29 ++++++++
+ fn/vision/sizes.h               |  21 ++++++
+ fn/vision/weights.h             |  13 ++++
+ fn/vision/weights_dev.cpp       |  64 ++++++++++++++++
+ tools/server/server-context.cpp |   1 +
+ 13 files changed, 297 insertions(+), 33 deletions(-)
+
+diff --git a/common/arg.cpp b/common/arg.cpp
+index 5d5c15a..cb628dd 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -2554,6 +2554,18 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+             params.fnfl.mmproj_host_chunk = value;
+         }
+     ).set_examples({LLAMA_EXAMPLE_SERVER}));
++    add_opt(common_arg(
++        {"--fnfl-mmproj-host-stream"},
++        "FNFL (with --fnfl-mmproj-host): borrow the encoder weights in stages instead of the whole share - one "
++        "rotating device arena (the largest stage: 42.7 MiB on card 0 with the patch embedding, 63.1 MiB on card 1 "
++        "with the merger) H2D'd just before each block's kernels, the arena reused as the encoder advances. The "
++        "borrow gate counts scratch + one stage + 64 MiB of slack (~354 / 374 MiB a card at chunk 1024) instead of "
++        "scratch + the whole share (~733 / 719 MiB), so images serve at the full pool (default: off, the whole "
++        "share uploaded at borrow as today)",
++        [](common_params & params) {
++            params.fnfl.mmproj_host_stream = true;
++        }
++    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+     add_opt(common_arg(
+         {"-mmu", "--mmproj-url"}, "URL",
+         "URL to a multimodal projector file. see tools/mtmd/README.md",
+diff --git a/common/common.h b/common/common.h
+index a181388..bd6a96f 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -458,9 +458,11 @@ struct common_params_fnfl {
+     bool                 cached_tp       = false; // ME1: the two cards with the routed experts from the cache
+     bool                 kv_host         = false; // ME1: the host-backed KV tier (with single_card)
+     // VIS1B (Route B, --fnfl-mmproj-host / --fnfl-mmproj-host-chunk N): the vision projector host-resident,
+-    // its device arena and scratch borrowed per image run; N: the borrowed scratch's encoder chunk (0: 1024)
++    // its device arena and scratch borrowed per image run; N: the borrowed scratch's encoder chunk (0: 1024).
++    // --fnfl-mmproj-host-stream: the borrowed weight arena is one encoder stage at a time (block-group H2D)
+     bool                 mmproj_host      = false;
+     int32_t              mmproj_host_chunk = 0;
++    bool                 mmproj_host_stream = false;
+     int32_t              device_cap_mib  = -1;    // ME1: a ceiling on the device's whole use (-1: none)
+     std::string          expert_profile;          // ME2: the expert cache's boot ranking (a STRP file)
+     std::string          expert_profile_save;     // ME2: where the cache saves its learned ranking
+diff --git a/fn/fnfl.h b/fn/fnfl.h
+index e2cf7bf..1d7be8e 100644
+--- a/fn/fnfl.h
++++ b/fn/fnfl.h
+@@ -87,6 +87,11 @@ struct fnfl_config {
+     // encoder chunk (0: 1024; the margin lever: 274.0 / 247.0 / 233.5 MiB a card at 2048 / 1024 / 512)
+     bool                                             mmproj_host       = false;
+     int32_t                                          mmproj_host_chunk = 0;
++    // --fnfl-mmproj-host-stream: the per-image borrow stages the share instead of uploading it whole: borrow()
++    // cudaMallocs plan_stages' rotating stage arena (42.7 / 63.1 MiB a card), advance() runs one block per slice
++    // and stream_stage() H2D's that block's bytes (stage 0 the patch embedding too, card 1's last stage the
++    // merger) just before the block's kernels; the gate need becomes scratch + one stage + slack
++    bool                                             mmproj_host_stream = false;
+ };
+ 
+ // VIS1B: the knob as the engine's code sees it (new code lives behind it; off means today's path unchanged).
+@@ -95,6 +100,11 @@ inline bool fnfl_mmproj_host(const fnfl_config & config) {
+     return config.mmproj_host && !config.mmproj.empty();
+ }
+ 
++// VIS1B stream: the staged borrow, only ever on the host route (fnfl_load refuses it without --fnfl-mmproj-host)
++inline bool fnfl_mmproj_host_stream(const fnfl_config & config) {
++    return fnfl_mmproj_host(config) && config.mmproj_host_stream;
++}
++
+ // KV8 Amendment 1 (operator, 2026-10-22: q8 the serving default): the target KV's format from c alone (its kv_format
+ // and its --fnfl-single-card, --fnfl-cached-tp and --fnfl-kv-host settings), no model or device touched. Not given: q8
+ // on resident TP on two cards (Config A), bf16 on the others (not a refusal). Given: that value, q8 refused on the
+diff --git a/fn/glue/fnfl_glue.cpp b/fn/glue/fnfl_glue.cpp
+index 751b56c..abcf818 100644
+--- a/fn/glue/fnfl_glue.cpp
++++ b/fn/glue/fnfl_glue.cpp
+@@ -455,8 +455,13 @@ fnfl_engine * fnfl_load(const fnfl_load_params & params, fnfl_model_meta & meta,
+               "back takes planes only";
+         return nullptr;
+     }
++    if (params.config.mmproj_host_stream && !params.config.mmproj_host) {
++        err = "--fnfl-mmproj-host-stream needs --fnfl-mmproj-host: it stages the host route's per-image borrow";
++        return nullptr;
++    }
+     lp.mmproj_host = fnfl_mmproj_host(params.config);  // VIS1B (Route B)
+     c.mmproj_host  = lp.mmproj_host;
++    c.mmproj_host_stream = fnfl_mmproj_host_stream(params.config);  // VIS1B stream (the staged borrow)
+     c.vision_chunk = params.config.mmproj_host_chunk;
+     auto e          = std::make_unique<fnfl_engine>();
+     if (split_k != 0) {
+diff --git a/fn/runtime/runtime.cpp b/fn/runtime/runtime.cpp
+index 5b2d0bb..88ba568 100644
+--- a/fn/runtime/runtime.cpp
++++ b/fn/runtime/runtime.cpp
+@@ -403,8 +403,10 @@ bool engine::init(std::unique_ptr<model::model> m, const engine_config & c, std:
+             return fail(err, "engine: images on a box that does not embed, or planes only on one that does");
+         }
+         vs_           = std::make_unique<vision_service>();
+-        // VIS1B: mmproj_host / vision_chunk ride to vision_service::init (both default 0: today's resident route)
+-        const bool vi = !c_.mmproj.empty() ? vs_->init(*m_, c_.mmproj, err, c_.mmproj_host, c_.vision_chunk) :
++        // VIS1B: mmproj_host / vision_chunk / mmproj_host_stream ride to vision_service::init (all default 0:
++        // today's resident route; the stream knob is refused unless mmproj_host is on)
++        const bool vi = !c_.mmproj.empty() ?
++                            vs_->init(*m_, c_.mmproj, err, c_.mmproj_host, c_.vision_chunk, c_.mmproj_host_stream) :
+                         c_.test_image_rows ? vs_->init_synthetic(*m_, c_.test_image_rows, err) :
+                                              vs_->init_planes(*m_, err);
+         // one box drafts over the rows it supplies: the image token's row for the draft there (the front drafts none)
+diff --git a/fn/runtime/runtime.h b/fn/runtime/runtime.h
+index 6c0c5de..c07bf4e 100644
+--- a/fn/runtime/runtime.h
++++ b/fn/runtime/runtime.h
+@@ -162,9 +162,11 @@ struct engine_config {
+     std::string                           mmproj;
+     // VIS1B (Route B, --fnfl-mmproj-host): the host-resident projector, per-image device borrow
+     // (loader::load_params::mmproj_host, vision_service::init host_weights / borrow / unborrow); vision_chunk is the
+-    // borrowed scratch's encoder chunk (0: the service's default 1024)
+-    bool                                  mmproj_host  = false;
+-    int32_t                               vision_chunk = 0;
++    // borrowed scratch's encoder chunk (0: the service's default 1024); mmproj_host_stream (--fnfl-mmproj-host-stream)
++    // stages the borrowed weights block by block instead of uploading the whole share
++    bool                                  mmproj_host        = false;
++    bool                                  mmproj_host_stream = false;
++    int32_t                               vision_chunk       = 0;
+     // VIS1 Stage B: the split's back with images on the front: the planes only (loader::load_params::image_planes)
+     bool                                  image_planes = false;
+     // TEST (split-test's image case): synthetic image rows in place of the encoder (vision_service::init_synthetic)
+diff --git a/fn/runtime/vision_service.cpp b/fn/runtime/vision_service.cpp
+index fa1be97..63b0d7e 100644
+--- a/fn/runtime/vision_service.cpp
++++ b/fn/runtime/vision_service.cpp
+@@ -62,6 +62,7 @@ void vision_service::release() {
+     }
+     own_s1_ = s1_ = nullptr;
+     host_mode_   = false;
++    host_stream_   = false;
+     chunk_       = vision::enc_chunk;
+     lanes_        = 0;
+     queue_.clear();
+@@ -89,7 +90,7 @@ void vision_service::release() {
+ }
+ 
+ bool vision_service::init(model::model & m, const std::string & path, std::string & err, bool host_weights,
+-                          int32_t chunk) {
++                          int32_t chunk, bool stream) {
+     release();
+     const model::reserved_class * wc = m.state_class("vision weights (VIS1)");
+     const model::reserved_class * dc = m.state_class("vision work (VIS1)");
+@@ -98,7 +99,8 @@ bool vision_service::init(model::model & m, const std::string & path, std::strin
+         return fail(err, "the vision classes are not reserved (the load had no projector: load_params::mmproj)");
+     }
+     using namespace fn::vision;
+-    host_mode_ = host_weights;
++    host_mode_   = host_weights;
++    host_stream_ = host_weights && stream;  // --fnfl-mmproj-host-stream needs --fnfl-mmproj-host (glue enforces it)
+     // Route B's borrowed scratch chunk: default 1024 (the margin lever: plan_scratch falls 274.0 -> 247.0 MiB a card);
+     // the resident route never consults chunk_ (its encoders keep enc_chunk)
+     chunk_ = chunk > 0 ? chunk : (host_mode_ ? 1024 : enc_chunk);
+@@ -154,11 +156,25 @@ bool vision_service::init(model::model & m, const std::string & path, std::strin
+             }
+         }
+         hw = vision::host_weights();  // the host tensors are no longer needed (the pinned class holds the placed bytes)
+-        std::fprintf(stderr,
+-                     "FNFL vision: %s: host route: %.1f + %.1f MiB pinned host (borrowed per image run, enc chunk "
+-                     "%d: %.1f MiB a card), 0 weight or scratch MiB resident\n",
+-                     path.c_str(), double(want_w[0]) / 1048576.0, double(want_w[1]) / 1048576.0, chunk_,
+-                     double(plan_scratch(max_patches, chunk_).total) / 1048576.0);
++        // stream mode's stage plan, computed once: borrow() cudaMallocs the arena and gates on it, advance() runs
++        // exactly one block per slice so a stage lives exactly while its block runs
++        if (host_stream_) {
++            stage_[0] = plan_stages(0, vision_split, true, false);
++            stage_[1] = plan_stages(vision_split, blocks, false, true);
++            std::fprintf(stderr,
++                         "FNFL vision: %s: host route (stream): %.1f + %.1f MiB pinned host (staged per image run: "
++                         "arena %.1f + %.1f MiB a card, enc chunk %d: %.1f MiB a card), 0 weight or scratch MiB "
++                         "resident\n",
++                         path.c_str(), double(want_w[0]) / 1048576.0, double(want_w[1]) / 1048576.0,
++                         double(stage_[0].arena) / 1048576.0, double(stage_[1].arena) / 1048576.0, chunk_,
++                         double(plan_scratch(max_patches, chunk_).total) / 1048576.0);
++        } else {
++            std::fprintf(stderr,
++                         "FNFL vision: %s: host route: %.1f + %.1f MiB pinned host (borrowed per image run, enc chunk "
++                         "%d: %.1f MiB a card), 0 weight or scratch MiB resident\n",
++                         path.c_str(), double(want_w[0]) / 1048576.0, double(want_w[1]) / 1048576.0, chunk_,
++                         double(plan_scratch(max_patches, chunk_).total) / 1048576.0);
++        }
+         mode_ = mode::encoder;
+         // the idle seam: without encoders the service still owns its card 1 copy stream (queue_rows, copy_run)
+         if (!own_stream(err) || !attach(m, err)) {
+@@ -377,10 +393,18 @@ bool vision_service::advance(int32_t budget, std::string & err) {
+     for (int32_t ran = 0; ran < budget && next_ < vision::blocks;) {
+         const int32_t b = next_;
+         if (b < vision::vision_split) {
+-            const int32_t e = std::min(vision::vision_split, b + (budget - ran));
++            int32_t e = std::min(vision::vision_split, b + (budget - ran));
++            // stream mode runs one block per slice: a stage lives exactly while its block runs, and the arena's
++            // head is re-staged (stream_stage drains the card's stream first) just before each block's kernels
++            if (host_stream_) {
++                e = std::min(e, b + 1);
++            }
+             if (!ok(cudaSetDevice(d0), "device", err)) {
+                 return false;
+             }
++            if (host_stream_ && !stream_stage(0, size_t(b), err)) {
++                return false;  // block b's bytes (stage 0 also the patch embedding) land before b's kernels run
++            }
+             // card 0 overwrites its residual only after card 1 copied the previous one
+             if (b == 0 &&
+                 (!ok(cudaStreamWaitEvent(s0, ev(ev_copied_), 0), "wait copy", err) || !enc_[0].embed(w_[0], im))) {
+@@ -405,16 +429,31 @@ bool vision_service::advance(int32_t budget, std::string & err) {
+             ran += e - b;
+             next_ = e;
+         } else {
+-            const int32_t e = std::min(vision::blocks, b + (budget - ran));
+-            if (!ok(cudaSetDevice(d1), "device", err) || !enc_[1].run_blocks(w_[1], b, e)) {
++            int32_t e = std::min(vision::blocks, b + (budget - ran));
++            if (host_stream_) {
++                e = std::min(e, b + 1);
++            }
++            if (!ok(cudaSetDevice(d1), "device", err)) {
++                return false;
++            }
++            if (host_stream_ && !stream_stage(1, size_t(b - vision::vision_split), err)) {
++                return false;  // block b's bytes land on card 1 before b's kernels run
++            }
++            if (!enc_[1].run_blocks(w_[1], b, e)) {
+                 return err.empty() ? bad(1, "encoder") : false;
+             }
+             ran += e - b;
+             next_ = e;
+         }
+     }
+-    if (next_ == vision::blocks && !enc_[1].merge(w_[1], rows_[q.lane])) {
+-        return bad(1, "merger");
++    if (next_ == vision::blocks) {
++        // the merger runs last on card 1: its stage goes into the arena's head after the last block drained
++        if (host_stream_ && !stream_stage(1, stage_[1].merger_stage(), err)) {
++            return false;
++        }
++        if (!enc_[1].merge(w_[1], rows_[q.lane])) {
++            return bad(1, "merger");
++        }
+     }
+     return true;
+ }
+@@ -494,6 +533,13 @@ bool vision_service::borrow(std::string & err) {
+     const size_t wb[2] = { size_t(weight_bytes(0, vision_split, true, false)),
+                            size_t(weight_bytes(vision_split, blocks, false, true)) };
+     const size_t sb    = size_t(plan_scratch(max_patches, chunk_).total);
++    // stream mode borrows a rotating stage arena instead of the whole share (stage_ was planned at init); the gate
++    // counts the arena that actually exists, so the refusal numbers name what the cards must really lend
++    size_t wa[2] = { wb[0], wb[1] };
++    if (host_stream_) {
++        wa[0] = stage_[0].arena;
++        wa[1] = stage_[1].arena;
++    }
+     // the preflight refusal gate: cudaMemGetInfo a card must show its arena, the scratch and 64 MiB of slack over
+     // the text path's peak — a full box refuses the image, it never risks an allocation failure in a running round
+     for (int32_t c = 0; c < 2; ++c) {
+@@ -502,11 +548,16 @@ bool vision_service::borrow(std::string & err) {
+             !ok(cudaMemGetInfo(&free_b, &total_b), "borrow preflight", err)) {
+             return false;
+         }
+-        const size_t need = wb[c] + sb + (size_t(64) << 20);
++        const size_t need = wa[c] + sb + (size_t(64) << 20);
+         if (free_b < need) {
+-            return fail(err, "the borrow gate: card " + std::to_string(c) + " has " + std::to_string(free_b >> 20) +
+-                             " MiB free, an image needs " + std::to_string(need >> 20) +
+-                             " MiB borrowed (its weight arena, the encoder scratch, 64 MiB of slack)");
++            return fail(err, std::string("the borrow gate: card ") + std::to_string(c) + " has " +
++                             std::to_string(free_b >> 20) + " MiB free, an image needs " + std::to_string(need >> 20) +
++                             " MiB borrowed (" +
++                             (host_stream_ ?
++                                  std::string("one weight stage of ") + std::to_string(wa[c] >> 20) + " MiB, the encoder scratch, 64 MiB of slack"
++                                  :
++                                  std::string("its weight arena, the encoder scratch, 64 MiB of slack")) +
++                             ")");
+         }
+     }
+     const model::reserved_class * hwc = m_->state_class("vision host weights (VIS1B)");
+@@ -515,13 +566,15 @@ bool vision_service::borrow(std::string & err) {
+         return fail(err, "the vision host weights or staging class is gone");
+     }
+     for (int32_t c = 0; c < 2 && !err.size(); ++c) {
+-        if (!ok(cudaSetDevice(m_->device[c]), "device", err) || !ok(cudaMalloc(&borrow_w_[c], wb[c]), "weight arena",
++        if (!ok(cudaSetDevice(m_->device[c]), "device", err) || !ok(cudaMalloc(&borrow_w_[c], wa[c]), "weight arena",
+                 err) ||
+             !ok(cudaMalloc(&borrow_s_[c], sb), "encoder scratch", err)) {
+             break;
+         }
+-        // one flat H2D copy a card: the pinned class holds exactly the bytes upload's arena had at boot
+-        if (!ok(cudaMemcpy(borrow_w_[c], hwc->part_ptr(0, c), wb[c], cudaMemcpyHostToDevice), "share H2D", err)) {
++        // one flat H2D copy a card: the pinned class holds exactly the bytes upload's arena had at boot. Stream
++        // mode copies nothing here — stream_stage lays one stage at a time just before its kernels
++        if (!host_stream_ &&
++            !ok(cudaMemcpy(borrow_w_[c], hwc->part_ptr(0, c), wb[c], cudaMemcpyHostToDevice), "share H2D", err)) {
+             break;
+         }
+     }
+@@ -532,9 +585,12 @@ bool vision_service::borrow(std::string & err) {
+     }
+     for (int32_t c = 0; c < 2; ++c) {
+         const int32_t b0 = c == 0 ? 0 : vision_split, b1 = c == 0 ? vision_split : blocks;
++        const bool    okw =
++            host_stream_ ? w_[c].place_stages(m_->device[c], b0, b1, c == 0, c == 1, borrow_w_[c], stage_[c], err) :
++                           w_[c].place(m_->device[c], b0, b1, c == 0, c == 1, borrow_w_[c], err);
+         if (!enc_[c].init(m_->device[c], max_patches, err, chunk_, borrow_s_[c],
+                           c == 0 ? reinterpret_cast<float *>(hc->part_ptr(model::vs_patch, 0)) : nullptr) ||
+-            !w_[c].place(m_->device[c], b0, b1, c == 0, c == 1, borrow_w_[c], err)) {
++            !okw) {
+             const std::string e = err;
+             unborrow();
+             return fail(err, "card " + std::to_string(c) + ": " + e);
+@@ -544,6 +600,37 @@ bool vision_service::borrow(std::string & err) {
+     return true;
+ }
+ 
++bool vision_service::stream_stage(int32_t c, size_t idx, std::string & err) {
++    if (idx >= stage_[c].stage.size()) {
++        return fail(err, "vision stream: no such stage (" + std::to_string(idx) + " of " +
++                         std::to_string(stage_[c].stage.size()) + ")");
++    }
++    const model::reserved_class * hwc = m_->state_class("vision host weights (VIS1B)");
++    if (hwc == nullptr) {
++        return fail(err, "the vision host weights class is gone");
++    }
++    const vision::stage_span & S = stage_[c].stage[idx];
++    if (!ok(cudaSetDevice(m_->device[c]), "device", err)) {
++        return false;
++    }
++    const cudaStream_t s = st(enc_[c].stream());
++    // the arena's previous stage is dead only once the card's queued kernels are done reading it: drain the stage
++    // boundary on the encoder's own stream, then queue this stage's H2D copies ahead of the stage's kernels
++    if (!ok(cudaStreamSynchronize(s), "stage drain", err)) {
++        return false;
++    }
++    uint8_t * a = static_cast<uint8_t *>(borrow_w_[c]);
++    const uint8_t * p = static_cast<const uint8_t *>(hwc->part_ptr(0, c));
++    if (!ok(cudaMemcpyAsync(a, p + S.lo1, S.hi1 - S.lo1, cudaMemcpyHostToDevice, s), "stage H2D", err)) {
++        return false;
++    }
++    if (S.hi2 > S.lo2 && !ok(cudaMemcpyAsync(a + (S.hi1 - S.lo1), p + S.lo2, S.hi2 - S.lo2, cudaMemcpyHostToDevice, s),
++                             "stage H2D", err)) {
++        return false;
++    }
++    return true;
++}
++
+ void vision_service::unborrow() {
+     if (!borrowed_) {
+         return;
+diff --git a/fn/runtime/vision_service.h b/fn/runtime/vision_service.h
+index 47b9427..5666ce7 100644
+--- a/fn/runtime/vision_service.h
++++ b/fn/runtime/vision_service.h
+@@ -55,9 +55,13 @@ class vision_service final : public pf_images {
+     // VIS1B (Route B, host_weights): the classes hold no device weights or scratch (the load reserved the pinned
+     // "vision host weights (VIS1B)" instead); boot converts each share once on the owned upload path, saves its exact
+     // bytes to that class, frees the arena, and the encoders and their scratch stay unallocated until borrow.
+-    // chunk (0: vision::enc_chunk) is the encoder's product chunk of Route B's borrowed scratch
++    // chunk (0: vision::enc_chunk) is the encoder's product chunk of Route B's borrowed scratch.
++    // stream (--fnfl-mmproj-host-stream, only with host_weights): the borrowed weight arena is not the whole share
++    // but plan_stages' rotating stage arena (one block at a time: card 0's stage 0 carries the patch embedding,
++    // card 1's last stage the merger); borrow() gates on scratch + that arena + slack and each stage is H2D'd just
++    // before the stage's kernels (stream_stage), reusing the arena as the encoder advances
+     bool init(model::model & m, const std::string & path, std::string & err, bool host_weights = false,
+-              int32_t chunk = 0);
++              int32_t chunk = 0, bool stream = false);
+     // the split's back: the planes and block planes only (it embeds nothing; model::vision_params::planes_only)
+     bool init_planes(model::model & m, std::string & err);
+     // tests (split-test's image case): an image's rows [nx ny][2,560] F32 from rows(span, out) in place of the encoder
+@@ -130,8 +134,14 @@ class vision_service final : public pf_images {
+     // VIS1B: the device borrow. Gate: cudaMemGetInfo on each card must show the arena, the scratch and 64 MiB of
+     // slack (a full box refuses the image, it does not risk an allocation failure in a running round). Then one
+     // arena and one scratch cudaMalloc a card, one flat H2D copy of each pinned share, the encoders on the scratch,
+-    // device_weights::place on the arena (no conversion: the boot's upload produced these exact bytes)
++    // device_weights::place on the arena (no conversion: the boot's upload produced these exact bytes). Stream mode
++    // (--fnfl-mmproj-host-stream): the arena is plan_stages[c].arena (one stage), the gate counts it instead of the
++    // whole share, and nothing is copied at borrow — stream_stage copies each stage just before its kernels
+     bool borrow(std::string & err);
++    // VIS1B stream: stage `idx` of card c's pinned share into the head of the borrowed arena. The card's encoder
++    // stream drains first (the arena's previous stage dies only when the queued kernels are done with it), then the
++    // stage's one or two H2D copies queue on the same stream, ahead of the stage's kernels that follow
++    bool stream_stage(int32_t c, size_t idx, std::string & err);
+     // VIS1B: the encoders down, both arenas and both scratch frees, the streams drained; idempotent, runs when the
+     // image queue empties (encode_step, forget) and at release. The lane's encoder rows and supplies are class
+     // memory and stay — only the weights and scratch are borrowed
+@@ -155,11 +165,17 @@ class vision_service final : public pf_images {
+     vision::encoder        enc_[2];
+     // VIS1B (Route B): the projector is pinned host memory; the device shares (a weight arena and the encoders'
+     // scratch) exist only between borrow (a chunk will encode) and unborrow (the queue drained)
+-    bool    host_mode_  = false;
+-    bool    borrowed_   = false;
+-    int32_t chunk_      = vision::enc_chunk;  // Route B's borrowed scratch chunk (init's chunk, 0: enc_chunk)
+-    void *  borrow_w_[2] = { nullptr, nullptr };  // each card's converted share (cudaMalloc'd at borrow)
++    bool host_mode_ = false;
++    // VIS1B stream (--fnfl-mmproj-host-stream): the arena is one stage at a time (stage_[c] from plan_stages), and
++    // each stage is H2D'd just before its kernels; the encoder runs one block per slice so a stage lives exactly
++    // while its block runs, then the next stage overwrites the arena's head after the card's stream drains
++    bool      host_stream_     = false;
++    bool      borrowed_        = false;
++    int32_t   chunk_           = vision::enc_chunk;  // Route B's borrowed scratch chunk (init's chunk, 0: enc_chunk)
++    void *    borrow_w_[2]     = { nullptr, nullptr };  // each card's converted share (cudaMalloc'd at borrow:
++    // the whole share flat, or --fnfl-mmproj-host-stream's stage arena)
+     void *  borrow_s_[2] = { nullptr, nullptr };  // each card's encoder scratch
++    vision::stage_plan stage_[2];                 // the stream mode's stage plan (computed once at init)
+     int32_t                lanes_        = 0;
+     int32_t                lane_rows_[2] = { 0, 0 };
+     held                   held_[2];
+diff --git a/fn/vision/sizes.cpp b/fn/vision/sizes.cpp
+index d51ae0c..5f6df1d 100644
+--- a/fn/vision/sizes.cpp
++++ b/fn/vision/sizes.cpp
+@@ -94,6 +94,35 @@ size_t weight_bytes(int32_t b0, int32_t b1, bool embed, bool merger) {
+     return layout_weights(b0, b1, embed, merger).total;
+ }
+ 
++stage_plan plan_stages(int32_t b0, int32_t b1, bool embed, bool merger) {
++    // the spans cut out of the canonical walk: each block's bytes are contiguous (its pieces sit between its
++    // successor's first piece - or the embedding's / the merger's first piece - and the walk's total), so one
++    // H2D per span lays a stage's bytes at the offsets place_stages points them at
++    const weight_layout L  = layout_weights(b0, b1, embed, merger);
++    stage_plan          P;
++    const size_t        n = L.blk.size();
++    const size_t        embed_hi = merger ? L.post_w : L.total;  // the embedding's span ends at the merger's start
++    for (size_t i = 0; i < n; ++i) {
++        stage_span s;
++        s.lo1 = L.blk[i].ln1_w;
++        s.hi1 = i + 1 < n ? L.blk[i + 1].ln1_w : (embed ? L.patch : (merger ? L.post_w : L.total));
++        if (embed && i == 0) {
++            s.lo2 = L.patch;
++            s.hi2 = embed_hi;
++        }
++        P.arena = std::max(P.arena, s.bytes());
++        P.stage.push_back(s);
++    }
++    if (merger) {
++        stage_span s;
++        s.lo1 = L.post_w;
++        s.hi1 = L.total;
++        P.arena = std::max(P.arena, s.bytes());
++        P.stage.push_back(s);
++    }
++    return P;
++}
++
+ size_t weight_stage_bytes(int32_t b0, int32_t b1, bool merger) {
+     size_t s = 0;
+     if (b1 > b0) {
+diff --git a/fn/vision/sizes.h b/fn/vision/sizes.h
+index c1dffb7..2bad448 100644
+--- a/fn/vision/sizes.h
++++ b/fn/vision/sizes.h
+@@ -42,6 +42,27 @@ weight_layout layout_weights(int32_t b0, int32_t b1, bool embed, bool merger);
+ // merger when merger (every piece 256-byte aligned, as upload lays them out)
+ size_t weight_bytes(int32_t b0, int32_t b1, bool embed, bool merger);
+ 
++// VIS1B stream (--fnfl-mmproj-host-stream): the pinned share's upload stages, in run order. Stage i (block b0 + i)
++// is that block's bytes, one contiguous span [lo1, hi1) of the card's walk; card 0's first stage carries the patch
++// embedding and position table as its extra span [lo2, hi2) (embed runs before block 0 and its weights live with
++// the block's until embed's kernels drain), and a merger card's last stage carries post_ln and the merger (they run
++// after the last block). One rotating device arena of the largest stage holds whichever stage runs next
++struct stage_span {
++    size_t lo1 = 0, hi1 = 0;  // the block stage's span in the card's walk
++    size_t lo2 = 0, hi2 = 0;  // the extra span riding it (the patch embedding), empty when lo2 == hi2
++    size_t bytes() const { return (hi1 - lo1) + (hi2 - lo2); }
++};
++
++struct stage_plan {
++    std::vector<stage_span> stage;  // b1 - b0 block stages, the merger's own span last when merger
++    size_t                  arena = 0;  // the largest stage: the rotating borrow arena's bytes
++    size_t embed_off() const { return stage[0].hi1 - stage[0].lo1; }  // the embedding's arena offset in stage 0
++    size_t merger_stage() const { return stage.size() - 1; }          // the merger stage's index (merger cards)
++};
++
++// the card share's stages from the canonical walk (host arithmetic only, as layout_weights); arena = max stage
++stage_plan plan_stages(int32_t b0, int32_t b1, bool embed, bool merger);
++
+ // the largest matrix's BF16 bytes in a share (upload's staging, which the encoder's scratch holds at load)
+ size_t weight_stage_bytes(int32_t b0, int32_t b1, bool merger);
+ 
+diff --git a/fn/vision/weights.h b/fn/vision/weights.h
+index f42e242..c5c796d 100644
+--- a/fn/vision/weights.h
++++ b/fn/vision/weights.h
+@@ -92,6 +92,19 @@ class device_weights {
+     // upload's own refusal against sizes.h's plan is what keeps the two walks agreeing (the layout is the plan)
+     bool place(int32_t device, int32_t b0, int32_t b1, bool embed, bool merger, void * arena, std::string & err);
+ 
++    // VIS1B stream (--fnfl-mmproj-host-stream): the same share pointed at the rotating stage arena of plan_stages:
++    // each block's pieces sit at their offsets inside its own stage (the arena's head), the patch embedding at
++    // stage 0's extra span, the merger at the merger stage. The caller H2D's one stage at a time before the stage's
++    // kernels (vision_service::stream_stage); like place(), nothing is copied, converted or allocated here
++    bool place_stages(int32_t          device,
++                      int32_t          b0,
++                      int32_t          b1,
++                      bool             embed,
++                      bool             merger,
++                      void *           arena,
++                      const stage_plan & stages,
++                      std::string &    err);
++
+     // the arena's exact bytes (the converted share: FP16 words, column scales, zero pads) into a host buffer —
+     // Route B's pinned class, read back with one flat H2D copy at each borrow. upload ends synchronized
+     bool copy_to_host(void * dst, std::string & err) const;
+diff --git a/fn/vision/weights_dev.cpp b/fn/vision/weights_dev.cpp
+index 08869b5..35262d4 100644
+--- a/fn/vision/weights_dev.cpp
++++ b/fn/vision/weights_dev.cpp
+@@ -297,6 +297,70 @@ bool device_weights::place(int32_t dev, int32_t first, int32_t last, bool embed,
+     return true;
+ }
+ 
++bool device_weights::place_stages(int32_t dev, int32_t first, int32_t last, bool embed, bool mrg, void * arena,
++                                  const stage_plan & S, std::string & err) {
++    release();
++    const size_t want = size_t(last > first ? last - first : 0) + (mrg ? 1 : 0);
++    if (first < 0 || last > vision::blocks || first > last || arena == nullptr || S.stage.size() != want) {
++        err = "vision place: no weights, a bad block range, no arena or a stage plan that does not match the share";
++        return false;
++    }
++    const weight_layout L  = layout_weights(first, last, embed, mrg);
++    uint8_t *           base = static_cast<uint8_t *>(arena);
++    // a stage's bytes sit at the arena's head; a piece lands at its offset inside its own stage's span
++    device = dev;
++    b0     = first;
++    b1     = last;
++    for (size_t i = 0; i < L.blk.size(); ++i) {
++        const weight_layout::block & x = L.blk[i];
++        const auto                   P = [&](size_t off) {
++            return base + (off - S.stage[i].lo1);  // the block's first piece anchors the arena's head
++        };
++        dev_block d;
++        d.ln1_w  = reinterpret_cast<const float *>(P(x.ln1_w));
++        d.ln1_b  = reinterpret_cast<const float *>(P(x.ln1_b));
++        d.ln2_w  = reinterpret_cast<const float *>(P(x.ln2_w));
++        d.ln2_b  = reinterpret_cast<const float *>(P(x.ln2_b));
++        d.qkv_b  = reinterpret_cast<const float *>(P(x.qkv_b));
++        d.o_b    = reinterpret_cast<const float *>(P(x.o_b));
++        d.up_b   = reinterpret_cast<const float *>(P(x.up_b));
++        d.down_b = reinterpret_cast<const float *>(P(x.down_b));
++        d.qkv    = reinterpret_cast<const uint16_t *>(P(x.qkv));
++        d.qkv_s  = reinterpret_cast<const float *>(P(x.qkv_s));
++        d.o      = reinterpret_cast<const uint16_t *>(P(x.o));
++        d.o_s    = reinterpret_cast<const float *>(P(x.o_s));
++        d.up     = reinterpret_cast<const uint16_t *>(P(x.up));
++        d.up_s   = reinterpret_cast<const float *>(P(x.up_s));
++        d.down   = reinterpret_cast<const uint16_t *>(P(x.down));
++        d.down_s = reinterpret_cast<const float *>(P(x.down_s));
++        blk.push_back(d);
++    }
++    if (embed) {
++        const uint8_t * e = base + S.embed_off();  // stage 0's extra span, right after block b0's bytes
++        has_embed = true;
++        patch     = reinterpret_cast<const float *>(e);
++        patch_b   = reinterpret_cast<const float *>(e + (L.patch_b - L.patch));
++        pos       = reinterpret_cast<const float *>(e + (L.pos - L.patch));
++    }
++    if (mrg) {
++        const size_t  ms = S.merger_stage();
++        const size_t  r  = S.stage[ms].lo1;
++        has_merger = true;
++        post_w     = reinterpret_cast<const float *>(base + (L.post_w - r));
++        post_b     = reinterpret_cast<const float *>(base + (L.post_b - r));
++        mm0_b      = reinterpret_cast<const float *>(base + (L.mm0_b - r));
++        mm2_b      = reinterpret_cast<const float *>(base + (L.mm2_b - r));
++        mm0        = reinterpret_cast<const uint16_t *>(base + (L.mm0 - r));
++        mm0_s      = reinterpret_cast<const float *>(base + (L.mm0_s - r));
++        mm2        = reinterpret_cast<const uint16_t *>(base + (L.mm2 - r));
++        mm2_s      = reinterpret_cast<const float *>(base + (L.mm2_s - r));
++    }
++    arena_ = arena;
++    owned_ = false;  // the borrower's rotating arena: release() clears the pointers and frees nothing
++    bytes  = L.total;  // the pinned share's size (copy_to_host's datum; the arena itself is plan_stages' arena)
++    return true;
++}
++
+ bool device_weights::copy_to_host(void * dst, std::string & err) const {
+     if (arena_ == nullptr || bytes == 0 || dst == nullptr) {
+         err = "vision weights: no share to copy to the host";
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index cd33dfa..86f602d 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -707,6 +707,7 @@ private:
+         lp.config.mmproj              = params_base.mmproj.path;  // VIS1 Stage B
+         lp.config.mmproj_host         = params_base.fnfl.mmproj_host;        // VIS1B (Route B)
+         lp.config.mmproj_host_chunk   = params_base.fnfl.mmproj_host_chunk;  // its encoder chunk lever
++        lp.config.mmproj_host_stream  = params_base.fnfl.mmproj_host_stream;  // its staged borrow
+         SRV_INF("FNFL end-of-generation IDs: %s\n", eog_list.c_str());
+ 
+         std::string err;
+-- 
+2.53.0
+

@@ -1,0 +1,51 @@
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index cca2eb9b4..6464014e5 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -531,6 +531,10 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
+             if (std::regex_match(tensor_name, pattern_attn_out_b_weight)) {
+                 return get_tensor_config_impl(GGML_BACKEND_SPLIT_AXIS_0);
+             }
++        }
++
++        // shared experts: split like the routed experts, so their partial sum joins the MoE AllReduce
++        if (is_dsv4 || ud->model->arch == LLM_ARCH_QWEN4EXP) {
+             if (std::regex_match(tensor_name, pattern_ffn_up_shexp_weight) ||
+                     std::regex_match(tensor_name, pattern_ffn_gate_shexp_weight)) {
+                 return get_tensor_config_impl(GGML_BACKEND_SPLIT_AXIS_1, "ffn_down_shexp.weight");
+@@ -863,8 +867,15 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
+                 std::regex_match(tensor_name, pattern_ffn_up_shexp_weight) ||
+                 std::regex_match(tensor_name, pattern_ffn_gate_shexp_weight) ||
+                 std::regex_match(tensor_name, pattern_ffn_down_shexp_weight)) {
+-            const int64_t blck_size_perf = std::lcm(blck_size, 128);
+             GGML_ASSERT(segments.size() == 1);
++            int64_t blck_size_perf = std::lcm(blck_size, 128);
++            // an even share the rounding would break up (640 on 4 devices: 128/128/128/256, and whichever device
++            // holds 256 sets the pace of every layer) is split at a finer multiple of the block size instead
++            static const bool keep_128 = getenv("LLAMA_SPLIT_FFN_128") != nullptr;
++            while (!keep_128 && segments[0].first % (blck_size_perf*(int64_t) ud->n_devices) != 0 &&
++                    blck_size_perf % 2 == 0 && (blck_size_perf/2) % blck_size == 0) {
++                blck_size_perf /= 2;
++            }
+             return {blck_size_perf};
+         }
+ 
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index b6bcd75b1..ac6d48d37 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -677,7 +677,13 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llama_model & model, const llm_
+     e_norm = ggml_repeat_4d(ctx0, ggml_reshape_3d(ctx0, e_norm, n_embd, 1, n_tokens), n_embd, hc, n_tokens, 1);
+     cb(e_norm, "mtp_enorm", il);
+ 
+-    ggml_tensor * res_hc = build_lora_mm(layer.nextn.eh_proj, ggml_concat(ctx0, e_norm, h_norm, 0)); // [n_embd, hc, n_tokens]
++    // [W91 port from fork] as one [2*n_embd, hc*n_tokens] matrix: a 3-D src1 is multiplied
++    // per token and re-reads the weight every time
++    ggml_tensor * concat_mtp = ggml_concat(ctx0, e_norm, h_norm, /*dim=*/ 0);
++    cb(concat_mtp, "mtp_concat", il);
++    ggml_tensor * res_hc = build_lora_mm(layer.nextn.eh_proj,
++            ggml_reshape_2d(ctx0, concat_mtp, concat_mtp->ne[0], concat_mtp->ne[1]*concat_mtp->ne[2]), layer.nextn.eh_proj_s);
++    res_hc = ggml_reshape_3d(ctx0, res_hc, res_hc->ne[0], concat_mtp->ne[1], concat_mtp->ne[2]);
+     cb(res_hc, "mtp_eh_proj", il);
+ 
+     hc_mix attn_mix = build_hc_mix(res_hc, layer.hc_attn_norm, layer.hc_attn_down, layer.hc_attn_up, layer.hc_attn_inject, layer.hc_attn_down_inject, il);

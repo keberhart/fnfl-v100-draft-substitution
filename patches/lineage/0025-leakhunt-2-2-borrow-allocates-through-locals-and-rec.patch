@@ -1,0 +1,60 @@
+From 8d205845932bd6e2f6355437d45f3fdb766a9e6c Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 13:58:02 +0000
+Subject: [PATCH 25/38] leakhunt 2/2: borrow() allocates through locals and
+ records only the allocations that succeeded
+
+cudaMalloc need not clear its out-pointer on failure, and a card that fails its scratch
+malloc after its arena malloc succeeded must keep the arena handle visible to
+unborrow()'s now pointer-guarded cleanup. borrow() allocates into locals, publishes only
+successful pointers to borrow_w_/borrow_s_, and tallies them in borrow_n_ so the
+unborrow() recovery line reports the real stranded bytes. Same routeb-leakhunt.md case.
+---
+ fn/runtime/vision_service.cpp | 30 +++++++++++++++++++++++++++---
+ 1 file changed, 27 insertions(+), 3 deletions(-)
+
+diff --git a/fn/runtime/vision_service.cpp b/fn/runtime/vision_service.cpp
+index 345fd9c..930e047 100644
+--- a/fn/runtime/vision_service.cpp
++++ b/fn/runtime/vision_service.cpp
+@@ -565,10 +565,34 @@ bool vision_service::borrow(std::string & err) {
+     if (hwc == nullptr || hc == nullptr) {
+         return fail(err, "the vision host weights or staging class is gone");
+     }
++    // LEAKHUNT: cudaMalloc is not required to clear the out-pointer when it fails, and borrow_n_ is this borrow's
++    // ledger for unborrow()'s recovery line — each pointer starts null and each success is recorded, so a borrow that
++    // fails part way (this loop, or the place()/init loop below) leaves nothing unaccounted and nothing stranded.
+     for (int32_t c = 0; c < 2 && !err.size(); ++c) {
+-        if (!ok(cudaSetDevice(m_->device[c]), "device", err) || !ok(cudaMalloc(&borrow_w_[c], wa[c]), "weight arena",
+-                err) ||
+-            !ok(cudaMalloc(&borrow_s_[c], sb), "encoder scratch", err)) {
++        borrow_w_[c] = nullptr;
++        borrow_s_[c] = nullptr;
++        borrow_n_[c] = 0;
++        void *  w = nullptr;
++        void *  s = nullptr;
++        bool    good = ok(cudaSetDevice(m_->device[c]), "device", err);
++        if (good && !ok(cudaMalloc(&w, wa[c]), "weight arena", err)) {
++            w = nullptr;  // a failed cudaMalloc allocates nothing: dropping its pointer cannot strand a buffer
++            good = false;
++        }
++        if (good && !ok(cudaMalloc(&s, sb), "encoder scratch", err)) {
++            s = nullptr;
++            good = false;
++        }
++        // only allocations that actually succeeded reach the members unborrow() frees, and borrow_n_ is their ledger
++        borrow_w_[c] = w;
++        borrow_s_[c] = s;
++        if (w != nullptr) {
++            borrow_n_[c] += wa[c];
++        }
++        if (s != nullptr) {
++            borrow_n_[c] += sb;
++        }
++        if (!good) {
+             break;
+         }
+         // one flat H2D copy a card: the pinned class holds exactly the bytes upload's arena had at boot. Stream
+-- 
+2.53.0
+

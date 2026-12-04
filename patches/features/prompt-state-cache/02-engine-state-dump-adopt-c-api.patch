@@ -1,0 +1,848 @@
+From 30b3f119e304996617c19dbf43f9ec2e09002611 Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Thu, 19 Nov 2026 09:05:20 +0000
+Subject: [PATCH 2/3] P1a slice 2: state dump/adopt on the engine, blob at the
+ C API (fnfl_state_bytes/dump/adopt)
+
+- state_blob: per-(class,part) dump modes over state.cpp's real reservations (rows follow the
+  slot's three counters n/draft_n/index_n; GDN and conv classes and summary tables whole; the
+  draft indexer's weight copies never travel); canonical class order = target::clear_slot's list
+  minus the draft round, plus the draft index classes; adopt requires the draft's presence to
+  match both ways; host checks 7/7 (fnfl-safety state-blob-test)
+- prefiller::state_bytes/state_dump/state_adopt: resident config only (tier/pooled/host-backed
+  refuse), idle slot only, no images (v1); dump = the reserved classes' prefixes + one card's
+  checkpoint bytes from the live slot (save refactored to state_copy_out, same bytes, same
+  selectors); adopt = clear_owner + reset + upload + ck_ entry + book_.record at the blob's n, so
+  the ordinary begin/rewind/load/restored path runs on carried state; the blob's index_n applies
+  at that begin (target::restore_index_n) and save clears the marker
+- fnfl.h/glue: fnfl_state_bytes/dump/adopt; the split pipe (TTTS1) refuses blobs
+- arm pins unchanged (c1886762008e / 763917988f9d / 087ced1ed1cc): only fnfl-runtime, fnfl-glue,
+  fnfl-safety and fnfl-drive built here; the server does not call the API until P1b
+---
+ fn/fnfl.h                 |  13 ++
+ fn/glue/fnfl_glue.cpp     |  44 +++++++
+ fn/runtime/prefill.cpp    | 235 ++++++++++++++++++++++++++++++++++-
+ fn/runtime/prefill.h      |  15 +++
+ fn/runtime/state_blob.cpp | 253 +++++++++++++++++++++++++-------------
+ fn/runtime/state_blob.h   |  23 ++--
+ fn/runtime/target.h       |   4 +
+ fn/tools/fnfl_safety.cpp  |   2 +-
+ 8 files changed, 492 insertions(+), 97 deletions(-)
+
+diff --git a/fn/fnfl.h b/fn/fnfl.h
+index 4967251..e9103be 100644
+--- a/fn/fnfl.h
++++ b/fn/fnfl.h
+@@ -432,3 +432,16 @@ int32_t     fnfl_read_begin_images(fnfl_engine *             engine,
+                                    const fnfl_prompt_image * images,
+                                    int32_t                   n_images,
+                                    int32_t *                 n_processed = nullptr);
++
++// P1 (<internal-notes> notes/02): a slot's whole state as one blob, for the server's prompt
++// cache - the retention layer its adoption needs (state travels by prompt, not by slot). The slot
++// must be idle; the config resident (no ME1 tier); the prompt holds no images (v1); the blob is
++// format-bound (fn/runtime/state_blob.h). bytes: -1 with the reason in err, else the size for a
++// dump of the slot's current state. dump fills the caller's buffer at that exact size. adopt
++// resets an idle slot, uploads the blob's rows, stores the checkpoint's bytes into a book entry
++// and records it at the blob's n, so the next fnfl_prefill / fnfl_read_begin with n_reuse equal to
++// that n restores through the ordinary path (the w158-proven one) - the tokens themselves are not
++// part of the blob, only their prompt_key travels beside the state
++int64_t     fnfl_state_bytes(fnfl_engine * engine, int32_t slot, std::string & err);
++fnfl_status fnfl_state_dump(fnfl_engine * engine, int32_t slot, void * dst, int64_t bytes, std::string & err);
++fnfl_status fnfl_state_adopt(fnfl_engine * engine, int32_t slot, const void * src, int64_t bytes, std::string & err);
+diff --git a/fn/glue/fnfl_glue.cpp b/fn/glue/fnfl_glue.cpp
+index 057524d..91500e1 100644
+--- a/fn/glue/fnfl_glue.cpp
++++ b/fn/glue/fnfl_glue.cpp
+@@ -697,6 +697,50 @@ fnfl_status fnfl_prefill_images(fnfl_engine *             engine,
+     return st;
+ }
+ 
++// P1 (<internal-notes> notes/02): the state blob for the server's prompt cache; the split
++// pipe (TTTS1) does not carry blobs, and a refused slot says why in err (fnfl.h's contract)
++int64_t fnfl_state_bytes(fnfl_engine * engine, int32_t slot, std::string & err) {
++    if (engine == nullptr || slot < 0 || slot >= engine->rt.n_slots()) {
++        err = "state bytes: no such slot";
++        return -1;
++    }
++    if (engine->split != nullptr) {
++        err = "state blob: the split pipe (TTTS1) does not carry blobs";
++        return -1;
++    }
++    return engine->rt.prefill_driver().state_bytes(engine->rt.test_target(slot), err);
++}
++
++fnfl_status fnfl_state_dump(fnfl_engine * engine, int32_t slot, void * dst, int64_t bytes, std::string & err) {
++    if (engine == nullptr || slot < 0 || slot >= engine->rt.n_slots() || dst == nullptr || bytes < 1) {
++        err = "state dump: no such slot or buffer";
++        return FNFL_BAD_REQUEST;
++    }
++    if (engine->split != nullptr) {
++        err = "state blob: the split pipe (TTTS1) does not carry blobs";
++        return FNFL_NOT_BUILT;
++    }
++    return engine->rt.prefill_driver().state_dump(engine->rt.test_target(slot),
++                                                  static_cast<uint8_t *>(dst), bytes, err)
++               ? FNFL_OK
++               : FNFL_ERROR;
++}
++
++fnfl_status fnfl_state_adopt(fnfl_engine * engine, int32_t slot, const void * src, int64_t bytes, std::string & err) {
++    if (engine == nullptr || slot < 0 || slot >= engine->rt.n_slots() || src == nullptr || bytes < 1) {
++        err = "state adopt: no such slot or blob";
++        return FNFL_BAD_REQUEST;
++    }
++    if (engine->split != nullptr) {
++        err = "state blob: the split pipe (TTTS1) does not carry blobs";
++        return FNFL_NOT_BUILT;
++    }
++    return engine->rt.prefill_driver().state_adopt(engine->rt.test_target(slot),
++                                                   static_cast<const uint8_t *>(src), bytes, err)
++               ? FNFL_OK
++               : FNFL_ERROR;
++}
++
+ fnfl_status fnfl_step(fnfl_engine * engine, int32_t slot, fnfl_step_result & result) {
+     result = fnfl_step_result();
+     if (engine == nullptr) {
+diff --git a/fn/runtime/prefill.cpp b/fn/runtime/prefill.cpp
+index 79174ca..8a26e8f 100644
+--- a/fn/runtime/prefill.cpp
++++ b/fn/runtime/prefill.cpp
+@@ -3,6 +3,7 @@
+ #include "fn/kernels/ple/ple.h"
+ #include "fn/model/pass.h"
+ #include "fn/model/state.h"
++#include "fn/runtime/state_blob.h"
+ #include "fn/xchg/slow.h"
+ 
+ #include <cuda_runtime.h>
+@@ -454,17 +455,15 @@ bool prefiller::upload(int32_t s, int32_t rows, std::string & err) {
+     return true;
+ }
+ 
+-bool prefiller::save(target & t, int32_t slot, std::string & err) {
++bool prefiller::state_copy_out(target & t, uint8_t * q, int32_t c, std::string & err) {
+     const uint32_t cur = t.slot().cur; // version 0 is slot cur (SR1)
+     // ME11: the committed GDN matrix is the selector's bank with its k live records; both are copied with k
+     const uint32_t gsel = t.slot().gdn;
+     const int64_t bank = fn::round::gdn_bank(gsel), set = fn::round::gdn_set(gsel);
+-    const int32_t steps = fn::round::gdn_steps(gsel);
+-    ck_gdn_steps_[slot] = steps;
+-    for (int32_t c = 0; c < 2; ++c) {
++    const int32_t steps = fn::round::gdn_steps(gsel); // ME11: k live records travel with the copy
++    {
+         model::pass_card & p = t.card(c);
+         cudaStream_t s = static_cast<cudaStream_t>(t.stream(c));
+-        uint8_t * q = ck_[slot][c];
+         int64_t off = 0;
+         int32_t gdn = 0;
+         if (!cuda_ok(cudaSetDevice(m_->device[c]), "device", err)) {
+@@ -508,6 +507,17 @@ bool prefiller::save(target & t, int32_t slot, std::string & err) {
+     return true;
+ }
+ 
++bool prefiller::save(target & t, int32_t slot, std::string & err) {
++    ck_gdn_steps_[slot] = fn::round::gdn_steps(t.slot().gdn);
++    adopted_index_[slot] = -1; // P1: the entry holds a fresh checkpoint now, not an adopted blob
++    for (int32_t c = 0; c < 2; ++c) {
++        if (!state_copy_out(t, ck_[slot][c], c, err)) {
++            return false;
++        }
++    }
++    return true;
++}
++
+ bool prefiller::load(target & t, int32_t slot, std::string & err) {
+     const uint32_t cur = t.slot().cur; // 0 after rewind
+     const int32_t steps = ck_gdn_steps_[slot]; // ME11: into bank 0 and set 0 (target::restored sets the selector)
+@@ -592,6 +602,10 @@ bool prefiller::begin(target & t, const std::vector<int32_t> & all, int64_t n_re
+         book_.clear_owner(owner); // the slot's state is unknown
+         return false;
+     }
++    if (adopted_index_[slot] >= 0) { // P1: an adopted blob's index rows travel with its restore
++        t.restore_index_n(adopted_index_[slot]);
++        adopted_index_[slot] = -1;
++    }
+     book_.drop_after(c, owner); // the re-prefill rewrites the state past c
+     from = c;
+     return true;
+@@ -2112,4 +2126,215 @@ void prefiller::job_abandon(target & t, pf_job & j) {
+     j.group = -1;
+ }
+ 
++
++// ---------- P1 (<internal-notes> notes/02): the state's dump and adopt ----------
++namespace {
++
++// The slot's classes as blob plan inputs. v1's guard (notes/02): the resident config only - the
++// tier by name, and any class that is host-backed or pooled (a mapped prefix is not the whole
++// history) refuses before the engine is touched. err names the reason; on true err is untouched
++bool blob_classes(model::model & m, int32_t slot, std::vector<const model::buffer_class *> & out, std::string & err) {
++    if (m.state_class("KV tier (ME1)") != nullptr) {
++        return fail(err, "state blob: the host-backed tier does not travel (the resident config is the arm of record)");
++    }
++    const model::slot_scope bind(m, slot); // MU1: this slot's classes, as clear_slot binds (target.cpp:964)
++    out.clear();
++    for (const char * name : ctx_class_names()) {
++        const model::reserved_class * rc = m.state_class(name);
++        if (rc == nullptr) {
++            out.push_back(nullptr); // absent here (TTTS1's back, ME6 without the tier): no sections travel
++            continue;
++        }
++        for (int32_t c = 0; c < 2; ++c) {
++            for (size_t p = 0; p < rc->plan.parts.size(); ++p) {
++                if (rc->buf[c].host() || rc->live_bytes(p, c) != rc->plan.parts[p].bytes[c]) {
++                    return fail(err, std::string("state blob: ") + name + " card " + std::to_string(c) +
++                                     " part " + std::to_string(p) +
++                                     " is host-backed or pooled; only resident bytes travel (v1)");
++                }
++            }
++        }
++        out.push_back(&rc->plan);
++    }
++    return true;
++}
++
++// The slot's three counters as the plan reads them; the draft's sentinel -1 (target.cpp:2027) refuses
++bool blob_rows(const target & t, ctx_rows & rows, std::string & err) {
++    rows.n       = t.slot().n;
++    rows.draft_n = t.draft_n();
++    rows.index_n = t.index_n();
++    if (rows.n < 1) {
++        return fail(err, "state blob: nothing is processed into the slot");
++    }
++    if (rows.draft_n < 0 || rows.draft_n > rows.n || rows.index_n < 0 || rows.index_n > rows.n) {
++        return fail(err, "state blob: draft " + std::to_string(rows.draft_n) + " / index " +
++                         std::to_string(rows.index_n) + " do not fit the processed " + std::to_string(rows.n));
++    }
++    return true;
++}
++
++}  // namespace
++
++int64_t prefiller::state_bytes(target & t, std::string & err) {
++    err.clear();
++    if (busy_[0] >= 0 || busy_[1] >= 0) {
++        fail(err, "state blob: a chunk is in progress (the slot is not idle)");
++        return -1;
++    }
++    if (!t.images().empty()) {
++        fail(err, "state blob: a slot holding images does not travel (v1)");
++        return -1;
++    }
++    ctx_rows rows;
++    if (!blob_rows(t, rows, err)) {
++        return -1;
++    }
++    std::vector<const model::buffer_class *> cls;
++    if (!blob_classes(*m_, t.slot_index(), cls, err)) {
++        return -1;
++    }
++    std::vector<ctx_blob_sec> secs;
++    int64_t                   total = 0;
++    if (!ctx_blob_plan(secs, total, cls, m_->n_cells, rows, ck_bytes_, err)) {
++        return -1;
++    }
++    return total;
++}
++
++bool prefiller::state_dump(target & t, uint8_t * dst, int64_t bytes, std::string & err) {
++    const int64_t want = state_bytes(t, err);
++    if (want < 0 || dst == nullptr || bytes != want) {
++        return err.empty() ? fail(err, "state dump: the buffer does not match the state's bytes") : false;
++    }
++    ctx_rows rows;
++    if (!blob_rows(t, rows, err)) {
++        return false;
++    }
++    std::vector<const model::buffer_class *> cls;
++    if (!blob_classes(*m_, t.slot_index(), cls, err)) {
++        return false;
++    }
++    std::vector<ctx_blob_sec> secs;
++    int64_t                   total = 0;
++    if (!ctx_blob_plan(secs, total, cls, m_->n_cells, rows, ck_bytes_, err)) {
++        return false;
++    }
++    const ledger & l = t.slot();
++    ctx_blob_head  h;
++    h.fmt         = m_->kv_q8 ? int32_t(ctx_kv_fmt::resident_q8) : int32_t(ctx_kv_fmt::resident_bf16);
++    h.cells       = m_->n_cells;
++    h.n           = rows.n;
++    h.key         = t.prompt_key(l.tok.data(), rows.n);
++    h.draft_n     = rows.draft_n;
++    h.index_n     = rows.index_n;
++    h.prompt_len  = int64_t(l.tok.size());
++    h.cur         = l.cur;
++    h.gdn_steps   = fn::round::gdn_steps(l.gdn);
++    h.state_bytes = ck_bytes_;
++    ctx_blob_write(dst, h, secs);
++    const model::slot_scope bind(*m_, t.slot_index()); // classes beside the slot, as clear_slot binds
++    for (int32_t c = 0; c < 2; ++c) {
++        if (!cuda_ok(cudaSetDevice(m_->device[c]), "state dump: device", err)) {
++            return false;
++        }
++        cudaStream_t s = static_cast<cudaStream_t>(t.stream(c));
++        int64_t state_off = -1; // the state section: exactly the bytes save writes into a ck_ entry, live
++        for (const ctx_blob_sec & sec : secs) {
++            if (sec.cls == ctx_cls_state) {
++                if (sec.card == c) {
++                    state_off = sec.offset;
++                }
++                continue;
++            }
++            if (sec.card != c || sec.bytes < 1) {
++                continue;
++            }
++            const model::reserved_class * rc = m_->state_class(ctx_class_names()[size_t(sec.cls)]);
++            if (rc == nullptr ||
++                !cuda_ok(cudaMemcpyAsync(dst + sec.offset, rc->part_ptr(sec.part, c), size_t(sec.bytes),
++                                         cudaMemcpyDeviceToHost, s),
++                         "state dump: part", err)) {
++                return false;
++            }
++        }
++        if (state_off < 0 || !state_copy_out(t, dst + state_off, c, err) ||
++            !cuda_ok(cudaStreamSynchronize(s), "state dump: sync", err)) {
++            return false;
++        }
++    }
++    return true;
++}
++
++bool prefiller::state_adopt(target & t, const uint8_t * blob, int64_t bytes, std::string & err) {
++    err.clear();
++    if (busy_[0] >= 0 || busy_[1] >= 0) {
++        return fail(err, "state adopt: a chunk is in progress (the slot is not idle)");
++    }
++    if (!t.images().empty()) {
++        return fail(err, "state adopt: a slot holding images does not adopt (v1)");
++    }
++    ctx_blob_head             h;
++    std::vector<ctx_blob_sec> secs;
++    if (!ctx_blob_read(blob, bytes, h, secs, err)) {
++        return false;
++    }
++    std::vector<const model::buffer_class *> cls;
++    if (!blob_classes(*m_, t.slot_index(), cls, err)) {
++        return false;
++    }
++    const ctx_kv_fmt fmt = m_->kv_q8 ? ctx_kv_fmt::resident_q8 : ctx_kv_fmt::resident_bf16;
++    if (!ctx_blob_adopt_check(h, secs, cls, m_->n_cells, fmt, ck_bytes_, err)) {
++        return false;
++    }
++    if (h.gdn_steps < 0 || h.gdn_steps > fn::round::gdn_max_steps) {
++        return fail(err, "state adopt: GDN steps " + std::to_string(h.gdn_steps) + " outside 0 .. 5");
++    }
++    const int32_t owner = t.slot_index();
++    // the adopt owns the replacement: book and slot go empty first, so any later failure is only a
++    // colder slot (the begin that follows simply re-prefills from 0)
++    book_.clear_owner(owner);
++    if (!t.reset(err)) {
++        return false;
++    }
++    const int32_t e = book_.slot_for(h.n, owner); // an empty entry: the owner holds none after the clear
++    if (e < 0 || e >= pf_max_checkpoints) {
++        return fail(err, "state adopt: no book entry at " + std::to_string(h.n));
++    }
++    const model::slot_scope bind(*m_, owner);
++    for (int32_t c = 0; c < 2; ++c) {
++        if (!cuda_ok(cudaSetDevice(m_->device[c]), "state adopt: device", err)) {
++            return false;
++        }
++        cudaStream_t s = static_cast<cudaStream_t>(t.stream(c));
++        for (const ctx_blob_sec & sec : secs) {
++            if (sec.card != c || sec.bytes < 1) {
++                continue;
++            }
++            if (sec.cls == ctx_cls_state) {
++                if (!cuda_ok(cudaMemcpyAsync(ck_[e][c], blob + sec.offset, size_t(sec.bytes), cudaMemcpyHostToDevice,
++                                             s),
++                             "state adopt: checkpoint", err)) {
++                    return false;
++                }
++                continue;
++            }
++            const model::reserved_class * rc = m_->state_class(ctx_class_names()[size_t(sec.cls)]);
++            if (rc == nullptr ||
++                !cuda_ok(cudaMemcpyAsync(rc->part_ptr(sec.part, c), blob + sec.offset, size_t(sec.bytes),
++                                         cudaMemcpyHostToDevice, s),
++                         "state adopt: part", err)) {
++                return false;
++            }
++        }
++        if (!cuda_ok(cudaStreamSynchronize(s), "state adopt: sync", err)) {
++            return false;
++        }
++    }
++    ck_gdn_steps_[e]  = h.gdn_steps;
++    adopted_index_[e] = h.index_n; // applied and cleared by the begin that restores this entry
++    book_.record(e, h.n, h.key, owner);
++    return true;
++}
++
+ } // namespace fn::runtime
+diff --git a/fn/runtime/prefill.h b/fn/runtime/prefill.h
+index 784348d..0351d5f 100644
+--- a/fn/runtime/prefill.h
++++ b/fn/runtime/prefill.h
+@@ -449,6 +449,8 @@ class prefiller {
+     void loan_spans(const std::vector<pf_chunk> & plan, std::vector<model::byte_span> & out) const;
+     bool save(target & t, int32_t slot, std::string & err);
+     bool load(target & t, int32_t slot, std::string & err);
++    // P1: one card's checkpoint bytes (GDN, histories, PLE, retained carry) from the live slot into q
++    bool state_copy_out(target & t, uint8_t * q, int32_t c, std::string & err);
+     bool upload(int32_t s, int32_t rows, std::string & err);
+     void start_gather(const ple_params & p, int32_t s, const pf_chunk & c, const std::vector<int32_t> * tok = nullptr);
+     void join();
+@@ -492,6 +494,8 @@ class prefiller {
+     uint8_t * ck_[pf_max_checkpoints][2] = {}; // [checkpoint][card] in the reserved class
+     int64_t ck_bytes_ = 0;                     // one checkpoint on one card (model::checkpoint_bytes)
+     int32_t ck_gdn_steps_[pf_max_checkpoints] = {}; // ME11: each checkpoint's live GDN records (the selector's k)
++    // P1: the blob's index rows per adopted entry (applied by the begin that restores it; save clears)
++    std::vector<int64_t> adopted_index_ = std::vector<int64_t>(pf_max_checkpoints, -1);
+     float * dev_[2][2] = {};                   // [slot][card] device staging
+     float * host_[2] = {nullptr, nullptr};     // pinned [slot][3072][2560]
+     void * copy_[2] = {nullptr, nullptr};      // a copy stream a card
+@@ -550,6 +554,17 @@ class prefiller {
+     model::prompt_path * drain_pp_  = nullptr;
+     target *             drain_t_   = nullptr;
+     std::atomic<int64_t> drain_launched_{ 0 };
++  public:
++    // P1 (<internal-notes> notes/02): a slot's whole state as one blob for the server's prompt
++    // cache (fn/runtime/state_blob.h) - the server's retention layer, see fnfl.h. Idle slot only,
++    // resident config only, no images (v1). dump at prompt's end (the slot's own n); adopt before
++    // the begin whose n_reuse is the blob's n: adopt resets the slot, uploads the rows and the
++    // checkpoint's bytes, and records the book entry, so the ordinary restore path (rewind, load,
++    // restored) runs on state the server carried back
++    int64_t state_bytes(target & t, std::string & err);
++    bool    state_dump(target & t, uint8_t * dst, int64_t bytes, std::string & err);
++    bool    state_adopt(target & t, const uint8_t * blob, int64_t bytes, std::string & err);
++
+ };
+ 
+ } // namespace fn::runtime
+diff --git a/fn/runtime/state_blob.cpp b/fn/runtime/state_blob.cpp
+index 8c118a4..38db2a0 100644
+--- a/fn/runtime/state_blob.cpp
++++ b/fn/runtime/state_blob.cpp
+@@ -8,43 +8,61 @@ namespace fn::runtime {
+ 
+ const std::vector<const char *> & ctx_class_names() {
+     // verbatim from fn/model/state.cpp's reservations, the order target::clear_slot's list walks
+-    // (minus "draft round (DR1)": rewind zeroes it deliberately, so it never travels); the draft
+-    // index classes travel with the KV (target::rewind keeps "the draft index with the KV")
++    // (target.cpp:966-970, minus "draft round (DR1)": rewind zeroes it deliberately, so it never
++    // travels); the draft index classes travel with the KV (target::rewind keeps "the draft index
++    // with the KV", target.cpp:1013), so they join behind their KV class
+     static const std::vector<const char *> names = {
+         "target KV (K0)",
+         "target index keys and summaries",
+         "target index keys (ME6)",
+-        "draft index keys (ME6)",
+-        "draft KV (F16)",
+         "GDN state",
+         "convolution histories",
++        "draft KV (F16)",
++        "draft index (SP2)",
++        "draft index keys (ME6)",
+     };
+     return names;
+ }
+ 
+-bool ctx_part_cell_linear(const std::string & name) {
+-    const auto suffix = [&](const char * s) {
+-        const size_t ls = std::strlen(s);
+-        return name.size() >= ls && name.compare(name.size() - ls, ls, s) == 0 &&
+-               (name.size() == ls || name[name.size() - ls - 1] == ' ');
+-    };
+-    // a bare "K" is not a row part's name in any reservation (they are "L<l> K"); requiring a
+-    // delimiter keeps the rule about names, not about letters
+-    const auto wname = [&](const char * s) {
+-        const size_t ls = std::strlen(s);
+-        return name.size() > ls && name[name.size() - ls - 1] == ' ' &&
+-               name.compare(name.size() - ls, ls, s) == 0;
+-    };
+-    return wname("K") || wname("V") || wname("keys") || wname("scales");
++namespace {
++// a part's last word, whole (a "copy" is the draft indexer's GGUF copy, not a "k_proj copycat")
++bool wname(const std::string & name, const char * w) {
++    const size_t lw = std::strlen(w);
++    return name.size() > lw && name[name.size() - lw - 1] == ' ' &&
++           name.compare(name.size() - lw, lw, w) == 0;
++}
++}  // namespace
++
++ctx_part_mode ctx_part_dump_mode(const std::string & cls, const std::string & part) {
++    if (part.size() >= 4 && part.compare(part.size() - 4, 4, "copy") == 0) {
++        return ctx_part_mode::skip; // the draft indexer's weight copies belong to the load, not a prompt
++    }
++    if (wname(part, "summaries") || part == "select depth") {
++        return ctx_part_mode::whole; // sized by blocks, not by rows; the depth is 4 bytes
++    }
++    if (wname(part, "K") || wname(part, "V") || wname(part, "keys") || wname(part, "scales")) {
++        // a bare "K" is never a row part's name (they are "L<l> K"); requiring the delimiter keeps
++        // the rule about names, not about letters
++        if (cls.find("draft") != std::string::npos) {
++            return ctx_part_mode::rows_draft;
++        }
++        if (cls.find("index") != std::string::npos) {
++            return ctx_part_mode::rows_index;
++        }
++        return ctx_part_mode::rows_n;
++    }
++    return ctx_part_mode::whole; // GDN banks and records, convolution histories: capacity-sized
+ }
+ 
+ bool ctx_blob_plan(std::vector<ctx_blob_sec> & secs, int64_t & total,
+-                   const std::vector<const model::buffer_class *> & classes, int64_t cells, int64_t n,
+-                   int64_t state_bytes, std::string & err) {
++                   const std::vector<const model::buffer_class *> & classes, int64_t cells,
++                   const ctx_rows & rows, int64_t state_bytes, std::string & err) {
+     secs.clear();
+     total = 0;
+-    if (cells < 1 || n < 1 || n > cells) {
+-        err = "state blob: n " + std::to_string(n) + " outside 1 .. cells " + std::to_string(cells);
++    if (cells < 1 || rows.n < 1 || rows.n > cells || rows.draft_n < 0 || rows.draft_n > cells ||
++        rows.index_n < 0 || rows.index_n > cells) {
++        err = "state blob: rows n " + std::to_string(rows.n) + " / draft " + std::to_string(rows.draft_n) +
++              " / index " + std::to_string(rows.index_n) + " outside the slot's 0 .. cells " + std::to_string(cells);
+         return false;
+     }
+     if (state_bytes < 0) {
+@@ -76,23 +94,29 @@ bool ctx_blob_plan(std::vector<ctx_blob_sec> & secs, int64_t & total,
+         if (bc == nullptr) {
+             continue; // class absent on this engine
+         }
+-        const bool want_linear = names[i] && (std::strstr(names[i], "KV") || std::strstr(names[i], "keys"));
+-        (void) want_linear; // the per-part rule owns the decision; the class is only a hint
+         for (size_t p = 0; p < bc->parts.size(); ++p) {
++            const ctx_part_mode mode = ctx_part_dump_mode(names[i], bc->parts[p].name);
++            if (mode == ctx_part_mode::skip) {
++                continue;
++            }
++            const int64_t cnt = mode == ctx_part_mode::rows_n      ? rows.n
++                              : mode == ctx_part_mode::rows_draft ? rows.draft_n
++                              : mode == ctx_part_mode::rows_index ? rows.index_n
++                                                                  : -1;
+             for (int32_t c = 0; c < 2; ++c) {
+                 const int64_t cap = bc->parts[p].bytes[c];
+                 if (cap <= 0) {
+-                    continue;
++                    continue; // a one(c, ...) part of the other card
+                 }
+                 int64_t bytes = cap;
+-                if (ctx_part_cell_linear(bc->parts[p].name)) {
++                if (cnt >= 0) {
+                     if (cap % cells != 0) {
+                         err = std::string("state blob: ") + names[i] + " / " + bc->parts[p].name + " card " + std::to_string(c) +
+                               " (" + std::to_string(cap) + ") is not a whole number of rows over " +
+                               std::to_string(cells) + " cells";
+                         return false;
+                     }
+-                    bytes = cap / cells * n;
++                    bytes = cap / cells * cnt;
+                 }
+                 if (bytes > 0) {
+                     emit(int32_t(i), int32_t(p), c, cap, bytes);
+@@ -201,6 +225,27 @@ bool ctx_blob_adopt_check(const ctx_blob_head & head, const std::vector<ctx_blob
+             return false;
+         }
+     }
++    // the draft travels or it does not: a draft-reserving engine refuses a blob carrying no draft
++    // KV (its restored draft would sit over zeroed rows); a blob with one into an engine without
++    // the class was refused above as unreserved
++    const auto & nm = ctx_class_names();
++    for (size_t i = 0; i < nm.size(); ++i) {
++        if (std::strcmp(nm[i], "draft KV (F16)") != 0) {
++            continue;
++        }
++        bool secs_have = false;
++        for (const auto & s : secs) {
++            secs_have = secs_have || s.cls == int32_t(i);
++        }
++        const bool engine_has = classes[i] != nullptr;
++        if (engine_has != secs_have) {
++            err = std::string("state blob: the draft ") +
++                  (engine_has ? "is reserved here but the blob carries no draft KV"
++                              : "travels in the blob but is not reserved here");
++            return false;
++        }
++        break;
++    }
+     return true;
+ }
+ 
+@@ -209,73 +254,94 @@ bool ctx_blob_self_test(std::string & report) {
+     const auto line   = [&](const char * name, bool ok, const std::string & detail = "") {
+         report += std::string("state-blob-test: ") + name + ": " + (ok ? "PASS" : "FAIL") +
+                   (detail.empty() ? "" : " (" + detail + ")") + "\n";
++        report += "\0"; // flush line by line: a crash leaves its trail (seen once: no trail, no cause)
++        fputs(report.c_str(), stdout);
++        fflush(stdout);
++        report.clear();
+         failed += ok ? 0 : 1;
+     };
+ 
+-    // the part classifier over the real part names of state.cpp
++    // the dump-mode table over the real (class, part) names of state.cpp:140-260
+     {
+-        const bool ok = ctx_part_cell_linear("L10 K") && ctx_part_cell_linear("L10 V") &&
+-                        ctx_part_cell_linear("K scales") && ctx_part_cell_linear("V scales") &&
+-                        ctx_part_cell_linear("L7 keys") &&
+-                        !ctx_part_cell_linear("L7 summaries") && !ctx_part_cell_linear("L1 PLE") &&
+-                        !ctx_part_cell_linear("checkpoint 3") && !ctx_part_cell_linear("indexer k_proj copy") &&
+-                        !ctx_part_cell_linear("K") && !ctx_part_cell_linear("select depth") &&
+-                        !ctx_part_cell_linear("xK"); // "K" alone is a whole word only after a space
+-        line("cell-linear part names", ok);
++        using M = ctx_part_mode;
++        const bool ok = ctx_part_dump_mode("target KV (K0)", "L10 K") == M::rows_n &&
++                        ctx_part_dump_mode("target KV (K0)", "L10 V") == M::rows_n &&
++                        ctx_part_dump_mode("target KV (K0)", "K scales") == M::rows_n &&
++                        ctx_part_dump_mode("draft KV (F16)", "L48 K") == M::rows_draft &&
++                        ctx_part_dump_mode("target index keys and summaries", "L7 keys") == M::rows_index &&
++                        ctx_part_dump_mode("target index keys (ME6)", "L7 keys") == M::rows_index &&
++                        ctx_part_dump_mode("draft index keys (ME6)", "L48 keys") == M::rows_draft &&
++                        ctx_part_dump_mode("draft index (SP2)", "L48 keys") == M::rows_draft &&
++                        ctx_part_dump_mode("draft index (SP2)", "L48 summaries") == M::whole &&
++                        ctx_part_dump_mode("draft index (SP2)", "indexer q_proj copy") == M::skip &&
++                        ctx_part_dump_mode("draft index (SP2)", "select depth") == M::whole &&
++                        ctx_part_dump_mode("target index keys and summaries", "L7 summaries") == M::whole &&
++                        ctx_part_dump_mode("GDN state", "L1 records") == M::whole &&
++                        ctx_part_dump_mode("target KV (K0)", "xK") == M::whole &&
++                        ctx_part_dump_mode("target KV (K0)", "K") == M::whole;
++        line("dump-mode table (rows by class, weights skip, tables whole)", ok);
+     }
+ 
+-    // a small engine: 4 cells; a 256-byte-per-cell K (4 x 256), a non-linear summaries table (40),
+-    // an odd-celled part that must refuse the prefix rule (100 bytes over 4 cells is not whole)
+-    const auto mk = [](const char * name, int64_t b0, int64_t b1 = 0) {
+-        model::buffer_class bc;
+-        bc.name    = name;
+-        bc.parts.push_back(model::part{"L0 K", {b0, b1}});
+-        bc.parts.push_back(model::part{"L0 summaries", {40, 0}});
+-        return bc;
++    // a small engine at 4 cells: K0 (a 1024-byte K part and a 40-byte summaries table on card 0),
++    // an index class (512-byte keys, card 0), a draft KV (4 x 64 on both cards)
++    const auto mk3 = [](ctx_rows r, int64_t stb, std::vector<const model::buffer_class *> & cls_out,
++                        std::vector<ctx_blob_sec> & secs_out, int64_t & total) {
++        static model::buffer_class kv{"target KV (K0)", "", {}}; // outlives the plan: the caller keeps pointers
++        kv.parts.push_back(model::part{"L0 K", {4 * 256, 0}});
++        kv.parts.push_back(model::part{"L0 summaries", {40, 0}});
++        static model::buffer_class ix{"target index keys and summaries", "", {}};
++        ix.parts.push_back(model::part{"L0 keys", {4 * 128, 0}});
++        static model::buffer_class dk{"draft KV (F16)", "", {}};
++        dk.parts.push_back(model::part{"L48 K", {4 * 64, 4 * 64}});
++        cls_out = {&kv, &ix, nullptr, nullptr, nullptr, &dk, nullptr, nullptr};
++        std::string e;
++        return ctx_blob_plan(secs_out, total, cls_out, 4, r, stb, e);
+     };
+-    model::buffer_class odd;
+-    odd.name = "odd";
+-    odd.parts.push_back(model::part{"L0 V", 110, 0});
+-
+     std::vector<ctx_blob_sec> secs;
+     int64_t                   total = 0, stb = 96;
+     std::string               err;
+     {
+-        std::vector<const model::buffer_class *> cls{nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+-        const bool none      = ctx_blob_plan(secs, total, cls, 4, 1, 0, err) && secs.empty() && total >= 0;
+-        const bool full      = ctx_blob_plan(secs, total, cls, 4, 1, stb, err) && secs.size() == 2 &&
+-                       secs[0].cls == ctx_cls_state && secs[0].bytes == stb;
+-        line("state-only plan and empty plan", none && full, err);
++        std::vector<const model::buffer_class *> none(8, nullptr);
++        const bool n0       = ctx_blob_plan(secs, total, none, 4, ctx_rows{1, 0, 0}, 0, err) && secs.empty();
++        const bool st_only  = ctx_blob_plan(secs, total, none, 4, ctx_rows{1, 0, 0}, stb, err) && secs.size() == 2 &&
++                              secs[0].cls == ctx_cls_state && secs[0].bytes == stb;
++        line("state-only plan and empty plan", n0 && st_only, err);
+     }
+     {
+-        model::buffer_class kv = mk("target KV (K0)", 4 * 256);  // card 0
+-        std::vector<const model::buffer_class *> cls{&kv, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+-        const bool pfx = ctx_blob_plan(secs, total, cls, 4, 3, stb, err);
+-        int64_t kbytes = -1, sumbytes = -1;
++        std::vector<const model::buffer_class *> cls;
++        const bool pfx = mk3(ctx_rows{2, 3, 1}, stb, cls, secs, total);
++        int64_t kbytes = -1, sumbytes = -1, keys = -1, draft = -1;
+         for (const auto & s : secs) {
+-            if (s.cls == 0 && s.part == 0) {
+-                kbytes = s.bytes; // 3 of 4 cells of a 1024-byte part
++            if (s.cls == 0 && s.part == 0 && s.card == 0) {
++                kbytes = s.bytes; // rows [0, n) of a 1024-byte K
+             }
+             if (s.cls == 0 && s.part == 1) {
+                 sumbytes = s.bytes; // the summaries table travels whole
+             }
++            if (s.cls == 1 && s.part == 0) {
++                keys = s.bytes; // rows [0, index_n)
++            }
++            if (s.cls == 5 && s.part == 0 && s.card == 1) {
++                draft = s.bytes; // rows [0, draft_n) on both cards
++            }
+         }
+-        const bool ok = pfx && kbytes == 3 * 256 && sumbytes == 40 &&
+-                        total > ctx_blob_table_bytes(int32_t(secs.size()));
+-        // offsets: increasing, aligned, inside the total
+         bool shape = true;
+         int64_t prev = ctx_blob_table_bytes(int32_t(secs.size()));
+         for (const auto & s : secs) {
+             shape = shape && s.offset >= prev && (s.offset & 63) == 0 && s.offset + s.bytes <= 1 << 30;
+             prev = s.offset + s.bytes;
+         }
+-        line("prefix = cells-fraction, tables whole, offsets monotone", ok && shape && !err.empty() == false, err);
++        const bool ok = pfx && kbytes == 2 * 256 && sumbytes == 40 && keys == 128 && draft == 3 * 64 &&
++                        total > ctx_blob_table_bytes(int32_t(secs.size())) && shape && err.empty();
++        line("per-class rows: n / draft_n / index_n, tables whole, offsets monotone", ok, err);
+ 
+-        // adopt round trip: write, read back, adopt-check against the same engine
++        // adopt round trip against the same engine
+         std::vector<uint8_t> blob(size_t(total + 8192), 0);
+         ctx_blob_head        h;
+         h.cells = 4;
+-        h.n     = 3;
++        h.n     = 2;
++        h.draft_n = 3;
++        h.index_n = 1;
+         h.key   = 0xabcd;
+         h.fmt   = int32_t(ctx_kv_fmt::resident_q8);
+         h.state_bytes = stb;
+@@ -284,28 +350,47 @@ bool ctx_blob_self_test(std::string & report) {
+         ctx_blob_write(blob.data(), h, secs);
+         ctx_blob_head  h2;
+         std::vector<ctx_blob_sec> s2;
+-        const bool rt = ctx_blob_read(blob.data(), total, h2, s2, err) && h2.n == 3 && h2.key == 0xabcd &&
+-                        s2.size() == secs.size() && std::memcmp(s2.data(), secs.data(), sizeof(ctx_blob_sec) * s2.size()) == 0;
++        const bool rt = ctx_blob_read(blob.data(), total, h2, s2, err) && h2.n == 2 && h2.draft_n == 3 &&
++                        h2.key == 0xabcd && s2.size() == secs.size() &&
++                        std::memcmp(s2.data(), secs.data(), sizeof(ctx_blob_sec) * s2.size()) == 0;
+         const bool ac = ctx_blob_adopt_check(h2, s2, cls, 4, ctx_kv_fmt::resident_q8, stb, err);
+         const bool fmt_no = !ctx_blob_adopt_check(h2, s2, cls, 4, ctx_kv_fmt::resident_bf16, stb, err);
+-        const bool cap_no = !ctx_blob_adopt_check(h2, s2, cls, 6, ctx_kv_fmt::resident_q8, stb, err); // cells moved
+-        model::buffer_class kv6 = mk("target KV (K0)", 6 * 256);
+-        std::vector<const model::buffer_class *> cls6{&kv6, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+-        const bool cap2 = !ctx_blob_adopt_check(h2, s2, cls6, 4, ctx_kv_fmt::resident_q8, stb, err); // part cap moved
+-        line("write/read round trip; adopt accepts; fmt/cells/cap refuse", rt && ac && fmt_no && cap_no && cap2,
+-             err);
+-
+-        // refuse the non-whole prefix at plan time
+-        const bool odd_ok = !ctx_blob_plan(secs, total, std::vector<const model::buffer_class *>{
+-                                                           nullptr, nullptr, &odd, nullptr, nullptr, nullptr,
+-                                                           nullptr},
+-                                                       4, 3, 0, err); // odd "L0 V": 100 over 4 cells -> refuse
+-        line("a cell-linear part with rows over no whole bytes refuses", odd_ok, err);
++        const bool cap_no = !ctx_blob_adopt_check(h2, s2, cls, 6, ctx_kv_fmt::resident_q8, stb, err);
++        model::buffer_class kv6{"target KV (K0)", "", {}};
++        kv6.parts.push_back(model::part{"L0 K", {6 * 256, 0}});
++        kv6.parts.push_back(model::part{"L0 summaries", {40, 0}});
++        std::vector<const model::buffer_class *> cls6 = cls;
++        cls6[0] = &kv6;
++        const bool cap2 = !ctx_blob_adopt_check(h2, s2, cls6, 4, ctx_kv_fmt::resident_q8, stb, err);
++        // the draft's presence must match both ways
++        std::vector<const model::buffer_class *> nodraft = cls;
++        nodraft[5] = nullptr;
++        const bool draft_no = !ctx_blob_adopt_check(h2, s2, nodraft, 4, ctx_kv_fmt::resident_q8, stb, err);
++        std::vector<uint8_t> b2(size_t(4096), 0); // a cold blob (draft_n 0: no draft sections) into a draft engine
++        ctx_blob_head h3;
++        h3.cells = 4;
++        h3.n     = 2;
++        h3.fmt   = int32_t(ctx_kv_fmt::resident_q8);
++        h3.state_bytes = stb;
++        std::vector<ctx_blob_sec> s3;
++        int64_t t3 = 0;
++        const bool cold = ctx_blob_plan(s3, t3, cls, 4, ctx_rows{2, 0, 0}, stb, err);
++        ctx_blob_write(b2.data(), h3, s3);
++        const bool draft_missing = !ctx_blob_adopt_check(h3, s3, cls, 4, ctx_kv_fmt::resident_q8, stb, err);
++        line("round trip; adopt accepts; fmt/cells/cap/no-draft refuse",
++             rt && ac && fmt_no && cap_no && cap2 && draft_no && cold && draft_missing, err);
+ 
+-        // n bounds
+-        const bool nb = !ctx_blob_plan(secs, total, cls, 4, 0, stb, err) &&
+-                        !ctx_blob_plan(secs, total, cls, 4, 5, stb, err);
+-        line("n outside 1 .. cells refuses", nb);
++        // refuse a row part whose bytes do not divide into cells, and the row bounds
++        model::buffer_class odd{"target KV (K0)", "", {}};
++        odd.parts.push_back(model::part{"L0 V", {110, 0}}); // 110 over 4 cells is not whole rows
++        std::vector<const model::buffer_class *> ocls(8, nullptr);
++        ocls[0] = &odd;
++        const bool odd_no = !ctx_blob_plan(secs, total, ocls, 4, ctx_rows{3, 0, 0}, 0, err);
++        const bool nb = !ctx_blob_plan(secs, total, cls, 4, ctx_rows{0, 0, 0}, stb, err) &&
++                        !ctx_blob_plan(secs, total, cls, 4, ctx_rows{5, 0, 0}, stb, err) &&
++                        !ctx_blob_plan(secs, total, cls, 4, ctx_rows{2, 5, 0}, stb, err) &&
++                        !ctx_blob_plan(secs, total, cls, 4, ctx_rows{2, 0, -1}, stb, err);
++        line("a part over no whole rows refuses; rows bounds bite", odd_no && nb, err);
+     }
+ 
+     // header guards: bad magic, bad table
+diff --git a/fn/runtime/state_blob.h b/fn/runtime/state_blob.h
+index 4a93d24..ea1ff08 100644
+--- a/fn/runtime/state_blob.h
++++ b/fn/runtime/state_blob.h
+@@ -60,20 +60,29 @@ struct ctx_blob_sec {
+ };
+ 
+ // canonical class order (the dump walks state_class over these, in this order; absent classes are
+-// skipped and their ids carry no sections); names verbatim from fn/model/state.cpp's reservations
++// skipped and their ids carry no sections); the order target::clear_slot's list walks (target.cpp
++// :963-1033), plus the draft index classes clear_slot leaves to the draft's own life. ME1's tier
++// classes are never in the list: a tier-backed slot is refused before any plan is built.
+ const std::vector<const char *> & ctx_class_names();
+ 
+-// true when a part holds rows of a fixed width and so dumps rows [0, n): the KV parts ("... K",
+-// "... V", "K scales", "V scales") and the index keys parts ("... keys")
+-bool ctx_part_cell_linear(const std::string & name);
++// how a part dumps, by (class, part) name (state.cpp:140-260 names the parts): rows of a cell-
++// linear part follow one of the slot's three counters; state tables dump whole; a weight copy
++// (the draft indexer's GGUF copies) belongs to the load, never to a prompt.
++enum class ctx_part_mode { skip, whole, rows_n, rows_draft, rows_index };
++ctx_part_mode ctx_part_dump_mode(const std::string & cls, const std::string & part);
++
++// the slot's three counters a plan reads (ledger's n, the draft's and the index's positions)
++struct ctx_rows {
++    int64_t n = 0, draft_n = 0, index_n = 0;
++};
+ 
+ // build the section plan and the blob's total size. classes[i] is ctx_class_names()[i]'s reserved
+ // class plan (nullptr: absent). n: 1..cells. state_bytes: model::checkpoint_bytes at dump.
+ // Fails when n is out of range, a cell-linear part's capacity is not a multiple of cells, or a
+-// class plan is present but empty on both cards.
++// class plan is present but empty on both cards, or a mode's counter is outside 0 .. cells.
+ bool ctx_blob_plan(std::vector<ctx_blob_sec> & secs, int64_t & total,
+-                   const std::vector<const model::buffer_class *> & classes, int64_t cells, int64_t n,
+-                   int64_t state_bytes, std::string & err);
++                   const std::vector<const model::buffer_class *> & classes, int64_t cells,
++                   const ctx_rows & rows, int64_t state_bytes, std::string & err);
+ 
+ // header + table at dst (dst's own bytes; payload regions untouched), then the read-back helpers.
+ // read_head validates magic/version and the table's shape: offsets increasing, aligned, sections
+diff --git a/fn/runtime/target.h b/fn/runtime/target.h
+index 43deadb..d56cb4c 100644
+--- a/fn/runtime/target.h
++++ b/fn/runtime/target.h
+@@ -423,6 +423,10 @@ class target {
+     bool set_expert_map(int32_t map, std::string & err);
+     int32_t expert_map() const { return p_[0].c.ex_map; }
+     int64_t index_n() const { return index_n_; }
++    // P1 (<internal-notes> notes/02): an adopted blob's draft index rows are uploaded and
++    // valid to here; restored clamps index_n_ to the rewound slot's 0, and the begin that follows
++    // an adopt reapplies this right after it (prefiller::begin, the SP2 clamp stays the truth)
++    void restore_index_n(int64_t n) { index_n_ = std::min(index_n_ > 0 ? index_n_ : n, draft_n_); }
+     // model-bench's draft timing: draft_n() and batch_start() at depth (a synthetic draft history; set_depth first;
+     // SP2: in the sparse form the draft index's cells too, holding what the memory holds, as the K and V do)
+     bool draft_set_depth(int64_t depth, std::string & err);
+diff --git a/fn/tools/fnfl_safety.cpp b/fn/tools/fnfl_safety.cpp
+index f95af58..f4b9051 100644
+--- a/fn/tools/fnfl_safety.cpp
++++ b/fn/tools/fnfl_safety.cpp
+@@ -61,7 +61,7 @@ int main(int argc, char ** argv) {
+         }
+     }
+     fprintf(stderr,
+-            "usage: fnfl-safety safety-test [all|CASES] | pipe-test | link-test leader|follower [--addr IP] "
++            "usage: fnfl-safety safety-test [all|CASES] | pipe-test | state-blob-test | link-test leader|follower [--addr IP] "
+             "[--port P] [--timeout S] [--cases LIST] [--stream N >= 1000]\n");
+     return 2;
+ }
+-- 
+2.53.0
+

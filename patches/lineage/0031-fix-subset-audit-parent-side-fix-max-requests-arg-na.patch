@@ -1,0 +1,26 @@
+From fd04ea5d8fe3ef11ab5a374551c36ed9a3419ce8 Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 07:39:03 +0000
+Subject: [PATCH 31/38] fix(subset-audit): parent-side fix --max-requests arg
+ name (was args.max_req crash in server mode)
+
+---
+ tools/subset-audit/subset_audit.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/tools/subset-audit/subset_audit.py b/tools/subset-audit/subset_audit.py
+index 1b8f63b..94a4894 100644
+--- a/tools/subset-audit/subset_audit.py
++++ b/tools/subset-audit/subset_audit.py
+@@ -140,7 +140,7 @@ def main():
+     if not samples:
+         print("[audit] no corpus samples (use --input/--windows)", file=sys.stderr)
+         sys.exit(0)
+-    if args.server: stream = tokenize_server(args.server, samples, args.sleep, args.max_req)
++    if args.server: stream = tokenize_server(args.server, samples, args.sleep, args.max_requests)
+     elif args.tokenizer: stream = tokenize_offline(args.tokenizer, samples)
+     else: sys.exit(3)   # no tokenizer route: never guess tokenization
+ 
+-- 
+2.53.0
+

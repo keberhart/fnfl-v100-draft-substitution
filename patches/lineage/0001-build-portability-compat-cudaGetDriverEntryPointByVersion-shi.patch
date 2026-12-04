@@ -1,0 +1,76 @@
+From eae28fbdb56d6ca299339b7c625369b1e8b12a75 Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Wed, 18 Nov 2026 10:08:08 +0000
+Subject: [PATCH 01/38] ai-operator compat: cudaGetDriverEntryPointByVersion shim
+ for Ubuntu 12.4 headers (3 sites; drop-on-newer-cudart)
+
+---
+ fn/compat/cudart_entrypoint.h | 17 +++++++++++++++++
+ fn/model/kv_pool.cpp          |  1 +
+ fn/runtime/cache_util.cpp     |  1 +
+ fn/runtime/target.cpp         |  1 +
+ 4 files changed, 20 insertions(+)
+ create mode 100644 fn/compat/cudart_entrypoint.h
+
+diff --git a/fn/compat/cudart_entrypoint.h b/fn/compat/cudart_entrypoint.h
+new file mode 100644
+index 0000000..6a6aece
+--- /dev/null
++++ b/fn/compat/cudart_entrypoint.h
+@@ -0,0 +1,17 @@
++// ai-operator compat (2026-11-18, branch ai-operator): Ubuntu's nvidia-cuda-dev 12.4.127
++// headers lack cudaGetDriverEntryPointByVersion (the dev machine uses CUDA 12.8).
++// The unversioned cudaGetDriverEntryPoint has identical semantics for our uses; we
++// ignore the requested version. If this file makes the build FAIL with a redefinition
++// on a newer cudart (>= the one that ships ByVersion), delete the three includes and
++// this file - the engine then needs no patch.
++#pragma once
++#include <cuda_runtime.h>
++#if !defined(FNFL_CUDART_HAS_ENTRYPOINT_BY_VERSION)
++inline cudaError_t cudaGetDriverEntryPointByVersion(const char * symbol, void ** funcPtr,
++                                                    unsigned long long cudaVersion,
++                                                    unsigned long long flags,
++                                                    enum cudaDriverEntryPointQueryResult * driverStatus) {
++    (void)cudaVersion;
++    return cudaGetDriverEntryPoint(symbol, funcPtr, flags, driverStatus);
++}
++#endif
+diff --git a/fn/model/kv_pool.cpp b/fn/model/kv_pool.cpp
+index e38e901..0a990ae 100644
+--- a/fn/model/kv_pool.cpp
++++ b/fn/model/kv_pool.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include <cuda.h>
+ #include <cuda_runtime.h>
++#include "fn/compat/cudart_entrypoint.h"
+ 
+ #include <algorithm>
+ #include <cstdio>
+diff --git a/fn/runtime/cache_util.cpp b/fn/runtime/cache_util.cpp
+index a53575b..76a6309 100644
+--- a/fn/runtime/cache_util.cpp
++++ b/fn/runtime/cache_util.cpp
+@@ -1,6 +1,7 @@
+ #include "fn/runtime/cache_util.h"
+ 
+ #include <cuda.h>
++#include "fn/compat/cudart_entrypoint.h"
+ 
+ #include <cstdio>
+ #include <cstring>
+diff --git a/fn/runtime/target.cpp b/fn/runtime/target.cpp
+index f831fdd..5f0b267 100644
+--- a/fn/runtime/target.cpp
++++ b/fn/runtime/target.cpp
+@@ -13,6 +13,7 @@
+ 
+ #include <cuda.h>
+ #include <cuda_runtime.h>
++#include "fn/compat/cudart_entrypoint.h"
+ #include <immintrin.h>
+ #include <sys/prctl.h>
+ #include <time.h>
+-- 
+2.53.0
+

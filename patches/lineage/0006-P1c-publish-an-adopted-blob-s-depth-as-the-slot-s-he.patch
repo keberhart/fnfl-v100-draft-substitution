@@ -1,0 +1,254 @@
+From 3ed61ba101525f9f218f501c68810e4242fe8e46 Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Fri, 20 Nov 2026 14:24:19 +0000
+Subject: [PATCH 06/38] P1c: publish an adopted blob's depth as the slot's held
+ prefix (the reuse plumbing P1b left out)
+
+w161-micro (windows run 20261120-124217) printed the marker for the first time and the refusal one
+line after it: `prefill: slot 0, 207485 tokens after 4 kept of 0 held`. state_adopt installed the
+state (KV rows and the checkpoint bytes in a book entry) but published nothing the slot speaks with,
+and the prefill guard reads `held` from the slot - so a depth the slot does not hold is a depth it
+cannot resume from, whatever the engine's device memory contains. The server's side is the same
+arithmetic: n_past, truncate, prompt_keep_first, BG1's splice and SV1's state check are all built
+from slot.prompt.tokens, which after an adopt is the adopted prefix, not what the interruption left.
+
+  engine::state_adopt (new): the adopt's engine entry point. Verifies through the prefiller, then
+  publishes `!valid` + keep = the blob's tokens - slot_rt's own vocabulary for "resume me from here"
+  (history(), truncate's !valid branch, SV1's check and the guard's held/held_tok all read that one
+  view). That_request clears keep the way an extension's does, and the ledger owns the depth after.
+  prefiller::state_adopt takes the tokens the blob's rows stand for and checks their prompt_key
+  against the blob's key BEFORE clearing the book or resetting the slot: adopting against the wrong
+  prompt would overwrite the live KV and leave begin() to drop the entry on its key check, with a
+  ledger speaking for tokens its state never saw. Failing here costs the slot nothing.
+  fnfl_state_adopt carries the prefix (pfx, n_pfx); fnfl.h's contract said the next prefill should
+  arrive with n_reuse = the blob's n - now there is something for it to be legal against.
+  server: passes the entry's tokens, and on success makes the slot's view agree (prompt.tokens = the
+  entry, its answers go with the prompt they answered, tu_prefix recomputed) - otherwise the launch
+  still computes n_reuse = the few tokens two conversations happen to share, which is legal but
+  resumes nothing.
+
+Host-side: state-blob-test 7/7, hub-header / no-borrowed-kernel rules green in the build. The
+accept itself (n_reuse = adopted depth passing the guard, begin() restoring at that depth) needs a
+device, so it is a window, not a test.
+---
+ fn/fnfl.h                       |  9 +++++++--
+ fn/glue/fnfl_glue.cpp           | 20 +++++++++++++-------
+ fn/runtime/prefill.cpp          | 19 ++++++++++++++++++-
+ fn/runtime/prefill.h            |  8 +++++++-
+ fn/runtime/runtime.cpp          | 29 +++++++++++++++++++++++++++++
+ fn/runtime/runtime.h            |  6 ++++++
+ tools/server/server-context.cpp | 15 +++++++++++++--
+ 7 files changed, 93 insertions(+), 13 deletions(-)
+
+diff --git a/fn/fnfl.h b/fn/fnfl.h
+index e9103be..2cbe195 100644
+--- a/fn/fnfl.h
++++ b/fn/fnfl.h
+@@ -441,7 +441,12 @@ int32_t     fnfl_read_begin_images(fnfl_engine *             engine,
+ // resets an idle slot, uploads the blob's rows, stores the checkpoint's bytes into a book entry
+ // and records it at the blob's n, so the next fnfl_prefill / fnfl_read_begin with n_reuse equal to
+ // that n restores through the ordinary path (the w158-proven one) - the tokens themselves are not
+-// part of the blob, only their prompt_key travels beside the state
++// part of the blob, only their prompt_key travels beside the state.
++// P1c: those tokens travel beside the blob too (pfx, its first n of them at least). adopt checks
++// their key before it touches the slot and then publishes the depth as the tokens the slot holds,
++// which is what makes that n_reuse legal at the guard: a depth the slot does not speak for is a
++// depth it cannot resume from (engine::state_adopt, w161-micro)
+ int64_t     fnfl_state_bytes(fnfl_engine * engine, int32_t slot, std::string & err);
+ fnfl_status fnfl_state_dump(fnfl_engine * engine, int32_t slot, void * dst, int64_t bytes, std::string & err);
+-fnfl_status fnfl_state_adopt(fnfl_engine * engine, int32_t slot, const void * src, int64_t bytes, std::string & err);
++fnfl_status fnfl_state_adopt(fnfl_engine * engine, int32_t slot, const void * src, int64_t bytes,
++                             const int32_t * pfx, int64_t n_pfx, std::string & err);
+diff --git a/fn/glue/fnfl_glue.cpp b/fn/glue/fnfl_glue.cpp
+index 91500e1..79f34b7 100644
+--- a/fn/glue/fnfl_glue.cpp
++++ b/fn/glue/fnfl_glue.cpp
+@@ -726,19 +726,25 @@ fnfl_status fnfl_state_dump(fnfl_engine * engine, int32_t slot, void * dst, int6
+                : FNFL_ERROR;
+ }
+ 
+-fnfl_status fnfl_state_adopt(fnfl_engine * engine, int32_t slot, const void * src, int64_t bytes, std::string & err) {
+-    if (engine == nullptr || slot < 0 || slot >= engine->rt.n_slots() || src == nullptr || bytes < 1) {
+-        err = "state adopt: no such slot or blob";
++fnfl_status fnfl_state_adopt(fnfl_engine * engine, int32_t slot, const void * src, int64_t bytes,
++                             const int32_t * pfx, int64_t n_pfx, std::string & err) {
++    if (engine == nullptr || slot < 0 || slot >= engine->rt.n_slots() || src == nullptr || bytes < 1 ||
++        pfx == nullptr || n_pfx < 1) {
++        err = "state adopt: no such slot, blob or prefix";
+         return FNFL_BAD_REQUEST;
+     }
+     if (engine->split != nullptr) {
+         err = "state blob: the split pipe (TTTS1) does not carry blobs";
+         return FNFL_NOT_BUILT;
+     }
+-    return engine->rt.prefill_driver().state_adopt(engine->rt.test_target(slot),
+-                                                   static_cast<const uint8_t *>(src), bytes, err)
+-               ? FNFL_OK
+-               : FNFL_ERROR;
++    // the engine (not the prefiller) takes the call: adopting is also telling the slot what depth it
++    // now holds, and that lives with the slot (engine::state_adopt)
++    const fnfl_status st =
++        to_status(engine->rt.state_adopt(slot, src, bytes, std::vector<int32_t>(pfx, pfx + n_pfx)));
++    if (st != FNFL_OK) {
++        err = engine->rt.error();
++    }
++    return st;
+ }
+ 
+ fnfl_status fnfl_step(fnfl_engine * engine, int32_t slot, fnfl_step_result & result) {
+diff --git a/fn/runtime/prefill.cpp b/fn/runtime/prefill.cpp
+index 8a26e8f..d9d0761 100644
+--- a/fn/runtime/prefill.cpp
++++ b/fn/runtime/prefill.cpp
+@@ -2266,8 +2266,10 @@ bool prefiller::state_dump(target & t, uint8_t * dst, int64_t bytes, std::string
+     return true;
+ }
+ 
+-bool prefiller::state_adopt(target & t, const uint8_t * blob, int64_t bytes, std::string & err) {
++bool prefiller::state_adopt(target & t, const uint8_t * blob, int64_t bytes, const std::vector<int32_t> & tokens,
++                            int64_t & n_adopted, std::string & err) {
+     err.clear();
++    n_adopted = 0;
+     if (busy_[0] >= 0 || busy_[1] >= 0) {
+         return fail(err, "state adopt: a chunk is in progress (the slot is not idle)");
+     }
+@@ -2290,6 +2292,20 @@ bool prefiller::state_adopt(target & t, const uint8_t * blob, int64_t bytes, std
+     if (h.gdn_steps < 0 || h.gdn_steps > fn::round::gdn_max_steps) {
+         return fail(err, "state adopt: GDN steps " + std::to_string(h.gdn_steps) + " outside 0 .. 5");
+     }
++    // The prefix the blob's rows stand for, verified BEFORE anything is touched: adopting a blob
++    // against the wrong prompt would overwrite the live KV and then have begin() drop the book entry
++    // on its key check, leaving a slot whose ledger speaks for tokens its state never saw. The key is
++    // the same function the book records with (target::prompt_key), so passing here is exactly what
++    // makes begin()'s restore match; failing here costs the slot nothing.
++    if (tokens.empty() || static_cast<int64_t>(tokens.size()) < h.n) {
++        return fail(err, "state adopt: " + std::to_string(tokens.size()) + " prefix tokens for a blob of " +
++                             std::to_string(h.n));
++    }
++    const uint64_t pfx_key = t.prompt_key(tokens.data(), h.n);
++    if (pfx_key != h.key) {
++        return fail(err, "state adopt: the prefix's key " + std::to_string(pfx_key) +
++                             " is not the blob's " + std::to_string(h.key) + " at " + std::to_string(h.n));
++    }
+     const int32_t owner = t.slot_index();
+     // the adopt owns the replacement: book and slot go empty first, so any later failure is only a
+     // colder slot (the begin that follows simply re-prefills from 0)
+@@ -2334,6 +2350,7 @@ bool prefiller::state_adopt(target & t, const uint8_t * blob, int64_t bytes, std
+     ck_gdn_steps_[e]  = h.gdn_steps;
+     adopted_index_[e] = h.index_n; // applied and cleared by the begin that restores this entry
+     book_.record(e, h.n, h.key, owner);
++    n_adopted = h.n; // the depth the engine now holds; engine::state_adopt publishes it to the slot
+     return true;
+ }
+ 
+diff --git a/fn/runtime/prefill.h b/fn/runtime/prefill.h
+index 0351d5f..04b48e1 100644
+--- a/fn/runtime/prefill.h
++++ b/fn/runtime/prefill.h
+@@ -563,7 +563,13 @@ class prefiller {
+     // restored) runs on state the server carried back
+     int64_t state_bytes(target & t, std::string & err);
+     bool    state_dump(target & t, uint8_t * dst, int64_t bytes, std::string & err);
+-    bool    state_adopt(target & t, const uint8_t * blob, int64_t bytes, std::string & err);
++    // P1c: the tokens the blob's rows stand for travel beside it (the blob carries only their key).
++    // adopt verifies that key BEFORE it touches the slot, and n_adopted comes back so the engine can
++    // publish the depth as the slot's held prefix (engine::state_adopt) - without that publication the
++    // depth is unusable: prefill's guard reads `held` from the slot, so every PC1 return died at
++    // `n_reuse > held` (w161-micro, run 20261120-124217).
++    bool    state_adopt(target & t, const uint8_t * blob, int64_t bytes, const std::vector<int32_t> & tokens,
++                        int64_t & n_adopted, std::string & err);
+ 
+ };
+ 
+diff --git a/fn/runtime/runtime.cpp b/fn/runtime/runtime.cpp
+index 7f5f2fa..ead9a38 100644
+--- a/fn/runtime/runtime.cpp
++++ b/fn/runtime/runtime.cpp
+@@ -1292,6 +1292,35 @@ int32_t engine::split_budget(int32_t slot) const {
+     return b < 1 && x.steps.empty() ? 1 : b;  // a request's first step (the bootstrap) always returns its token
+ }
+ 
++run_status engine::state_adopt(int32_t slot, const void * blob, int64_t bytes,
++                               const std::vector<int32_t> & tokens) {
++    if (!slot_ok(slot) || blob == nullptr || bytes < 1 || tokens.empty()) {
++        return failed(run_status::bad_request, "state adopt: no such slot, blob or prefix");
++    }
++    slot_rt & x = s_[size_t(slot)];
++    if (x.job.live) { // as truncate: a slot with a read in progress is not adoptable
++        return failed(run_status::bad_request,
++                      "state adopt: slot " + std::to_string(slot) + "'s read is in progress");
++    }
++    pace_leave(slot); // APF1: a request boundary: the slot is out of the writers
++    finish(x, "a state blob takes the slot");
++    int64_t    n = 0;
++    std::string e;
++    if (!pf_->state_adopt(*x.t, static_cast<const uint8_t *>(blob), bytes, tokens, n, e)) {
++        return failed(run_status::error, "state adopt: " + e);
++    }
++    // THE PLUMBING P1b LEFT OUT. The engine holds the blob's rows from here, so the slot says so in
++    // the words its own guard reads: !valid, keep = the blob's tokens. history(), truncate's !valid
++    // branch, SV1's state check and the prefill's held/held_tok all agree on that one view, so the
++    // next prefill arrives with n_reuse = n, passes, and begin() restores through the ordinary path
++    // (rewind keeps the KV just uploaded, load installs the checkpoint's GDN, restored sets N = n).
++    // keep is cleared by that request the way an extension's is, and the ledger owns the depth after.
++    x.valid = false;
++    x.keep.assign(tokens.begin(), tokens.begin() + size_t(n));
++    x.ended = false;
++    return run_status::ok;
++}
++
+ run_status engine::truncate(int32_t slot, int32_t n_keep) {
+     if (!slot_ok(slot) || n_keep < 0) {
+         return failed(run_status::bad_request, "truncate: slot " + std::to_string(slot));
+diff --git a/fn/runtime/runtime.h b/fn/runtime/runtime.h
+index c9b00f4..066d877 100644
+--- a/fn/runtime/runtime.h
++++ b/fn/runtime/runtime.h
+@@ -312,6 +312,12 @@ class engine {
+     // draft steps and catch-ups; every other slot's step runs alone. res[k] is slots[k]'s (step's outputs and status)
+     void step_joint(const int32_t * slots, int32_t n, joint_step_out * res);
+     run_status truncate(int32_t slot, int32_t n_keep);
++    // P1c (<internal-notes> §9c): adopt a state blob AND publish its depth as the tokens the slot
++    // holds (`!valid` + keep), which is the slot's own vocabulary for "resume me from here". P1b
++    // installed the state but published nothing, so the depth was unusable: every PC1 return was
++    // refused at prefill's `n_reuse > held` guard (w161-micro, run 20261120-124217). tokens: the rows
++    // the blob stands for, verified against the blob's key before the slot is touched.
++    run_status state_adopt(int32_t slot, const void * blob, int64_t bytes, const std::vector<int32_t> & tokens);
+     // TTTS1: the split's truncate agreement. in_place: the slot's state matches its ledger (the cut kept it; false:
+     // the next prefill restores a checkpoint or re-prefills). to_restore: an in-place slot restores at the next
+     // prefill instead (its other box could not keep it), holding the same tokens
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index bc3aef3..d03bdda 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -494,14 +494,25 @@ private:
+         if (pick == fnfl_pc.size()) {
+             return;
+         }
+-        std::string err;
++        std::string       err;
++        const llama_tokens & pfx = fnfl_pc[pick].tokens; // the tokens the blob's rows stand for
+         if (fnfl_state_adopt(engine, slot.id, fnfl_pc[pick].blob.data(), (int64_t) fnfl_pc[pick].blob.size(),
+-                              err) != FNFL_OK) {
++                              pfx.data(), (int64_t) pfx.size(), err) != FNFL_OK) {
+             SRV_INF("fnfl-pc (slot %d): adopting %zu tokens failed (%s); full prefill follows\n", slot.id,
+                     fnfl_pc[pick].tokens.size(), err.c_str());
+             return;
+         }
+         fnfl_pc[pick].t_last = ggml_time_us();
++        // P1c: the engine's side of an adopt is only half of it. Everything the launch computes from
++        // here - n_past, fnfl_truncate, prompt_keep_first, BG1's splice and SV1's state check - reads
++        // slot.prompt.tokens, so the server's view has to become the adopted prefix or it keeps
++        // arithmetic for the conversation the slot was serving when this task arrived (w161-micro,
++        // run 20261120-124217: the marker fired, then the prefill came in with the few tokens the two
++        // conversations shared and the engine refused it). The answers go with the prompt they answered
++        // (prompt_clear's pairing is the precedent): BG1 has nothing to splice here, exactly as before.
++        slot.prompt.tokens = server_tokens(pfx);
++        slot.answers.clear();
++        slot.tu_prefix     = (int32_t) pfx.size(); // computed at launch from the prompt this replaced
+         SRV_INF("fnfl-pc (slot %d): adopted %zu of %zu task tokens; the engine resumes from there\n", slot.id,
+                 fnfl_pc[pick].tokens.size(), task_tokens.size());
+     }
+-- 
+2.53.0
+

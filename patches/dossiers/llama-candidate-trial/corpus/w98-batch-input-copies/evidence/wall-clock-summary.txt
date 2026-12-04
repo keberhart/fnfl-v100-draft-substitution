@@ -1,0 +1,15 @@
+2026-11-04T18:00:16Z arm F probe: tok/pps=1 0.0 in 13549ms (traced wall - NOT a perf number)
+2026-11-04T18:01:01Z arm S probe: tok/pps=1 0.0 in 15634ms (traced wall - NOT a perf number)
+2026-11-04T18:01:31Z GUARD FINAL: prod http 200
+2026-11-04T18:09:44Z arm F probe: tok/pps=1 0.0 in 12907ms (traced wall - NOT a perf number)
+2026-11-04T18:10:29Z arm S probe: tok/pps=1 0.0 in 15615ms (traced wall - NOT a perf number)
+2026-11-04T18:11:00Z GUARD FINAL: prod http 200
+2026-11-04T18:25:57Z arm F probe: tok/pps=1 0.0 in 13350ms (traced wall - NOT a perf number)
+2026-11-04T18:26:42Z arm S probe: tok/pps=1 0.0 in 15390ms (traced wall - NOT a perf number)
+2026-11-04T18:27:13Z GUARD FINAL: prod http 200
+2026-11-04T18:38:35Z arm F probe: tok/pps=1 0.0 in 12943ms (traced wall - NOT a perf number)
+2026-11-04T18:39:20Z arm S probe: tok/pps=1 0.0 in 15207ms (traced wall - NOT a perf number)
+2026-11-04T18:39:47Z GUARD FINAL: prod http 200
+2026-11-04T18:43:38Z arm F probe: tok/pps=1 0.0 in 12895ms (traced wall - NOT a perf number)
+2026-11-04T18:44:24Z arm S probe: tok/pps=1 0.0 in 16023ms (traced wall - NOT a perf number)
+2026-11-04T18:44:55Z GUARD FINAL: prod http 200

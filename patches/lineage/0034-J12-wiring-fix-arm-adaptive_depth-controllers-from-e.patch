@@ -1,0 +1,206 @@
+From 403b579898b5a9ecbebe169e93a773266f334418 Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 12:14:17 +0000
+Subject: [PATCH 34/38] J12 wiring fix: arm adaptive_depth controllers from
+ engine_config (+ regression test)
+
+---
+ fn/runtime/adaptive_depth.h        |  22 ++++++
+ fn/runtime/adaptive_depth_test.cpp | 106 ++++++++++++++++++++++++++++-
+ fn/runtime/runtime.cpp             |  18 +++++
+ 3 files changed, 145 insertions(+), 1 deletion(-)
+
+diff --git a/fn/runtime/adaptive_depth.h b/fn/runtime/adaptive_depth.h
+index a0a32f8..6f467d2 100644
+--- a/fn/runtime/adaptive_depth.h
++++ b/fn/runtime/adaptive_depth.h
+@@ -187,4 +187,26 @@ struct adaptive_cascade {
+     }
+ };
+ 
++// J12 arming (take-1 defect fix, w226_adaptive_pair): the controllers read their policy from the engine
++// config (engine_config::adaptive_*), but the structs' own defaults are not the config: without this bind
++// --fnfl-adaptive-d 1 left every slot's controller unarmed - observe() early-returns, d_used stays zero and
++// depth_or() answers with the config depth verbatim (the w226 ON arms' all-zero request-line histograms:
++// what moved d there was llama's own warm-phase ramp, counted server-side, not the controller). Arming is
++// the whole wiring: copy the config's five adaptive values into the slot's two controllers (the gate
++// coupling rides the same window/cooldown knobs, as its header note says). Off-invariance is preserved by
++// construction: config off arms on = false, which is exactly today's inert shape - observe() still returns
++// 0 without touching state and depth_or / order_or still return the config values. The dynamic state (the
++// EMAs, reach, cooldown) is deliberately left alone: a rebind on a config change keeps the controllers'
++// lagging memory, matching the per-request rule at the telemetry line in runtime.cpp.
++inline void fnfl_arm_adaptive(adaptive_depth & d, adaptive_cascade & c, bool adaptive_d, int32_t window,
++                              int32_t cooldown, int32_t margin, bool cascade_adaptive) {
++    d.on       = adaptive_d;
++    d.window   = window;
++    d.cooldown = cooldown;
++    d.margin   = margin;
++    c.on       = cascade_adaptive;
++    c.window   = window;
++    c.cooldown = cooldown;
++}
++
+ } // namespace fn::runtime
+diff --git a/fn/runtime/adaptive_depth_test.cpp b/fn/runtime/adaptive_depth_test.cpp
+index b7b0b52..f7ec940 100644
+--- a/fn/runtime/adaptive_depth_test.cpp
++++ b/fn/runtime/adaptive_depth_test.cpp
+@@ -4,7 +4,10 @@
+ // generator to rebase the calibration; do not hand-tune the table. Coverage: (1) off == baseline exactly;
+ // (2) hold d3 on the real bands (census economics); (3) one probe to d4 then settle d3 on the max band;
+ // (4) drop d on the pathological stream; (5) cooldown respected, single-row changes only (no flapping);
+-// (6) cascade gate coupling hold/loosen/tighten, anchored on the config (no oscillation).
++// (6) cascade gate coupling hold/loosen/tighten, anchored on the config (no oscillation); (7) arming from
++// the engine config through fnfl_arm_adaptive - the runtime bind's own contract (the w226 take-1 defect:
++// the switches existed but nothing ever armed the controllers, so the ON arms ran inert with all-zero
++// request-line histograms).
+ 
+ #include "fn/runtime/adaptive_depth.h"
+ 
+@@ -171,6 +174,107 @@ int main() {
+         expect(middling.changes == 0, "gate: middling quality: zero changes");
+     }
+ 
++    // ---- 7. arming from the engine config (the take-1 wiring defect, w226_adaptive_pair) ----
++    // the runtime arms every slot's two controllers with fnfl_arm_adaptive at its two bind points (the
++    // engine's slot-init loop beside the cascade bind, and the per-step rebind beside the cascade rebind,
++    // fn/runtime/runtime.cpp). These tests call that same function (the real code path: the bind sites
++    // are runtime members and unit-inaccessible, so the arming itself lives in this header). bind_config
++    // mirrors engine_config's adaptive fields and defaults (fn/runtime/runtime.h) verbatim; it is config
++    // data, not wiring logic.
++    struct bind_config { // engine_config's adaptive section (the arg.cpp defaults)
++        bool     adaptive_d       = false;
++        int32_t  adaptive_window   = 64; // 8..512
++        int32_t  adaptive_cooldown = 64; // 4..512
++        int32_t  adaptive_margin   = 50; // 0..400 per-mille
++        bool     cascade_adaptive  = false;
++    };
++
++    // off config: arming is inert exactly like the pre-J12 switch and like the unarmed take-1 shape
++    {
++        const bind_config k; // all off: the prod launch shape (--fnfl-adaptive-d 0, --fnfl-cascade-adaptive 0)
++        adaptive_depth d;
++        adaptive_cascade c;
++        fnfl_arm_adaptive(d, c, k.adaptive_d, k.adaptive_window, k.adaptive_cooldown, k.adaptive_margin,
++                          k.cascade_adaptive);
++        expect(!d.on && !c.on, "arm off: both controllers armed off from config");
++        expect(d.window == 64 && d.cooldown == 64 && d.margin == 50, "arm off: the policy fields are still the config's");
++        expect(c.window == 64 && c.cooldown == 64, "arm off: the gate coupling shares the config's window/cooldown");
++        for (int32_t cfg = 1; cfg <= 4; ++cfg) {
++            for (int32_t i = 0; i < 32; ++i) {
++                expect(d.observe(cfg, cfg, 2, 14.15) == 0, "arm off: depth observe keeps its early return");
++                expect(d.depth_or(cfg) == cfg, "arm off: the config depth passes through verbatim");
++            }
++            expect(d.depth_or(cfg) == cfg && d.seen == 0 && d.changes == 0 && d.d_used[cfg] == 0,
++                   "arm off: the inert all-zero shape equals the unarmed take-1 one");
++        }
++        for (int32_t cfg = 2; cfg <= 4; ++cfg) {
++            for (int32_t i = 0; i < 32; ++i) {
++                expect(c.observe(cfg, i % 2 == 0, i % 4 != 0) == 0, "arm off: gate observe keeps its early return");
++                expect(c.order_or(cfg) == cfg, "arm off: the config gate order passes through verbatim");
++            }
++        }
++        expect(c.fires == 0 && c.changes == 0 && c.order == 0, "arm off: gate state untouched too");
++    }
++
++    // on config with non-default knobs: everything the switches carry must reach the controllers, and the
++    // observations must flow (the take-1 guard: with the defect this whole block observed nothing)
++    {
++        bind_config k;
++        k.adaptive_d = true; k.adaptive_window = 96; k.adaptive_cooldown = 32; k.adaptive_margin = 120;
++        k.cascade_adaptive = true;
++        adaptive_depth d;
++        adaptive_cascade c;
++        fnfl_arm_adaptive(d, c, k.adaptive_d, k.adaptive_window, k.adaptive_cooldown, k.adaptive_margin,
++                          k.cascade_adaptive);
++        expect(d.on && c.on, "arm on: both controllers armed on from config");
++        expect(d.window == 96 && d.cooldown == 32 && d.margin == 120,
++               "arm on: window/cooldown/margin are the config's, not the struct defaults");
++        expect(c.window == 96 && c.cooldown == 32, "arm on: the gate coupling shares the config's knobs");
++        rng r(777);
++        const int32_t steps = 240; // > window 96: the warmup clears on a real band that holds d3 unchanged
++        for (int32_t i = 0; i < steps; ++i) {
++            const int32_t d_eff = d.depth_or(config_d);
++            expect(d_eff >= 1 && d_eff <= 4, "arm on: the effective depth is always legal [1..4]");
++            d.observe(config_d, d_eff, chain_accept(k_profiles[1], d_eff, r), k_profiles[1].wall_ms);
++        }
++        expect(d.seen == steps, "arm on: the observations actually reach observe() (take-1 defect guard)");
++        expect(d.d_used[3] == steps && d.d_used[1] + d.d_used[2] + d.d_used[4] == 0,
++               "arm on: the request-line histogram is non-zero - the soak prod band holds d3");
++        expect(d.changes == 0 && d.depth_or(config_d) == 3,
++               "arm on: the census economics still hold the launch depth at the wide margin");
++        // the armed gate coupling rides the cascade too: the prod R2 stream loosens the config gate 3->2
++        // (700 steps: ~385 fired clears the gate warmup's 3 * window 96 = 288 fired samples)
++        rng g(11);
++        for (int32_t i = 0; i < 700; ++i) {
++            const bool fired = g.under(550);
++            const bool committed = fired && g.under(920);
++            c.observe(config_min_order, fired, committed);
++        }
++        expect(c.fires >= 3 * c.window, "arm on: the gate warmup was fed by real fired samples");
++        expect(c.order_or(config_min_order) == 2, "arm on: the armed gate coupling loosens the min-order 3->2");
++        expect(c.changes == 1, "arm on: loosens once, then holds (config-anchored, no oscillation)");
++        // the per-step rebind's contract: changed config values follow, the lagging memory survives (only
++        // the per-request counters are ever zeroed, at the telemetry line in runtime.cpp)
++        k.adaptive_window = 64; k.adaptive_margin = 60;
++        fnfl_arm_adaptive(d, c, k.adaptive_d, k.adaptive_window, k.adaptive_cooldown, k.adaptive_margin,
++                          k.cascade_adaptive);
++        expect(d.window == 64 && d.margin == 60, "rebind: the policy fields follow the changed config");
++        expect(d.seen == steps && d.ema_acc > 0 && d.reach[3] > 0 && d.depth_or(config_d) == 3,
++               "rebind: the lagging memory survives the rebind, the depth stays d3");
++        expect(d.observe(config_d, 3, 3, 14.15) == 0 && d.seen == steps + 1,
++               "rebind: the controller still observes after the rebind");
++        // flipping the switches off mid-flight re-arms inertness: the depth goes back to the config verbatim
++        k.adaptive_d = false; k.cascade_adaptive = false;
++        fnfl_arm_adaptive(d, c, k.adaptive_d, k.adaptive_window, k.adaptive_cooldown, k.adaptive_margin,
++                          k.cascade_adaptive);
++        expect(!d.on && !c.on, "rebind off: flipped switches re-arm the controllers off");
++        const int32_t seen_before = d.seen;
++        expect(d.observe(config_d, 3, 3, 14.15) == 0 && d.seen == seen_before,
++               "rebind off: observe early-returns again and touches no state");
++        expect(d.depth_or(config_d) == config_d && c.order_or(config_min_order) == config_min_order,
++               "rebind off: depth and gate pass the config values verbatim again");
++    }
++
+     printf("fnfl-adaptive-test: %d pass, %d fail\n", n_pass, n_fail);
+     return n_fail == 0 ? 0 : 1;
+ }
+diff --git a/fn/runtime/runtime.cpp b/fn/runtime/runtime.cpp
+index cb5ec38..a21852a 100644
+--- a/fn/runtime/runtime.cpp
++++ b/fn/runtime/runtime.cpp
+@@ -358,6 +358,13 @@ bool engine::init(std::unique_ptr<model::model> m, const engine_config & c, std:
+         x.casc_hit     = 0;
+         x.casc_sub     = 0; // J10-C
+         x.casc_sub_hit = 0;
++        // J12 (arming fix, the w226 take-1 defect): bind the slot's adaptive controllers to the engine
++        // config right here, the cascade bind's own place. Unarmed they are inert whatever the switches
++        // say (observe() early-returns on a false on, depth_or returns the config depth), so --fnfl-
++        // adaptive-d 1 without this line was --fnfl-adaptive-d 0 with extra words in the settings line.
++        // Off config arms exactly the pre-J12 shape (off-invariance by construction).
++        fnfl_arm_adaptive(x.adapt_d, x.adapt_c, c_.adaptive_d, c_.adaptive_window, c_.adaptive_cooldown,
++                          c_.adaptive_margin, c_.cascade_adaptive);
+     }
+     for (int32_t i = 0; i < n; ++i) {
+         o.slot = i;
+@@ -1133,6 +1140,17 @@ run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end
+     // substitute (mode 2, J10-C): no candidate is looked up here (its key needs the draft's own prefix): the step
+     // carries the slot's substitution hook, run once the draft filled the chain (cascade_subst).
+     slot_rt & x = s_[size_t(slot)];
++    // J12 (arming fix): re-arm the slot's controllers when the engine's adaptive config drifted since the
++    // last bind (the cascade rebind below is the precedent, same rule); the controllers' lagging memory
++    // survives the rebind, only the policy fields follow the config. Steady state: this compare fails and
++    // nothing happens (the init bind already armed them).
++    if (x.adapt_d.on != c_.adaptive_d || x.adapt_d.window != c_.adaptive_window ||
++        x.adapt_d.cooldown != c_.adaptive_cooldown || x.adapt_d.margin != c_.adaptive_margin ||
++        x.adapt_c.on != c_.cascade_adaptive || x.adapt_c.window != c_.adaptive_window ||
++        x.adapt_c.cooldown != c_.adaptive_cooldown) {
++        fnfl_arm_adaptive(x.adapt_d, x.adapt_c, c_.adaptive_d, c_.adaptive_window, c_.adaptive_cooldown,
++                          c_.adaptive_margin, c_.cascade_adaptive);
++    }
+     // J12: the depth this step runs with (adaptive off: c_.spec_d exactly, unchanged behaviour)
+     const int32_t spec_d = x.adapt_d.depth_or(c_.spec_d);
+     int32_t cascade_token = -1;
+-- 
+2.53.0
+

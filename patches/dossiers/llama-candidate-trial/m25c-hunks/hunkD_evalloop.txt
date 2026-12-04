@@ -1,0 +1,46 @@
+                        GGML_LOG_DEBUG("Setting stream no to %d for node %s\n", cuda_ctx->curr_stream_no, node->name);
+                    }
+                }
+
+                prev_i = i;
+
+                if (ggml_cuda_is_view_or_noop(node)) {
+                    continue;
+                }
+
+                if ((node->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
+                    continue;
+                }
+
+                if (!cuda_ctx->precomputed.empty() && cuda_ctx->precomputed.count(node)) {
+                    continue; // computed by an earlier combined launch
+                }
+                if (ggml_cuda_gdn_state_gather_deferred(cuda_ctx, cgraph, i)) {
+                    continue;
+                }
+
+                cuda_ctx->eval_graph = cgraph;
+                cuda_ctx->eval_i     = i;
+                int nodes_to_skip = ggml_cuda_try_fuse(cuda_ctx, cgraph, i);
+                census.record(node, nodes_to_skip);
+                for (int k = i; k <= i + nodes_to_skip; ++k) {
+                    // outputs written by this node or fused group: drop a cached quantization of them, except the one the
+                    //     group just produced (its output is the last node)
+                    cuda_ctx->q8_1_cache_invalidate_range(cgraph->nodes[k]->data, ggml_nbytes(cgraph->nodes[k]), cgraph->nodes[i + nodes_to_skip]);
+                }
+
+                if (nodes_to_skip != 0) {
+#ifdef GGML_CUDA_DEBUG
+                    const int last_fused = i + nodes_to_skip;
+                    GGML_LOG_INFO("nodes_fused: %d, first: %s (%s), last: %s (%s)\n",
+                            nodes_to_skip + 1, ggml_op_name(node->op), node->name,
+                            ggml_op_name(cgraph->nodes[last_fused]->op), cgraph->nodes[last_fused]->name);
+#endif
+                    i += nodes_to_skip;
+                    continue;
+                }
+#ifndef NDEBUG
+                // On integrated GPUs (APUs, e.g. RDNA3.5) the scheduler may place a
+                // node's output on the host-visible buffer, which the compute path
+                // handles. Allow that here, mirroring the src-tensor check below.
+                assert(node->buffer->buft == ggml_backend_cuda_buffer_type(cuda_ctx->device) ||

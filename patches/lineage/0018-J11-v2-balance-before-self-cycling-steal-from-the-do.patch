@@ -1,0 +1,68 @@
+From 1ebba931649fe5f5bd2687f0ad3ede365c5038a3 Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 12:17:51 +0000
+Subject: [PATCH 18/38] J11 v2: balance before self-cycling (steal from the
+ dominant owner until counts are even) - a stormer must never end owning only
+ its end rung
+
+---
+ fn/runtime/prefill.cpp | 29 +++++++++++++++++++++++++----
+ 1 file changed, 25 insertions(+), 4 deletions(-)
+
+diff --git a/fn/runtime/prefill.cpp b/fn/runtime/prefill.cpp
+index cdc94ce..b8f324c 100644
+--- a/fn/runtime/prefill.cpp
++++ b/fn/runtime/prefill.cpp
+@@ -76,7 +76,7 @@ int32_t checkpoint_book::slot_for(int64_t pos, int32_t owner) const {
+     // another slot's; two slots then settle at their own latest 4 (a 170k continuation still finds
+     // the checkpoint <= n_reuse within the last 8,192-token rungs). Single-slot behavior is
+     // unchanged: with one owner, "own oldest" IS the global oldest.
+-    int32_t empty = -1, own_old = -1, any_old = -1;
++    int32_t empty = -1, own_old = -1, any_old = -1, own_cnt = 0, max_other = 0;
+     for (int32_t i = 0; i < pf_max_checkpoints; ++i) {
+         if (e_[i].pos == pos && e_[i].owner == owner) {
+             return i;
+@@ -85,8 +85,23 @@ int32_t checkpoint_book::slot_for(int64_t pos, int32_t owner) const {
+             empty = i;
+         }
+         if (e_[i].pos >= 0) {
+-            if (e_[i].owner == owner && (own_old < 0 || e_[i].age < e_[own_old].age)) {
+-                own_old = i;
++            if (e_[i].owner == owner) {
++                ++own_cnt;
++                if (own_old < 0 || e_[i].age < e_[own_old].age) {
++                    own_old = i;
++                }
++            } else if (e_[i].pos >= 0) {
++                if (e_[i].owner >= 0) {
++                    int32_t c = 1; // count this owner's entries once per scan start (cheap: n=8)
++                    for (int32_t j = i + 1; j < pf_max_checkpoints; ++j) {
++                        if (e_[j].pos >= 0 && e_[j].owner == e_[i].owner) {
++                            ++c;
++                        }
++                    }
++                    if (c > max_other) {
++                        max_other = c;
++                    }
++                }
+             }
+             if (any_old < 0 || e_[i].age < e_[any_old].age) {
+                 any_old = i;
+@@ -96,7 +111,13 @@ int32_t checkpoint_book::slot_for(int64_t pos, int32_t owner) const {
+     if (empty >= 0) {
+         return empty;
+     }
+-    return own_old >= 0 ? own_old : any_old;
++    // Balance first (v2): steal from the dominant owner until no owner strictly outnumbers me -
++    // otherwise a storm that steals a single entry self-cycles on it and ends owning only its end
++    // rung, leaving latest(<=n_reuse) = -1 for the slot that most recently read (the A2 case).
++    if (own_old >= 0 && own_cnt >= max_other) {
++        return own_old;
++    }
++    return any_old;
+ }
+ 
+ void checkpoint_book::record(int32_t slot, int64_t pos, uint64_t key, int32_t owner) {
+-- 
+2.53.0
+
