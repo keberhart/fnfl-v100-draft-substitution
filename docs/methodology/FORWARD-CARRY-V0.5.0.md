@@ -133,9 +133,15 @@ measurement.
    the `+9.98 / +4.84` and `12.26%` rows in `docs/methodology/UPSTREAM-PR-DRAFT.md`, which compare ungated chain
    drafting against a fixed 3-of-1 draft gate; the document labels them as such.
 
-2, 3 and 4 are done, but the carried branch still stays **local and unpublished** for one more reason: the resume
-difference above is unresolved. Publishing a carried branch whose big-context resume behaves differently from
-the prod build - without saying so in the branch itself - would be the kind of claim this document exists to
-avoid. The operator's call is whether to settle the resume question first or publish it labelled as open. A pull request today
-therefore targets the v0.4.0 lineage semantics, and `docs/methodology/UPSTREAM-PR-DRAFT.md` says so out
-loud rather than hiding it.
+2, 3 and 4 are done, and the carried branch is now **published, with the resume difference named inside it**:
+`fnfl/draft-substitution-chain-on-v0.5.0` (head `bc113d6`, base upstream tag `v0.5.0` = `765d857`; 3 commits -
+the carry, the open-questions doc plus the two run records, and the machine-authorship disclosure). The unresolved
+resume difference is stated in `docs/methodology/CARRY-V0.5.0-OPEN-QUESTIONS.md` on that branch, in the branch's own
+commit messages, and in its `NOTICE`: this branch publishes **no** resume improvement, because the prod build
+resumed a 57,271-token return from rung 49152 while this build reported 15 shallow resumes (rungs 99 / 104 / 157,
+1 new token each) and no large resumed prefill at all - and the leg timers (2,517 s vs 188 ms) are therefore
+different kinds of work, not a 13x result. Publishing it labelled, rather than holding it until the mechanism is
+explained, was the operator's call.
+
+A pull request against upstream can now take either base: the v0.4.0-line lineage, or this carried branch against
+`v0.5.0`. `docs/methodology/UPSTREAM-PR-DRAFT.md` says so out loud rather than hiding it.
