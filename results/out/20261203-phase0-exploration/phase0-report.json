@@ -1,0 +1,161 @@
+{
+  "project": "fnfl-speculative",
+  "phase": 0,
+  "date": "2026-12-03",
+  "mode": "research-only; nothing built, no GPU jobs, :<prod-port> untouched; no git checkout performed (refs read via git show/git grep with rev)",
+  "part_A_literature": {
+    "DFly2": {
+      "file": "<internal-notes>/docs/2611.34776v1.txt",
+      "title": "DFly2: Turbocharging Long-Context Speculative Decoding by Sharing the Target's Sparsity",
+      "venue_date": "arXiv:2611.34776v1 [cs.CL], 25 Nov 2026, Tencent Inc. (AngelSpec); code github.com/Tencent/AngelSpec",
+      "mechanism": "On natively sparse targets (DeepSeek-V4-class, GLM-5.3-Flash, Hy4 flash) the target's own indexer already selects KV positions per query. DFly2's drafter (3 MoE layers, 128 routed experts, 0.4-1.1B active) keeps NO context cache of its own and runs NO selection pass: KV sharing (draft layer i reads the KV its paired target layer cached) + Index sharing (it reads at that layer's indexer's top-k selection, taken one step before the anchor, plus the near window: 646 fixed positions/step on DS-V4.1-Flash, independent of context length). Draft weights init from the paired target layers; the target's last-layer hidden state is fused with the anchor embedding via a zero-init gate; an intra-block correction adds ~2.8% accepted length. Trained drafter only (3 epochs, 7.42B-token DFly-SFT, Muon, LK loss, D-PACE weights).",
+      "key_results": {
+        "accepted_length_tau": "general 4.12/3.88 (DS-V4.1-Flash, T0/T1) vs DSpark 3.81/3.51, DFlash 3.65/3.28; +3.9%-10.5% general, +10.0%-31.5% long-context/agentic (Tables 6-7)",
+        "speedup_vs_target": "general decode 3.14x/2.97x e2e avg (Table 8); long-context+agentic decode 2.45-3.41x, e2e 1.22-2.51x while self-caching DFlash variants fall to e2e 0.63-0.90x (Table 9)",
+        "concurrency": "at matched per-user speed: +28% throughput short text, +62%/+81% at 64K CodeSpan/SWE (Figure 7)",
+        "ablations": "removing index sharing costs most (tau 3.57->3.14 gen, 3.62->2.76 long); removing own-cache->shared costs only ~1-3% tau but removes prefill/concurrency costs"
+      },
+      "hardware_engine_assumptions": "NVIDIA H20 GPUs, vLLM, tp8 deployments, disaggregated prefill/decode (1P1D..8P1D), contexts to 128K, drafter trained on 989,861 conversations.",
+      "transfer_to_fnfl_v100": {
+        "already_present": "Target IS natively sparse (12 QSA layers, indexer scores blocks of 4 cells, top-512 blocks = max 2,051 cells/query - docs/fnfl/engine.md:29-31 at leakhunt-borrow docs). FNFL's sparse draft attention already reads 'the 512 blocks the target's indexer selected' (engine.md:86) - a one-layer, shipped form of Index sharing. Target's last hidden state already conditions the MTP draft (engine.md:37). Step time is depth-insensitive because QSA reads <=2051 cells (engine.md:109) - DFly2's thesis is already half-operational here.",
+        "does_not_transfer_without_work": "KV sharing: FNFL's draft keeps its own F16 KV (1 KB/token/card, engine.md:135) plus a 0.2 ms/step catch-up; porting means draft-kernel surgery across the tensor-split two-card layout (engine.md:63-75) with format mismatch (draft F16 vs target q8 KV). The 3-layer target-initialized trained MoE drafter is out of reach (no training rig; engine refuses off-shape files, engine.md:18). DFly2 numbers are H20/tp8; V100 sm_70 lacks cp.async/TMA/BF16 (engine.md:54).",
+        "verdict": "research-only for the drafter architecture; its harvestable ideas (index sharing, fixed-budget reads, hidden injection) are already in the fork. Phase-2 prototype only: draft reads target KV latents instead of its own KV."
+      }
+    },
+    "DMTP": {
+      "file": "<internal-notes>/docs/2611.37561v1.txt",
+      "title": "DMTP: A Better First Token for Block Drafting via MTP",
+      "venue_date": "arXiv:2611.37561v1 [cs.AI], 27 Nov 2026 (doc header 2026-11-30), Alibaba Token Hub + ZJU/HUST/USTC; SGLang implementation, released checkpoints (Appendix B.2 residual adapters)",
+      "mechanism": "Block drafters (DFlash, K=7 candidates) lose the whole block when the FIRST candidate is rejected. DMTP runs the target's native MTP layer once (m=1) to sample the block's first token T1, injects its hidden state hmtp into DFlash via a zero-init residual on T1's embedding, and shifts the remaining block one step forward. Only the first MTP step is trained/used; each extra sequential MTP step costs ~0.50-0.56 ms with diminishing gains (Appendix A.2). Cost per round: +0.403 ms Code / +0.550 ms SWE on a ~9 ms round (TP4, batch 8, CUDA Graphs).",
+      "key_results": {
+        "accepted_length": "up to +35.64% over DFlash2 long-context; per-verify Code B32 3.7948 vs 3.1979, Agent B32 4.7088 vs 4.2493 (Table 8); +5.78-21.55% in Table 1(b) original-OPB block",
+        "first_token_T1_acceptance": "+5.43-12.46 pp (Table 6, K=7) and +5.79-16.59 pp on public benchmarks (Alpaca 66.86->83.45, GSM8K 79.74->93.83) (Table 9)",
+        "throughput": "+11.0% to +23.75% over DFlash across batch limits B2-B32, TP4, temp 1.0 (Table 8)",
+        "also": "joint fine-tuning reaches accepted length 4.4745 (+3.63%); sparse rejection sampling keeps only top-k draft logits (Appendix A.3); Native MTP baseline is 4/1/5 cost-matched"
+      },
+      "hardware_engine_assumptions": "SGLang + CUDA Graphs, 4-GPU TP4 serving, batch 8-32, targets Qwen3.6-27B, Qwen3.6-35B-A3B, Qwen3.8-Next(120B).",
+      "transfer_to_fnfl_v100": {
+        "already_present": "Production draft IS DMTP's 'Native MTP' baseline: chained MTP head, d=1..4 serial steps, hidden-state carry, exact rejection sampling with retained q (docs/fnfl/engine.md:84-93; ggml/src/ggml-draft-pick.h mode 1). DMTP's named 'T1 full-vocab LM-head' overhead is already avoided: the fork drafts from a 65,536-ID subset with a sharded draft head copy (32,768/card, fn/model/draft.h:50-51) - the fork independently built DMTP's draft-LM-head-shortlisting mitigation. Temp-1.0/top-k serving matches the paper's stochastic regime (~/config/llama-launch/flash-iq3.json).",
+        "does_not_transfer_without_work": "The parallel block drafter (DFlash side) does not exist in FNFL - the draft is sequential by construction (fn/model/draft.h draft_step chain). A DFlash kernel for sm_70 plus a trained drafter for the Flash-Next shape are new work; released DMTP checkpoints are for Qwen3.6/3.8-Next-120B shapes the engine refuses (engine.md:18).",
+        "transferable_ideas_cheap": "(1) per-position acceptance decay (T1 vs later slots) measurable today via Prometheus llamacpp:spec_decode_num_accepted_tokens_per_pos_total (tools/server/server-task.cpp:1649-1654); (2) adaptive draft depth (paper Sec 8) maps onto a --fnfl-spec-d dynamic patch - the per-step device descriptor already carries depth ('one graph serves every depth', engine.md:100); (3) accepted-length/throughput economics are the yardstick for any future block drafter.",
+        "verdict": "mechanism (block drafter) not portable short-term; its economics (first-token dominance, adaptive depth, draft-head shortlisting) apply directly to tuning what the box already runs."
+      }
+    },
+    "llama_cpp_tuning_chatlog": {
+      "file": "<internal-notes>/docs/Llama.cpp Speculative Decoding Tuning.txt",
+      "title": "Gemini chat export on llama.cpp speculative tuning",
+      "venue_date": "export printed 12/1/26 02:56 UTC (gemini session 8c3d93f3157f54f0)",
+      "mechanism": "Overview of mainline llama.cpp spec modes (draft model, draft-mtp, draft-dflash2, draft-dspark, draft-lilicorr, ngram-*) and tuning levers: draft quant Q8_0/f16 then step down; --spec-draft-p-min early-stop sweep; draft depth 2->4 increments; keep draft KV precision high until VRAM pressure; SPEED-Bench.",
+      "key_results": "No measured numbers of its own (chat log); core rule: keep a quant/draft only if wall-clock tokens/s improves on the actual workload.",
+      "hardware_engine_assumptions": "Mainline llama.cpp server (common/speculative.cpp path).",
+      "transfer_to_fnfl_v100": "The knobs do NOT apply: this fork REMOVED the mainline implementation (ggml/src/ggml-draft-pick.h header: 'the old engine's common/speculative.cpp draft(), removed in FL2'; no speculative.cpp tracked in leakhunt-borrow's common/ tree; sole consumer of params.speculative in the whole leakhunt-borrow tree is tools/server/server-context.cpp:665 mapping -md to the MTP draft GGUF). METHODOLOGY transfers (wall-clock judgement, small depth increments, per-position acceptance monitoring); the depth-increment advice is already borne out by the box's own w201 measurement (see part_C notes)."
+    }
+  },
+  "part_B_engine_inventory": {
+    "baseline_per_operator_correction": {
+      "canonical_baseline": "branch leakhunt-borrow (single gitea repo operator/v100-fnfl.git, several clones/worktrees on different branches). Prod binary md5 6cd623243a94bbb1ccf273d625a51da6 VERIFIED at ~/workspace/llms/forks/fnfl-routeb/build-leakhunt/bin/llama-server; built from 8d20584 ('leakhunt 2/2'); branch tip is 67c0268 (one agents-docs commit later - engine code identical).",
+      "no_checkout_rule": "no git checkout run in any clone; all other branches read via git show <ref>:<path> / git grep <pattern> <ref> from fnfl-v100.",
+      "other_branches": "lab 71dc2ff (25 commits behind prod, research-line); prod/iq3e-lineage 4a21df7 (fnfl-v100's current checkout, DO NOT disturb); cascade-t5b tip 28ea287 (see cascade section); ckpt-book-j11 (fnfl-ppl worktree @ cbd850c; J11 binary was prod 2026-11-26 12:50Z per <internal-notes>/STATUS.md head, since superseded by leakhunt-borrow)."
+    },
+    "live_prod_reference": {
+      "launch": "~/config/llama-launch/flash-iq3.json: build-leakhunt, model Qwen3.8-Flash-Next-GSQ-RCO-Q8PLE, -np 2 -c 376832, -md models/flash-next/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf, --fnfl-draft-subset models/draft-vocab-qwen3.8-flash-next.txt, --fnfl-spec-d 3, --fnfl-draft-attention sparse, temp 1.0 top-k 20 top-p 0.95 min-p 0.0, --metrics -lv 4",
+      "history": "spec-d 3 promoted by w202 2026-11-26 07:25Z; -np 2 pool widened to -c 393216 by w208 (fnfl-repetition STATUS head; current json says 376832); VRAM 31,760/32,768 MiB per card under an operator override bar 32,100 (STATUS head) - the ~1 GiB/card headroom is real.",
+      "engine_instrument": "per-request 'FNFL request:' line prints unconditionally with acceptance, step/draft/verify/catch-up medians, depth, EOG cuts (runtime.cpp:588 area, fnfl-repetition STATUS §6 T4 note); --fnfl-check-state is a consistency check that FAILS the request on mismatch (arg.cpp:4408-4411 @leakhunt-borrow)."
+    },
+    "upstream_spec_present_but_inert_at_leakhunt_borrow": {
+      "cli_parsed": "common/arg.cpp @leakhunt-borrow registers the full mainline set: --spec-draft-hf/-hfd (3924), draft threads/cpu/prio family (3931-4032), --spec-draft-type-k/v (4039/4052), --spec-draft-override-tensor (4065), --spec-draft-cpu-moe (4071/4078), --spec-draft-n-max/n-min (4089/4099), --spec-synth-len/rates (4106/4119), --spec-draft-p-split/p-min (4139/4146), --spec-draft-backend-sampling (4153), --spec-draft-device/-devd (4162), --spec-draft-ubatch (4170), --spec-draft-ngl/-ngld (4182), --spec-draft-model/-md (4464), --spec-type <all names> (4472), ngram-mod/simple/map-k/map-k4v options (4482-4595), deprecated --spec-ngram-size-n/m/min-hits (4624-4638), --spec-default (4995).",
+      "no_implementation": "git ls-tree leakhunt-borrow common/ shows NO speculative.cpp/.h; git grep of params.speculative across common/tools/fn/src at leakhunt-borrow yields exactly one consumer: tools/server/server-context.cpp:665 lp.draft_path = params_base.speculative.draft.mparams.path. ggml/src/ggml-draft-pick.h:9-10 states common/speculative.cpp draft() was removed in FL2 and replaced by GGML_OP_DRAFT_PICK. models/draft-vocab-qwen3.8-flash-next.txt is repurposed as the --fnfl-draft-subset file.",
+      "conclusion": "In prod (leakhunt-borrow) the ONLY live mainline spec option is -md (which loads the MTP draft GGUF into the FNFL engine). --spec-type/ngram/synth knobs are dead plumbing."
+    },
+    "fnfl_native_spec_stack_at_leakhunt_borrow": {
+      "config_cli": "--fnfl-draft-subset FNAME (arg.cpp:4202), --fnfl-spec-d 1..4 default 2 (arg.cpp:4387-4391), --fnfl-draft-attention dense|sparse (arg.cpp:4431-4436); fn/fnfl.h:32,37,40.",
+      "load": "fn/fnfl.h:103 draft_path 'the MTP draft GGUF (required: speculation is the served path)'; fn/loader/loader.h load_params.draft_path; loader.cpp:553-555 draft_expert_tensor (ME7 draft routed experts Q8_0/Q2_0).",
+      "draft": "fn/model/draft.{h,cpp}: DR1-Stage-C MTP draft block = layer 48 incl blk.48.indexer; draft KV F16 1 head; draft head copy = 65,536-ID subset, 32,768 rows/card in Q5_K default with head_q8 (TTTS2)/head_q6 (IQ3E) variants (draft.h:44-46,51; fn/kernels/head/head.h:66); SP1 sampled variant (retains q rows); SP2 sparse variant reusing the target QSA indexer's 512-block selection; FMU2/FMS2 joint draft steps via GGML_OP_DRAFT_PICK (ggml/src/ggml-draft-pick.h: device argmax + exact rejection-sampling chain).",
+      "verify_accept": "target verifies d+1 rows once; T0 accept = target argmatch; T>0 exact speculative sampling min(1,p/q) + residual draw; GDN versions make commit copy-free (docs/fnfl/engine.md:87-97); CUDA graphs: 'one graph serves every depth' via per-step device descriptor (engine.md:100-101); measured step at 130K: draft 4x1.74 ms, verify 14.2 ms, catch-up 0.2 ms => 3.13 tok/step 194.8 t/s (engine.md:102-109).",
+      "runtime_files": "fn/runtime/spec_cmds.cpp (3157 lines, 'SP1: real sampled speculation on both cards'), draft_cmds.cpp (858), target_cmds.{h,cpp}, runtime.cpp (the ledger loop: step_propose proposes d = min(d_max, budget-1) argmax tokens, t.verify(s.d,...) with NO confidence gate - fnfl-repetition STATUS §6 T5b description, runtime.cpp:149 area).",
+      "server_metrics": "tools/server/server-common.h:263-267,383-386 (n_draft_tokens/accepted/verif_steps, n_accepted_per_pos); server-task.cpp:1598-1654 Prometheus llamacpp:spec_decode_* incl per-position labeled counter; server-context.cpp:663-688 maps -md + fnfl.* into fnfl_load_params.",
+      "engine_shape_facts": "per-layer TENSOR split across both cards (not layer split; engine.md:63-73); QSA indexer runs on one card alternating by layer and sends its block selection to the other card (engine.md:68-69) - index-selection plumbing already crosses cards; memory ~10 KB/token/card (q8 KV ~6 KB + draft KV F16 1 KB + ...; engine.md:133-135); CUDA arch hardcoded 70; engine refuses off-shape files (engine.md:18)."
+    },
+    "mtp_support_summary": "MTP is not a llama.cpp graph in this fork - it IS the served decode path: MTP draft GGUF is a required load input, verified by the target each step. 'mtp' greps hit fn/loader, fn/model/draft, ggml-draft-pick, server-context (draft_path), docs. Mainline graph_mtp/nextn tensor claims exist only on the main/mainhead side (fnfl-vs project: src/models/qwen4exp.cpp:314-331 graph_mtp at mainhead; the E5 loader fix fbb4a9db1 for blk.48.nextn.shared_head_head.weight).",
+    "cascade_t5b_full_inventory": {
+      "branch": "cascade-t5b tip 28ea287 = merge-base 09e18b8 (which IS in leakhunt-borrow) + 2 commits; NOT in prod lineage (git merge-base --is-ancestor 9833570 leakhunt-borrow = false).",
+      "commits": "9833570 'J10-T5b: cascade lookup draft after the MTP chain (--fnfl-cascade-ngram, default off)' 2026-11-26 09:01Z, 6 files +274/-11 (common/arg.cpp +23, common/common.h +2, fn/glue/fnfl_glue.cpp +2, fn/runtime/cascade_ngram.h +137 NEW, fn/runtime/runtime.cpp +101, fn/runtime/runtime.h +20); 28ea287 09:09Z +6 lines (fn/fnfl.h cascade fields + tools/server/server-context.cpp copy line - the glue reads fnfl_config, not common_params_fnfl).",
+      "knobs": "--fnfl-cascade-ngram 0..4 default 0 (arg.cpp:4362-4372 @cascade-t5b); --fnfl-cascade-cap 1000..1000000 default 150000 entries per order (4376-4382); plumbing common/common.h:447-448 -> fn/glue/fnfl_glue.cpp:416-417 -> fn/fnfl.h:40-41 -> engine_config (runtime.h:126-128) -> per-slot cascade_lookup (runtime.cpp:341-344).",
+      "mechanism": "Bounded HOST n-gram table per slot over the slot's own sequence (prompt + committed tokens): orders 1-4, cap entries/order, argmax entry with a lead count (+1 seen / -1 displaced, keys of order 1-2 need lead>=2, order 3+ need >=1), FNV-style 64-bit key mix copied from the PLE gather (collision = at most one wasted verify row, never a wrong token), EOG-id transitions excluded, built incrementally by engine::cascade_sync from the slot ledger (windowed, runtime.cpp:525+), lookup over the last k=min(order, ledger) tokens picking the LONGEST key with an entry (cascade_ngram.h observe/lookup, fully read). Hook: engine::step computes cascade_token (runtime.cpp:1042-1056); step_propose appends it after the MTP chain only while a row is free, widening s.d up to min(max_spec_d, budget-1) (runtime.cpp:165-170, s.cascade=true); verify accepts it on the target's own verdict; the cascade row is the LAST draft - accepted only if every MTP draft was accepted (runtime.cpp:1120-1121).",
+      "telemetry": "settings-line 'cascade lookup on/off (J10-T5b: order N, cap C a order)' (runtime.cpp:464-472); per-request 'FNFL cascade: order; spec_d; widened steps X of Y speculative; cascade tokens accepted; entries; KB' (580-589); step-line ' cascade' marker (1151). Standalone unit: <internal-notes>/tools/cascade/cascade_unit.cpp (compiled binary present; 'all checks pass' per commit msg).",
+      "cost": "host memory only (150k x 4 orders x (16B entry + node overhead) ~ tens of MB; but the box already holds 50.66 GiB mlock - fnfl-repetition STATUS T3); host CPU per step (lookup+observe; precedent ple_host.cpp:385 PLE gather fits the ~11 ms step); ZERO extra VRAM.",
+      "completeness": "complete as a feature: full plumbing at every layer, default-off == prod behaviour exactly, unit-tested, telemetry, green build (build-cascade1, binary pins in ~/logs/build/20261126-cascade1.log; engine stamp heads/cascade-t5b@28ea287; flag proven via --help; fnfl-ppl clone has the build-cascade1/ dir).",
+      "MEASURED_VERDICT_w203": "Already run and NEGATIVE as built. Window w203_cascade_flag_pair 2026-11-26 09:23Z (13/13 stems paired, prod-down 366 s): OFF won 10/13 (median OFF advantage 5.18%); ON won only the three highest-acceptance stems (+2.0..+4.4%) and pushed 4/27 deep requests over the 2.925 accepted/step saturation bar vs 0/27 OFF. Mechanism tallies: widening fired on 75.1% of speculative steps but cascade rows HIT only 15.0% => +0.113 cascade tokens/step vs break-even ~0.25 at measured marginal price +0.959 ms/step (4->5 verify rows). Structural cause: 'the cascade slot is only ever verified after the FULL MTP chain was accepted - reachability, not prediction, is the binding constraint'. off==today proven live (OFF arm reproduced w201 D3 numbers exactly). Run dirs <internal-notes>/out/20261126-092032/092300-w203_cascade_flag_pair, ~/logs/task-RESULTS/w203.md.",
+      "current_status": "J10 PARKED by lab decision 2026-11-26 (fnfl-repetition STATUS §7.3): 'T5b measured negative as built; re-open only if the draft's token selection itself improves - the substitution variant (cascade REPLACES the last MTP draft, zero row cost, forfeits MTP's slot) is NOT dispatched. Evidence stays: branch cascade-t5b, flag default-off.'",
+      "prior_findings_check": "<internal-notes> STATUS/README: no cascade/ngram content (grep: only E1-E3 mainline-inventory rows - graph_mtp at mainhead, MoE cache, -kvo). The cascade lineage lives in <internal-notes>/STATUS.md §6 (J10: T1 replacement-ngram NEGATIVE 0/20 samples, mean 1.523 vs MTP 2.616 accepted; T1b cascade replay clears break-even 18/20; T4/w201 priced verify row C=+1.794 ms mean, d3 optimum - already prod, d4 net worse; T5a replay q_after3 2.311 vs break-even 0.458 at prod d3 depth)."
+    },
+    "draft_head_work_provenance": "e1caf9c 'draft head: Q6_K output.weight variant (IQ3E line)' + 9465829 dp-test Q6_K/Q8_0 head cases + VPROBE 0661cee: fnfl-vs/iq3e-drafthead (3a34078) is fully contained in leakhunt-borrow (merge-base = drafthead tip) -> Q6_K draft-head variant and PC1 state-blob code are ALREADY in the prod lineage. lab is BEHIND drafthead (drafthead = lab + 11 commits)."
+  },
+  "part_C_candidate_experiments_ranked": [
+    {
+      "rank": 1,
+      "name": "per-position acceptance census + draft token-selection diagnostics at prod d3 (measurement prerequisite for everything else)",
+      "what": "Windowed harvest of the existing telemetry: llamacpp:spec_decode_num_accepted_tokens_per_pos_total + the per-request 'FNFL request:' line, across workload bands (short/mid/deep/xdeep as in out/20261126-prod-tg-baseline). Where does the d3 chain die - T1 miss, mid-chain miss, or saturation? Feeds the J10 reopening criterion ('draft token selection improves') and the DMTP first-token economics.",
+      "fork_support": "100% shipped at leakhunt-borrow: server-task.cpp:1649-1654 per-pos counter, server-common.h n_accepted_per_pos, request line with acceptance unconditionally; ~/bin/check_accept_rate parses 'acc rate/pos' lines; swift-build/tools/behaviour/{tokcal.py,tokstat.py} measure a served model.",
+      "cost": "zero VRAM, zero code; harvest only.",
+      "risk": "none; windowed A/B convention trivially satisfied.",
+      "note": "the plain spec-d sweep is already MEASURED and done: w201 priced C=1.794 ms/row, d3 optimum (D2->D3 +5.04% mean), d4 net worse; d3 is prod (w202). Do not re-run the sweep; extend the census."
+    },
+    {
+      "rank": 2,
+      "name": "cascade-t5b RESUME ONLY AS A FIXED-REACHABILITY VARIANT",
+      "what": "The flag-on resume as built is closed negative (w203) and parked by lab decision. The reopen path the ruling names is better draft token SELECTION; w203 names the structural fix targets: (a) reachability - the cascade row is verified only after the FULL MTP chain was accepted (runtime.cpp:1120-1121), so its 15% hit rate is chain-completion-limited, not prediction-limited: variants that verify the lookup candidate WITHOUT requiring full-chain acceptance (reorder/partial-chain gate), or (b) the substitution variant (cascade replaces the last MTP draft, zero row cost - explicitly NOT dispatched, operator call), or (c) feed the cascade table the target's accepted-token stream only after chain failures so its argmax leads track post-rejection contexts. Any resume = rebase onto leakhunt-borrow (merge-base 09e18b8 is already IN prod lineage, so the 2-commit cascade delta applies cleanly), rebuild, then a w203-clone paired window.",
+      "fork_support": "code complete on cascade-t5b (see part_B inventory); zero VRAM; w203 harness w203_cascade_flag_pair.sh + runbg/orch2 dispatch machinery proven.",
+      "cost": "rebuild (~25 s incremental per cascade1 build log) + one paired window (~700 s prod-down budget proven); host table only.",
+      "risk": "medium: re-opening a PARKED experiment needs operator go; saturation bar 2.925 watch; attractor free-draft risk (§4.5 detector at depth-relative bar); mlock host-memory pressure."
+    },
+    {
+      "rank": 3,
+      "name": "draft-subset coverage audit (65,536-ID head vs actual accepted streams)",
+      "what": "How often does the target's argmax / accepted token fall OUTSIDE the fixed subset, and how often is a replaced-by-residual draft the thing a lookup would have hit? Directly attacks the 'draft token selection itself' reopening criterion (rank 2) and the DMTP T1-dominance lever. Offline diff of served token streams (prod_tg_track.py era-mining already parses request lines) against models/draft-vocab-qwen3.8-flash-next.txt; optional subset regeneration from real traffic (engine already has the pack_draft_head round-trip + dp-test Q6_K/Q8_0 head cases at 9465829, in prod lineage).",
+      "fork_support": "subset is a plain load-time file (--fnfl-draft-subset arg.cpp:4202; draft.cpp reads/validates 65,536 IDs; head.h:66-67); no engine change to MEASURE.",
+      "cost": "zero VRAM, zero prod contact (tokenize-level CPU probes: w203-era out/ probes used :<prod-port>/tokenize CPU calls without go).",
+      "risk": "low; regeneration window would need operator go for the subset-file swap."
+    },
+    {
+      "rank": 4,
+      "name": "dense-vs-sparse draft-attention A/B at prod depth (SP2 disposition data)",
+      "what": "prod runs sparse draft attention (reads the indexer's 512 blocks; arg.cpp:4431, engine.md:86). Paired window dense vs sparse at d3 across depth bands: quantify what DFly2-style index sharing is worth HERE, and whether sparse ever costs acceptance at long context (DFly2's ablation says index sharing is the big acceptance lever - test our own number before ever building more sharing). The arg help itself says the switch 'expires at SP2's disposition' - a decision hook exists.",
+      "fork_support": "100% shipped switch; zero VRAM delta.",
+      "cost": "paired window only.",
+      "risk": "low."
+    },
+    {
+      "rank": 5,
+      "name": "DFly2-style KV sharing prototype (research track, last)",
+      "what": "MTP draft attends over the TARGET's cached KV at indexer-selected blocks instead of its own draft KV, deleting the 1 KB/token draft KV tier and the 0.2 ms catch-up. One-layer, untrained version of DFly2 KV sharing (the trained 3-layer drafter is out of reach: no training rig, engine refuses off-shape files engine.md:18).",
+      "fork_support": "partial: fn/kernels/draft + draft.h draft_kv layout change; format mismatch (draft F16 vs target q8 KV) needs dequant in the draft attention kernel; index selection already crosses cards (engine.md:68-69).",
+      "cost": "prototype only; potential win ~368 MB at -c 376832 (engine.md:135) + catch-up; acceptance effect unknown untrained.",
+      "risk": "high research risk; do only after ranks 1/3/4 produce the baseline acceptance numbers it would be judged against."
+    },
+    {
+      "rank": "blocked",
+      "name": "upstream ngram speculative (zero-VRAM mainline mode) - DEAD TWICE",
+      "reason": "(1) implementation removed in FL2 (ggml-draft-pick.h:9-10; sole params.speculative consumer at leakhunt-borrow is server-context.cpp:665 for -md); (2) its FUNCTIONAL equivalent already measured negative on this box: fnfl-repetition J10 T1 - replacement ngram draft against the MTP draft won 0/20 real samples (mean 1.523 vs 2.616 accepted). Mainline fallback is also out (main:head cannot run the prod shape; MTP capped at 4096/512 ctx per fnfl-vs STATUS E5-1).",
+      "cost": "n/a", "risk": "n/a"
+    },
+    {
+      "rank": "blocked",
+      "name": "draft model on the GTX 1650 4GB side card - NOT AVAILABLE",
+      "reason": "FNFL hardcodes the engine to CUDA devices 0+1 with near-full memory reservation (engine.md:230; server.md:19); MTP draft GGUF is a full MoE block (Q8_0/Q2_0 routed experts, loader.cpp:553-555) far beyond 4 GB; fork compiles CUDA arch 70 only (1650 is sm_75); 1650 already hosts the coder (contention). Mainline -devd offload exists at arg.cpp:4162 but mainline cannot run this model shape at prod context (E5-1 capacity wall).",
+      "cost": "n/a", "risk": "n/a"
+    }
+  ],
+  "key_quantities_for_STATUS": {
+    "prod_shape": "-np 2 -c 376832 (flash-iq3.json; fnfl-repetition STATUS recorded 393216 at 2026-11-26T13:10Z - shape has moved; verify at window time), --fnfl-spec-d 3, sparse draft attention, temp 1.0 top-k 20 top-p 0.95 min-p 0.0; VRAM 31,760/32,768 MiB per card (override bar 32,100) => ~1.0 GiB/card headroom, host mlock 50.66 GiB",
+    "measured_anchors": "w201 (GPU, 2026-11-26): verify row C=1.794 ms mean, acceptance 1.700->2.375->2.581 at d2/3/4, TG D2->D3 +5.04%, d4 net worse; w203 (GPU): cascade flag ON net -3.44% mean vs OFF, cascade hit 15.0% of widened steps, +0.113 cascade tok/step vs be ~0.25, marginal cascade row +0.959 ms/step; engine doc: 194.8 t/s @3.13 tok/step @130K d4; baseline eras: d3 flag-off 242.2/219.5/228.6/212.1 tok/s (short/mid/deep/xdeep), T 3.03-3.24, wall 14.2 ms",
+    "paper_yardsticks": "DMTP: T1 acceptance +5.4-16.6 pp, accepted length +17-36%, throughput +11-24% over DFlash, +0.4-0.55 ms/round cost; DFly2: tau +3.9-10.5% general / +10-31.5% long, e2e 1.22-2.51x long where self-caching drafters fall <1x, +62-81% throughput at 64K",
+    "break_even_rule_box_native": "an extra verify row helps iff q > (T/1000)*C (fnfl-repetition T1b); at prod T~3.2, C~1.8 ms => be ~0.55-0.60 accepted tokens/step per row - all future drafter candidates must clear THIS arithmetic before any window is dispatched"
+  },
+  "corrections_folded": [
+    "baseline = leakhunt-borrow @ 8d20584 (prod binary md5 6cd623243a94bbb1ccf273d625a51da6 VERIFIED); lab is 25 commits behind and is NOT the base; fnfl-v100 checkout (prod/iq3e-lineage) untouched, no checkouts performed.",
+    "cascade-t5b (28ea287 = 09e18b8 + 9833570 + 28ea287) inventoried fully: complete, host-only, default-off, green build, and ALREADY measured NEGATIVE as built (w203) with a named structural cause; J10 parked by lab decision 2026-11-26 - ranked in part_C as a fixed-reachability-variant reopen, not a raw resume.",
+    "plain spec-d sweep is closed (w201/w202; d3 is prod); candidate 1 is the per-position census extension, not a re-sweep.",
+    "draft-head Q6_K work (e1caf9c) is an ancestor of prod, already in the prod lineage via fnfl-vs/iq3e-drafthead -> leakhunt-borrow."
+  ]
+}

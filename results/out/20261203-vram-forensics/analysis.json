@@ -1,0 +1,1112 @@
+{
+ "generated_utc": "2026-12-03",
+ "method": {
+  "probe_cadence_s": 2,
+  "cadence_source": "window script-snapshot.sh: sampler loop `sleep 2` (parent brief's '~10 s' is wrong; probe k ~= 2k s after server launch; probe 10 ~= t18-20 s)",
+  "spike_rule": "card1 value > 31900 (observed levels 32126/32168; steady band 31690-31862)"
+ },
+ "spike_table": [
+  {
+   "run": "w223t2",
+   "arm": "R0",
+   "spike_probe": null,
+   "spike_level": null,
+   "delta_vs_plateauB_31770": 0,
+   "delta_vs_after_load_31746": 0,
+   "counters": {
+    "casc_reqs": 0,
+    "casc_fired": 0,
+    "casc_spec": 0,
+    "casc_hits": 0,
+    "mfill_drafts": 6742,
+    "mfill_dtok": 7674,
+    "mfill_acc": 5826,
+    "mfill_posrows": 3,
+    "accept_med": 3.248
+   }
+  },
+  {
+   "run": "w223t2",
+   "arm": "R1",
+   "spike_probe": 10,
+   "spike_level": 32168,
+   "delta_vs_plateauB_31770": 398,
+   "delta_vs_after_load_31746": 422,
+   "counters": {
+    "casc_reqs": 40,
+    "casc_fired": 1173,
+    "casc_spec": 2554,
+    "casc_hits": 1022,
+    "mfill_drafts": 6692,
+    "mfill_dtok": 7628,
+    "mfill_acc": 5841,
+    "mfill_posrows": 3,
+    "accept_med": 3.317
+   }
+  },
+  {
+   "run": "w223t2",
+   "arm": "R2",
+   "spike_probe": 10,
+   "spike_level": 32126,
+   "delta_vs_plateauB_31770": 356,
+   "delta_vs_after_load_31746": 380,
+   "counters": {
+    "casc_reqs": 40,
+    "casc_fired": 1423,
+    "casc_spec": 2543,
+    "casc_hits": 1310,
+    "mfill_drafts": 6668,
+    "mfill_dtok": 7595,
+    "mfill_acc": 5852,
+    "mfill_posrows": 3,
+    "accept_med": 3.335
+   }
+  },
+  {
+   "run": "w223t3",
+   "arm": "R0",
+   "spike_probe": null,
+   "spike_level": null,
+   "delta_vs_plateauB_31770": 0,
+   "delta_vs_after_load_31746": 0,
+   "counters": {
+    "casc_reqs": 0,
+    "casc_fired": 0,
+    "casc_spec": 0,
+    "casc_hits": 0,
+    "mfill_drafts": 18637,
+    "mfill_dtok": 21465,
+    "mfill_acc": 15627,
+    "mfill_posrows": 3,
+    "accept_med": 3.413
+   }
+  },
+  {
+   "run": "w223t3",
+   "arm": "R1",
+   "spike_probe": null,
+   "spike_level": null,
+   "delta_vs_plateauB_31770": 0,
+   "delta_vs_after_load_31746": 0,
+   "counters": {
+    "casc_reqs": 40,
+    "casc_fired": 3721,
+    "casc_spec": 7011,
+    "casc_hits": 3245,
+    "mfill_drafts": 18221,
+    "mfill_dtok": 20998,
+    "mfill_acc": 15780,
+    "mfill_posrows": 3,
+    "accept_med": 3.51
+   }
+  },
+  {
+   "run": "w223t3",
+   "arm": "R2",
+   "spike_probe": null,
+   "spike_level": null,
+   "delta_vs_plateauB_31770": 0,
+   "delta_vs_after_load_31746": 0,
+   "counters": {
+    "casc_reqs": 40,
+    "casc_fired": 4326,
+    "casc_spec": 6947,
+    "casc_hits": 3952,
+    "mfill_drafts": 18092,
+    "mfill_dtok": 20805,
+    "mfill_acc": 15844,
+    "mfill_posrows": 3,
+    "accept_med": 3.524
+   }
+  },
+  {
+   "run": "w224t2",
+   "arm": "R0",
+   "spike_probe": 10,
+   "spike_level": 32168,
+   "delta_vs_plateauB_31770": 398,
+   "delta_vs_after_load_31746": 422,
+   "counters": {
+    "casc_reqs": 0,
+    "casc_fired": 0,
+    "casc_spec": 0,
+    "casc_hits": 0,
+    "mfill_drafts": 18637,
+    "mfill_dtok": 21465,
+    "mfill_acc": 15627,
+    "mfill_posrows": 3,
+    "accept_med": 3.413
+   }
+  },
+  {
+   "run": "w224t2",
+   "arm": "R1",
+   "spike_probe": 10,
+   "spike_level": 32126,
+   "delta_vs_plateauB_31770": 356,
+   "delta_vs_after_load_31746": 380,
+   "counters": {
+    "casc_reqs": 40,
+    "casc_fired": 3721,
+    "casc_spec": 7011,
+    "casc_hits": 3245,
+    "mfill_drafts": 18221,
+    "mfill_dtok": 20998,
+    "mfill_acc": 15780,
+    "mfill_posrows": 3,
+    "accept_med": 3.51
+   }
+  },
+  {
+   "run": "w224t2",
+   "arm": "R2",
+   "spike_probe": 10,
+   "spike_level": 32168,
+   "delta_vs_plateauB_31770": 398,
+   "delta_vs_after_load_31746": 422,
+   "counters": {
+    "casc_reqs": 40,
+    "casc_fired": 4326,
+    "casc_spec": 6947,
+    "casc_hits": 3952,
+    "mfill_drafts": 18092,
+    "mfill_dtok": 20805,
+    "mfill_acc": 15844,
+    "mfill_posrows": 3,
+    "accept_med": 3.524
+   }
+  },
+  {
+   "run": "w224t3",
+   "arm": "R0",
+   "spike_probe": null,
+   "spike_level": null,
+   "delta_vs_plateauB_31770": 0,
+   "delta_vs_after_load_31746": 0,
+   "counters": {
+    "casc_reqs": 0,
+    "casc_fired": 0,
+    "casc_spec": 0,
+    "casc_hits": 0,
+    "mfill_drafts": 18637,
+    "mfill_dtok": 21465,
+    "mfill_acc": 15627,
+    "mfill_posrows": 3,
+    "accept_med": 3.413
+   }
+  },
+  {
+   "run": "w224t3",
+   "arm": "R1",
+   "spike_probe": null,
+   "spike_level": null,
+   "delta_vs_plateauB_31770": 0,
+   "delta_vs_after_load_31746": 0,
+   "counters": {
+    "casc_reqs": 40,
+    "casc_fired": 3721,
+    "casc_spec": 7011,
+    "casc_hits": 3245,
+    "mfill_drafts": 18221,
+    "mfill_dtok": 20998,
+    "mfill_acc": 15780,
+    "mfill_posrows": 3,
+    "accept_med": 3.51
+   }
+  },
+  {
+   "run": "w224t3",
+   "arm": "R2",
+   "spike_probe": 10,
+   "spike_level": 32168,
+   "delta_vs_plateauB_31770": 398,
+   "delta_vs_after_load_31746": 422,
+   "counters": {
+    "casc_reqs": 40,
+    "casc_fired": 4326,
+    "casc_spec": 6947,
+    "casc_hits": 3952,
+    "mfill_drafts": 18092,
+    "mfill_dtok": 20805,
+    "mfill_acc": 15844,
+    "mfill_posrows": 3,
+    "accept_med": 3.524
+   }
+  }
+ ],
+ "runs": {
+  "w223t2": {
+   "R0": {
+    "n_probes": 48,
+    "max_card0": 31782,
+    "max_card1": 31862,
+    "end_card0": 31782,
+    "end_card1": 31862,
+    "probe9_12": [
+     [
+      9,
+      31518,
+      31598
+     ],
+     [
+      10,
+      31600,
+      31680
+     ],
+     [
+      11,
+      31666,
+      31746
+     ],
+     [
+      12,
+      31690,
+      31770
+     ]
+    ],
+    "spikes": [],
+    "spike_probe": null,
+    "spike_level": null,
+    "spike_delta_vs_plateauB": 0,
+    "spike_delta_vs_after_load": 0,
+    "serve_deltas_card1": [
+     6,
+     18,
+     20,
+     24
+    ],
+    "serve_ladder_order_card1": [
+     24,
+     20,
+     18,
+     6
+    ],
+    "harness_peak1": "31862",
+    "counters": {
+     "casc_reqs": 0,
+     "casc_fired": 0,
+     "casc_spec": 0,
+     "casc_hits": 0,
+     "mfill_drafts": 6742,
+     "mfill_dtok": 7674,
+     "mfill_acc": 5826,
+     "mfill_posrows": 3,
+     "accept_med": 3.248
+    }
+   },
+   "R1": {
+    "n_probes": 46,
+    "max_card0": 31782,
+    "max_card1": 32168,
+    "end_card0": 31782,
+    "end_card1": 31862,
+    "probe9_12": [
+     [
+      9,
+      31596,
+      31672
+     ],
+     [
+      10,
+      31602,
+      32168
+     ],
+     [
+      11,
+      31690,
+      31770
+     ],
+     [
+      12,
+      31690,
+      31770
+     ]
+    ],
+    "spikes": [
+     [
+      10,
+      31602,
+      32168
+     ]
+    ],
+    "spike_probe": 10,
+    "spike_level": 32168,
+    "spike_delta_vs_plateauB": 398,
+    "spike_delta_vs_after_load": 422,
+    "serve_deltas_card1": [
+     22,
+     24
+    ],
+    "serve_ladder_order_card1": [
+     24,
+     22
+    ],
+    "harness_peak1": "32168",
+    "counters": {
+     "casc_reqs": 40,
+     "casc_fired": 1173,
+     "casc_spec": 2554,
+     "casc_hits": 1022,
+     "mfill_drafts": 6692,
+     "mfill_dtok": 7628,
+     "mfill_acc": 5841,
+     "mfill_posrows": 3,
+     "accept_med": 3.317
+    }
+   },
+   "R2": {
+    "n_probes": 46,
+    "max_card0": 31782,
+    "max_card1": 32126,
+    "end_card0": 31782,
+    "end_card1": 31862,
+    "probe9_12": [
+     [
+      9,
+      31600,
+      31680
+     ],
+     [
+      10,
+      31602,
+      32126
+     ],
+     [
+      11,
+      31690,
+      31770
+     ],
+     [
+      12,
+      31690,
+      31770
+     ]
+    ],
+    "spikes": [
+     [
+      10,
+      31602,
+      32126
+     ]
+    ],
+    "spike_probe": 10,
+    "spike_level": 32126,
+    "spike_delta_vs_plateauB": 356,
+    "spike_delta_vs_after_load": 380,
+    "serve_deltas_card1": [
+     22,
+     24
+    ],
+    "serve_ladder_order_card1": [
+     24,
+     22
+    ],
+    "harness_peak1": "32126",
+    "counters": {
+     "casc_reqs": 40,
+     "casc_fired": 1423,
+     "casc_spec": 2543,
+     "casc_hits": 1310,
+     "mfill_drafts": 6668,
+     "mfill_dtok": 7595,
+     "mfill_acc": 5852,
+     "mfill_posrows": 3,
+     "accept_med": 3.335
+    }
+   }
+  },
+  "w223t3": {
+   "R0": {
+    "n_probes": 74,
+    "max_card0": 31782,
+    "max_card1": 31862,
+    "end_card0": 31782,
+    "end_card1": 31862,
+    "probe9_12": [
+     [
+      9,
+      31600,
+      31680
+     ],
+     [
+      10,
+      31602,
+      31682
+     ],
+     [
+      11,
+      31690,
+      31770
+     ],
+     [
+      12,
+      31690,
+      31770
+     ]
+    ],
+    "spikes": [],
+    "spike_probe": null,
+    "spike_level": null,
+    "spike_delta_vs_plateauB": 0,
+    "spike_delta_vs_after_load": 0,
+    "serve_deltas_card1": [
+     22,
+     24
+    ],
+    "serve_ladder_order_card1": [
+     24,
+     22
+    ],
+    "harness_peak1": "31862",
+    "counters": {
+     "casc_reqs": 0,
+     "casc_fired": 0,
+     "casc_spec": 0,
+     "casc_hits": 0,
+     "mfill_drafts": 18637,
+     "mfill_dtok": 21465,
+     "mfill_acc": 15627,
+     "mfill_posrows": 3,
+     "accept_med": 3.413
+    }
+   },
+   "R1": {
+    "n_probes": 73,
+    "max_card0": 31782,
+    "max_card1": 31862,
+    "end_card0": 31782,
+    "end_card1": 31862,
+    "probe9_12": [
+     [
+      9,
+      31592,
+      31672
+     ],
+     [
+      10,
+      31602,
+      31680
+     ],
+     [
+      11,
+      31690,
+      31770
+     ],
+     [
+      12,
+      31690,
+      31770
+     ]
+    ],
+    "spikes": [],
+    "spike_probe": null,
+    "spike_level": null,
+    "spike_delta_vs_plateauB": 0,
+    "spike_delta_vs_after_load": 0,
+    "serve_deltas_card1": [
+     22,
+     24
+    ],
+    "serve_ladder_order_card1": [
+     24,
+     22
+    ],
+    "harness_peak1": "31862",
+    "counters": {
+     "casc_reqs": 40,
+     "casc_fired": 3721,
+     "casc_spec": 7011,
+     "casc_hits": 3245,
+     "mfill_drafts": 18221,
+     "mfill_dtok": 20998,
+     "mfill_acc": 15780,
+     "mfill_posrows": 3,
+     "accept_med": 3.51
+    }
+   },
+   "R2": {
+    "n_probes": 75,
+    "max_card0": 31782,
+    "max_card1": 31862,
+    "end_card0": 31782,
+    "end_card1": 31862,
+    "probe9_12": [
+     [
+      9,
+      31518,
+      31598
+     ],
+     [
+      10,
+      31600,
+      31680
+     ],
+     [
+      11,
+      31666,
+      31746
+     ],
+     [
+      12,
+      31690,
+      31770
+     ]
+    ],
+    "spikes": [],
+    "spike_probe": null,
+    "spike_level": null,
+    "spike_delta_vs_plateauB": 0,
+    "spike_delta_vs_after_load": 0,
+    "serve_deltas_card1": [
+     22,
+     24
+    ],
+    "serve_ladder_order_card1": [
+     24,
+     22
+    ],
+    "harness_peak1": "31862",
+    "counters": {
+     "casc_reqs": 40,
+     "casc_fired": 4326,
+     "casc_spec": 6947,
+     "casc_hits": 3952,
+     "mfill_drafts": 18092,
+     "mfill_dtok": 20805,
+     "mfill_acc": 15844,
+     "mfill_posrows": 3,
+     "accept_med": 3.524
+    }
+   }
+  },
+  "w224t2": {
+   "R0": {
+    "n_probes": 74,
+    "max_card0": 31782,
+    "max_card1": 32168,
+    "end_card0": 31782,
+    "end_card1": 31862,
+    "probe9_12": [
+     [
+      9,
+      31594,
+      31672
+     ],
+     [
+      10,
+      31602,
+      32168
+     ],
+     [
+      11,
+      31690,
+      31770
+     ],
+     [
+      12,
+      31690,
+      31770
+     ]
+    ],
+    "spikes": [
+     [
+      10,
+      31602,
+      32168
+     ]
+    ],
+    "spike_probe": 10,
+    "spike_level": 32168,
+    "spike_delta_vs_plateauB": 398,
+    "spike_delta_vs_after_load": 422,
+    "serve_deltas_card1": [
+     22,
+     24
+    ],
+    "serve_ladder_order_card1": [
+     24,
+     22
+    ],
+    "harness_peak1": "32168",
+    "counters": {
+     "casc_reqs": 0,
+     "casc_fired": 0,
+     "casc_spec": 0,
+     "casc_hits": 0,
+     "mfill_drafts": 18637,
+     "mfill_dtok": 21465,
+     "mfill_acc": 15627,
+     "mfill_posrows": 3,
+     "accept_med": 3.413
+    }
+   },
+   "R1": {
+    "n_probes": 73,
+    "max_card0": 31782,
+    "max_card1": 32126,
+    "end_card0": 31782,
+    "end_card1": 31862,
+    "probe9_12": [
+     [
+      9,
+      31600,
+      31680
+     ],
+     [
+      10,
+      31602,
+      32126
+     ],
+     [
+      11,
+      31690,
+      31770
+     ],
+     [
+      12,
+      31690,
+      31770
+     ]
+    ],
+    "spikes": [
+     [
+      10,
+      31602,
+      32126
+     ]
+    ],
+    "spike_probe": 10,
+    "spike_level": 32126,
+    "spike_delta_vs_plateauB": 356,
+    "spike_delta_vs_after_load": 380,
+    "serve_deltas_card1": [
+     22,
+     24
+    ],
+    "serve_ladder_order_card1": [
+     24,
+     22
+    ],
+    "harness_peak1": "32126",
+    "counters": {
+     "casc_reqs": 40,
+     "casc_fired": 3721,
+     "casc_spec": 7011,
+     "casc_hits": 3245,
+     "mfill_drafts": 18221,
+     "mfill_dtok": 20998,
+     "mfill_acc": 15780,
+     "mfill_posrows": 3,
+     "accept_med": 3.51
+    }
+   },
+   "R2": {
+    "n_probes": 73,
+    "max_card0": 31782,
+    "max_card1": 32168,
+    "end_card0": 31782,
+    "end_card1": 31862,
+    "probe9_12": [
+     [
+      9,
+      31592,
+      31672
+     ],
+     [
+      10,
+      31602,
+      32168
+     ],
+     [
+      11,
+      31690,
+      31770
+     ],
+     [
+      12,
+      31690,
+      31770
+     ]
+    ],
+    "spikes": [
+     [
+      10,
+      31602,
+      32168
+     ]
+    ],
+    "spike_probe": 10,
+    "spike_level": 32168,
+    "spike_delta_vs_plateauB": 398,
+    "spike_delta_vs_after_load": 422,
+    "serve_deltas_card1": [
+     22,
+     24
+    ],
+    "serve_ladder_order_card1": [
+     24,
+     22
+    ],
+    "harness_peak1": "32168",
+    "counters": {
+     "casc_reqs": 40,
+     "casc_fired": 4326,
+     "casc_spec": 6947,
+     "casc_hits": 3952,
+     "mfill_drafts": 18092,
+     "mfill_dtok": 20805,
+     "mfill_acc": 15844,
+     "mfill_posrows": 3,
+     "accept_med": 3.524
+    }
+   }
+  },
+  "w224t3": {
+   "R0": {
+    "n_probes": 74,
+    "max_card0": 31782,
+    "max_card1": 31862,
+    "end_card0": 31782,
+    "end_card1": 31862,
+    "probe9_12": [
+     [
+      9,
+      31600,
+      31680
+     ],
+     [
+      10,
+      31602,
+      31682
+     ],
+     [
+      11,
+      31690,
+      31770
+     ],
+     [
+      12,
+      31690,
+      31770
+     ]
+    ],
+    "spikes": [],
+    "spike_probe": null,
+    "spike_level": null,
+    "spike_delta_vs_plateauB": 0,
+    "spike_delta_vs_after_load": 0,
+    "serve_deltas_card1": [
+     22,
+     24
+    ],
+    "serve_ladder_order_card1": [
+     24,
+     22
+    ],
+    "harness_peak1": "31862",
+    "counters": {
+     "casc_reqs": 0,
+     "casc_fired": 0,
+     "casc_spec": 0,
+     "casc_hits": 0,
+     "mfill_drafts": 18637,
+     "mfill_dtok": 21465,
+     "mfill_acc": 15627,
+     "mfill_posrows": 3,
+     "accept_med": 3.413
+    }
+   },
+   "R1": {
+    "n_probes": 73,
+    "max_card0": 31782,
+    "max_card1": 31862,
+    "end_card0": 31782,
+    "end_card1": 31862,
+    "probe9_12": [
+     [
+      9,
+      31600,
+      31680
+     ],
+     [
+      10,
+      31666,
+      31746
+     ],
+     [
+      11,
+      31690,
+      31770
+     ],
+     [
+      12,
+      31690,
+      31770
+     ]
+    ],
+    "spikes": [],
+    "spike_probe": null,
+    "spike_level": null,
+    "spike_delta_vs_plateauB": 0,
+    "spike_delta_vs_after_load": 0,
+    "serve_deltas_card1": [
+     22,
+     24
+    ],
+    "serve_ladder_order_card1": [
+     24,
+     22
+    ],
+    "harness_peak1": "31862",
+    "counters": {
+     "casc_reqs": 40,
+     "casc_fired": 3721,
+     "casc_spec": 7011,
+     "casc_hits": 3245,
+     "mfill_drafts": 18221,
+     "mfill_dtok": 20998,
+     "mfill_acc": 15780,
+     "mfill_posrows": 3,
+     "accept_med": 3.51
+    }
+   },
+   "R2": {
+    "n_probes": 73,
+    "max_card0": 31782,
+    "max_card1": 32168,
+    "end_card0": 31782,
+    "end_card1": 31862,
+    "probe9_12": [
+     [
+      9,
+      31600,
+      31676
+     ],
+     [
+      10,
+      31602,
+      32168
+     ],
+     [
+      11,
+      31690,
+      31770
+     ],
+     [
+      12,
+      31690,
+      31770
+     ]
+    ],
+    "spikes": [
+     [
+      10,
+      31602,
+      32168
+     ]
+    ],
+    "spike_probe": 10,
+    "spike_level": 32168,
+    "spike_delta_vs_plateauB": 398,
+    "spike_delta_vs_after_load": 422,
+    "serve_deltas_card1": [
+     22,
+     24
+    ],
+    "serve_ladder_order_card1": [
+     24,
+     22
+    ],
+    "harness_peak1": "32168",
+    "counters": {
+     "casc_reqs": 40,
+     "casc_fired": 4326,
+     "casc_spec": 6947,
+     "casc_hits": 3952,
+     "mfill_drafts": 18092,
+     "mfill_dtok": 20805,
+     "mfill_acc": 15844,
+     "mfill_posrows": 3,
+     "accept_med": 3.524
+    }
+   }
+  }
+ },
+ "correlation": {
+  "presence_vs_counters": {
+   "fired": {
+    "pearson": 0.1434,
+    "spearman": 0.2244
+   },
+   "hits": {
+    "pearson": 0.1515,
+    "spearman": 0.2244
+   },
+   "spec_steps": {
+    "pearson": 0.1319,
+    "spearman": 0.0748
+   },
+   "draft_tokens": {
+    "pearson": -0.2016,
+    "spearman": -0.3453
+   },
+   "accepted": {
+    "pearson": -0.1882,
+    "spearman": 0.0493
+   }
+  },
+  "magnitude_vs_counters": {
+   "fired": {
+    "pearson": -0.0321,
+    "spearman": 0.0
+   },
+   "hits": {
+    "pearson": -0.0141,
+    "spearman": 0.0
+   },
+   "draft_tokens": {
+    "pearson": 0.2519,
+    "spearman": 0.21
+   },
+   "accepted": {
+    "pearson": 0.2491,
+    "spearman": 0.21
+   }
+  },
+  "on_off_incidence": {
+   "cascade_on_spiked": "5/8",
+   "cascade_off_spiked": "1/4",
+   "fisher_exact_one_sided_p": 0.2727,
+   "note": "5/8 ON vs 1/4 OFF skew is not significant (p=0.273); largest spike (+398) occurred in a cascade-OFF arm"
+  },
+  "decisive_contrasts": [
+   {
+    "what": "w224t2 R0 (cascade OFF, fired=0) spikes 32168 (+398) > w224t2 R1 (fired=3721) 32126 (+356)",
+    "implication": "spike magnitude is not produced by cascade work"
+   },
+   {
+    "what": "w223t3 vs w224t2: byte-identical counters in all 3 arms",
+    "evidence": true,
+    "implication": "identical engine trajectory, 0 vs 3 spikes -> presence is probe-timing phase, not counter-driven allocation"
+   },
+   {
+    "what": "serve-leg card-1 delta sets identical across all 12 arms (fired 0/1173/1423/3721/4326 arms)",
+    "evidence": {
+     "distinct_delta_sets": [
+      [
+       22,
+       24
+      ],
+      [
+       6,
+       18,
+       20,
+       24
+      ]
+     ],
+     "spike_probes": [
+      10
+     ],
+     "card0_value_at_spike_sample": [
+      31602
+     ]
+    },
+    "implication": "no per-fire or per-request device growth in the serve loop"
+   }
+  ]
+ },
+ "invariants": {
+  "after_load_snapshot": "31666;31746 in all 12 arms",
+  "after_generate_snapshot": "31782;31862 in all 12 arms",
+  "end_values_identical": true,
+  "end_values": [
+   [
+    31782,
+    31862
+   ]
+  ],
+  "serve_deltas_by_window": {
+   "w223t2": {
+    "R0": [
+     24,
+     20,
+     18,
+     6
+    ],
+    "R1": [
+     24,
+     22
+    ],
+    "R2": [
+     24,
+     22
+    ]
+   },
+   "w223t3": {
+    "R0": [
+     24,
+     22
+    ],
+    "R1": [
+     24,
+     22
+    ],
+    "R2": [
+     24,
+     22
+    ]
+   },
+   "w224t2": {
+    "R0": [
+     24,
+     22
+    ],
+    "R1": [
+     24,
+     22
+    ],
+    "R2": [
+     24,
+     22
+    ]
+   },
+   "w224t3": {
+    "R0": [
+     24,
+     22
+    ],
+    "R1": [
+     24,
+     22
+    ],
+    "R2": [
+     24,
+     22
+    ]
+   }
+  },
+  "serve_deltas_note": "within each window the card-1 delta ladder is identical across R0/R1/R2 (fired 0 vs 1173/1423 or 3721/4326: identical); across windows the ladder differs with pack shape (w223t2 {6,18,20,24} vs w223t3/w224t2/w224t3 {22,24})",
+  "spike_only_at_probes": [
+   10
+  ]
+ },
+ "fit_gate": {
+  "bar": "32100 MiB per card",
+  "arms_FAIL": [
+   "w223t2 R1 32168",
+   "w223t2 R2 32126",
+   "w224t2 R0 32168",
+   "w224t2 R1 32126",
+   "w224t2 R2 32168",
+   "w224t3 R2 32168"
+  ],
+  "source": "notes.tsv <arm>-fit 'per-card-32100-BAR FAIL'"
+ },
+ "verdict": {
+  "classification": "warm-phase transient (engine-build tail + first read jobs, t~18-21 s), card-1 side only, discharged by probe 11; quantized levels {32126,32168}",
+  "leak_in_serve_loop": "falsified",
+  "cascade_substitution_device_allocations": "none (host-only; tables 4-327 KiB host per boot tallies)",
+  "operator_leak_pattern_reintroduced": "no (vision borrow fixed by b29e186/8d20584; host route: 0 weight or scratch MiB resident in these arms)"
+ }
+}

@@ -1,0 +1,807 @@
+-- llama.cpp version: 0.4.1-dev
+CMAKE_BUILD_TYPE=Release
+-- ccache found, compilation results will be cached. Disable with GGML_CCACHE=OFF.
+-- CMAKE_SYSTEM_PROCESSOR: x86_64
+-- GGML_SYSTEM_ARCH: x86
+-- ggml version: 0.24.0
+-- ggml commit:  fd04ea5
+-- OpenSSL found: 3.5.5
+-- Found CUDAToolkit: /usr/include (found version "12.4.131")
+-- Configuring done (0.5s)
+-- Generating done (0.1s)
+-- Build files have been written to: <internal-notes>/worktree-adaptive/build-spec3
+[1/309] Building CXX object ggml/src/CMakeFiles/ggml-base.dir/ggml-threading.cpp.o
+[2/309] Building CXX object ggml/src/CMakeFiles/ggml-base.dir/ggml.cpp.o
+[3/309] Building CXX object ggml/src/CMakeFiles/ggml.dir/ggml-backend-dl.cpp.o
+[4/309] Building C object ggml/src/CMakeFiles/ggml-base.dir/ggml.c.o
+[5/309] Building CXX object src/CMakeFiles/llama.dir/llama.cpp.o
+[6/309] FNFL: checking the hub-header and no-borrowed-kernel rules
+[7/309] Building CXX object fn/CMakeFiles/fnfl-grids.dir/kernels/experts/grids.cpp.o
+[8/309] Building CXX object src/CMakeFiles/llama.dir/llama-gguf-kv.cpp.o
+[9/309] Building CXX object src/CMakeFiles/llama.dir/llama-impl.cpp.o
+[10/309] Building CXX object ggml/src/CMakeFiles/ggml.dir/ggml-backend-reg.cpp.o
+[11/309] Building CXX object src/CMakeFiles/llama.dir/llama-arch.cpp.o
+[12/309] Building CXX object ggml/src/CMakeFiles/ggml-base.dir/ggml-backend.cpp.o
+[13/309] Linking CXX static library fn/libfnfl-grids.a
+[14/309] Building CXX object fn/CMakeFiles/fnfl-quant.dir/quant/act_ref.cpp.o
+[15/309] Building CXX object fn/CMakeFiles/fnfl-quant.dir/quant/formats.cpp.o
+[16/309] Building CXX object fn/CMakeFiles/fnfl-quant.dir/quant/decode.cpp.o
+[17/309] Building CXX object fn/CMakeFiles/fnfl-quant.dir/quant/synth.cpp.o
+[18/309] Building CXX object src/CMakeFiles/llama.dir/unicode-data.cpp.o
+[19/309] Building CXX object fn/CMakeFiles/fnfl-quant.dir/quant/kv_q8_ref.cpp.o
+[20/309] Linking CXX static library fn/libfnfl-quant.a
+[21/309] Building CXX object src/CMakeFiles/llama.dir/llama-chat.cpp.o
+[22/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_cache.cu.o
+[23/309] Building CXX object ggml/src/CMakeFiles/ggml-base.dir/gguf.cpp.o
+[24/309] Building C object ggml/src/CMakeFiles/ggml-base.dir/ggml-quants.c.o
+[25/309] Linking CXX shared library bin/libggml-base.so.0.24.0
+[26/309] Creating library symlink bin/libggml-base.so.0 bin/libggml-base.so
+[27/309] Building CXX object src/CMakeFiles/llama.dir/llama-vocab.cpp.o
+[28/309] Linking CXX shared library bin/libggml.so.0.24.0
+[29/309] Creating library symlink bin/libggml.so.0 bin/libggml.so
+[30/309] Building CXX object src/CMakeFiles/llama.dir/unicode.cpp.o
+[31/309] Linking CXX shared library bin/libllama.so.0.4.1
+[32/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_gu_q8_0.cu.o
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+   98 | inline constexpr expert_profile expert_profiles[] = {
+      |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+[33/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_gu_q2_0.cu.o
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+   98 | inline constexpr expert_profile expert_profiles[] = {
+      |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+[34/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_gu_q4_k.cu.o
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+   98 | inline constexpr expert_profile expert_profiles[] = {
+      |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+[35/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_gu_q5_k.cu.o
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+   98 | inline constexpr expert_profile expert_profiles[] = {
+      |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+[36/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_share.cu.o
+[37/309] Building CXX object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_cpu.cpp.o
+[38/309] Building CXX object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/cpu_iq_avx2.cpp.o
+[39/309] Building CXX object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/cpu_kq_avx2.cpp.o
+[40/309] Building CXX object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/cpu_q2_avx2.cpp.o
+[41/309] Creating library symlink bin/libllama.so.0 bin/libllama.so
+[42/309] Building CXX object fn/CMakeFiles/fnfl-borrowed.dir/borrowed/gguf_meta.cpp.o
+[43/309] Building CXX object fn/CMakeFiles/fnfl-borrowed.dir/borrowed/gguf_tensors.cpp.o
+[44/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_gu_body_q4_k.cu.o
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+   98 | inline constexpr expert_profile expert_profiles[] = {
+      |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+[45/309] Building CUDA object fn/CMakeFiles/fnfl-xchg.dir/xchg/prompt_xchg.cu.o
+[46/309] Building CUDA object fn/CMakeFiles/fnfl-xchg.dir/xchg/layer_xchg.cu.o
+[47/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-act.dir/kernels/act/act.cu.o
+[48/309] Building CUDA object fn/CMakeFiles/fnfl-xchg.dir/xchg/xchg.cu.o
+[49/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_gu_body_q5_k.cu.o
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+   98 | inline constexpr expert_profile expert_profiles[] = {
+      |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+[50/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts-ladder.dir/kernels/experts/experts_ladder.cu.o
+[51/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-qsa.dir/kernels/qsa/qsa.cu.o
+[52/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts.cu.o
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+   98 | inline constexpr expert_profile expert_profiles[] = {
+      |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+[53/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-dense.dir/kernels/dense/dense_prompt.cu.o
+[54/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-dense.dir/kernels/dense/dense_ladder.cu.o
+[55/309] Building CXX object fn/CMakeFiles/fnfl-kernels-draft.dir/kernels/draft/draft_eh.cpp.o
+[56/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-draft.dir/kernels/draft/draft_in.cu.o
+[57/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-draft.dir/kernels/draft/draft_lanes.cu.o
+[58/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-draft.dir/kernels/draft/draft_prompt.cu.o
+[59/309] Linking CXX static library fn/libfnfl-borrowed.a
+[60/309] Linking CUDA static library fn/libfnfl-xchg.a
+[61/309] Linking CUDA static library fn/libfnfl-kernels-act.a
+[62/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-draft.dir/kernels/draft/datc.cu.o
+[63/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-gdn.dir/kernels/gdn/gdn.cu.o
+[64/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-gdn.dir/kernels/gdn/gdn_prompt.cu.o
+[65/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_prompt.cu.o
+[66/309] Linking CUDA static library fn/libfnfl-kernels-qsa.a
+[67/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_gu_lanes.cu.o
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+   98 | inline constexpr expert_profile expert_profiles[] = {
+      |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+[68/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-qsa-attn.dir/kernels/qsa/kv_tier.cu.o
+[69/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-dense.dir/kernels/dense/dense_ladder_iq.cu.o
+[70/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-qsa-attn.dir/kernels/qsa/qsa_prompt_attn.cu.o
+[71/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-embed.dir/kernels/embed/embed.cu.o
+[72/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-qsa-attn.dir/kernels/qsa/attend.cu.o
+[73/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-hc.dir/kernels/hc/hc_prompt.cu.o
+[74/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-embed.dir/kernels/embed/embed_prompt.cu.o
+[75/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-ple.dir/kernels/ple/ple_prompt.cu.o
+[76/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-ple.dir/kernels/ple/ple.cu.o
+[77/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-round.dir/kernels/round/round.cu.o
+[78/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-head.dir/kernels/head/head.cu.o
+[79/309] Building CXX object fn/CMakeFiles/fnfl-vision-cpu.dir/vision/image.cpp.o
+[80/309] Building CXX object fn/CMakeFiles/fnfl-vision-cpu.dir/vision/sizes.cpp.o
+[81/309] Building CXX object fn/CMakeFiles/fnfl-vision-cpu.dir/borrowed/image_decode.cpp.o
+[82/309] Building CXX object fn/CMakeFiles/fnfl-vision-cpu.dir/vision/weights.cpp.o
+[83/309] Building CXX object fn/CMakeFiles/fnfl-model.dir/model/graph_rec.cpp.o
+[84/309] Building CXX object fn/CMakeFiles/fnfl-model.dir/model/draft.cpp.o
+[85/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-samp.dir/kernels/samp/samp.cu.o
+[86/309] Building CXX object fn/CMakeFiles/fnfl-model.dir/model/kv_tier.cpp.o
+[87/309] Building CXX object fn/CMakeFiles/fnfl-model.dir/model/kv_pool.cpp.o
+[88/309] Building CXX object fn/CMakeFiles/fnfl-model.dir/model/ladder.cpp.o
+[89/309] Building CXX object fn/CMakeFiles/fnfl-model.dir/model/placement.cpp.o
+[90/309] Building CXX object fn/CMakeFiles/fnfl-model.dir/model/model.cpp.o
+[91/309] Building CXX object fn/CMakeFiles/fnfl-model.dir/model/pass.cpp.o
+[92/309] Building CXX object fn/CMakeFiles/fnfl-link.dir/xchg/life.cpp.o
+[93/309] Building CXX object fn/CMakeFiles/fnfl-model.dir/model/layer.cpp.o
+In file included from <internal-notes>/worktree-adaptive/fn/model/layer.cpp:7:
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+  104 | };
+      | ^
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+[94/309] Building CXX object fn/CMakeFiles/fnfl-link.dir/xchg/slow.cpp.o
+[95/309] Linking CUDA static library fn/libfnfl-kernels-gdn.a
+[96/309] Linking CUDA static library fn/libfnfl-kernels-qsa-attn.a
+[97/309] Linking CUDA static library fn/libfnfl-kernels-embed.a
+[98/309] Linking CUDA static library fn/libfnfl-kernels-samp.a
+[99/309] Linking CUDA static library fn/libfnfl-kernels-round.a
+[100/309] Linking CXX static library fn/libfnfl-vision-cpu.a
+[101/309] Building CXX object fn/CMakeFiles/fnfl-model.dir/model/state.cpp.o
+[102/309] Building CXX object fn/CMakeFiles/fnfl-vision.dir/vision/encoder.cpp.o
+[103/309] Building CXX object fn/CMakeFiles/fnfl-vision.dir/vision/weights_dev.cpp.o
+[104/309] Building CXX object fn/CMakeFiles/fnfl-link.dir/xchg/link.cpp.o
+[105/309] Building CXX object fn/CMakeFiles/fnfl-model.dir/model/prompt.cpp.o
+[106/309] Building CUDA object fn/CMakeFiles/fnfl-vision.dir/vision/kernels.cu.o
+[107/309] Building CXX object common/CMakeFiles/llama-common-base.dir/build-info.cpp.o
+[108/309] Building CXX object fn/CMakeFiles/fnfl-runtime.dir/runtime/image_rows.cpp.o
+[109/309] Building CXX object fn/CMakeFiles/fnfl-runtime.dir/runtime/layer_run.cpp.o
+[110/309] Building CXX object fn/CMakeFiles/fnfl-runtime.dir/runtime/page_cache.cpp.o
+[111/309] Building CXX object fn/CMakeFiles/fnfl-runtime.dir/runtime/ple_host.cpp.o
+[112/309] Building CXX object fn/CMakeFiles/fnfl-runtime.dir/runtime/joint.cpp.o
+[113/309] Building CXX object fn/CMakeFiles/fnfl-runtime.dir/runtime/prefill.cpp.o
+[114/309] Building CXX object fn/CMakeFiles/fnfl-runtime.dir/runtime/versions.cpp.o
+[115/309] Building CXX object fn/CMakeFiles/fnfl-runtime.dir/runtime/target.cpp.o
+[116/309] Building CXX object fn/CMakeFiles/fnfl-runtime.dir/runtime/vision_service.cpp.o
+[117/309] Building CXX object fn/CMakeFiles/fnfl-runtime.dir/runtime/runtime.cpp.o
+[118/309] Building CXX object fn/CMakeFiles/fnfl-runtime.dir/runtime/pace.cpp.o
+[119/309] Building CXX object fn/CMakeFiles/fnfl-runtime.dir/runtime/stage_wire.cpp.o
+[120/309] Building CXX object fn/CMakeFiles/fnfl-runtime.dir/runtime/pace_test.cpp.o
+[121/309] Building CXX object fn/CMakeFiles/fnfl-runtime.dir/runtime/state_blob.cpp.o
+[122/309] Linking CXX static library fn/libfnfl-link.a
+[123/309] FNFL: the build stamp
+[124/309] Linking CXX static library common/libllama-common-base.a
+[125/309] Building CXX object fn/CMakeFiles/fnfl-runtime.dir/runtime/pipe.cpp.o
+[126/309] Building CXX object fn/CMakeFiles/fnfl-runtime.dir/runtime/stage.cpp.o
+[127/309] Building CXX object common/CMakeFiles/llama-common.dir/parsers/parsers.cpp.o
+[128/309] Building CXX object common/CMakeFiles/llama-common.dir/parsers/qwen3-coder.cpp.o
+[129/309] Building CXX object common/CMakeFiles/llama-common.dir/chat-auto-parser-generator.cpp.o
+[130/309] Building CXX object common/CMakeFiles/llama-common.dir/chat-auto-parser-helpers.cpp.o
+[131/309] Building CXX object vendor/cpp-httplib/CMakeFiles/cpp-httplib.dir/httplib.cpp.o
+[132/309] Linking CXX static library vendor/cpp-httplib/libcpp-httplib.a
+[133/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-hc.dir/kernels/hc/hc.cu.o
+[134/309] Linking CUDA static library fn/libfnfl-kernels-hc.a
+[135/309] Building CXX object common/CMakeFiles/llama-common.dir/chat-peg-parser.cpp.o
+[136/309] Building CXX object common/CMakeFiles/llama-common.dir/chat-diff-analyzer.cpp.o
+[137/309] Building CXX object common/CMakeFiles/llama-common.dir/chat.cpp.o
+[138/309] Building CXX object common/CMakeFiles/llama-common.dir/common.cpp.o
+[139/309] Building CXX object common/CMakeFiles/llama-common.dir/hf-cache.cpp.o
+[140/309] Building CXX object common/CMakeFiles/llama-common.dir/json-schema.cpp.o
+[141/309] Building CXX object common/CMakeFiles/llama-common.dir/download.cpp.o
+[142/309] Building CXX object common/CMakeFiles/llama-common.dir/log.cpp.o
+[143/309] Building CXX object common/CMakeFiles/llama-common.dir/json-schema-to-grammar.cpp.o
+[144/309] Building CXX object common/CMakeFiles/llama-common.dir/param-names.cpp.o
+[145/309] Building CXX object common/CMakeFiles/llama-common.dir/subproc.cpp.o
+[146/309] Building CXX object common/CMakeFiles/llama-common.dir/trie.cpp.o
+[147/309] Building CXX object common/CMakeFiles/llama-common.dir/unicode.cpp.o
+[148/309] Building CXX object common/CMakeFiles/llama-common.dir/json.cpp.o
+[149/309] Building CXX object common/CMakeFiles/llama-common.dir/arg.cpp.o
+[150/309] Building CXX object common/CMakeFiles/llama-common.dir/jinja/lexer.cpp.o
+[151/309] Building CXX object common/CMakeFiles/llama-common.dir/jinja/parser.cpp.o
+[152/309] Building CXX object common/CMakeFiles/llama-common.dir/preset.cpp.o
+[153/309] Building CXX object common/CMakeFiles/llama-common.dir/jinja/runtime.cpp.o
+[154/309] Building CXX object common/CMakeFiles/llama-common.dir/jinja/string.cpp.o
+[155/309] Building CXX object common/CMakeFiles/llama-common.dir/peg-parser.cpp.o
+[156/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/loader/load_check.cpp.o
+[157/309] Building CXX object common/CMakeFiles/llama-common.dir/jinja/caps.cpp.o
+[158/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/loader/run_load.cpp.o
+[159/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/loader/sha256.cpp.o
+[160/309] Building CXX object common/CMakeFiles/llama-common.dir/jinja/value.cpp.o
+[161/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/loader/loader.cpp.o
+[162/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/runtime/miss_split.cpp.o
+[163/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/runtime/cache_report.cpp.o
+[164/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/runtime/admission.cpp.o
+[165/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/runtime/json_check.cpp.o
+[166/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/runtime/cache_residency.cpp.o
+[167/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/runtime/cache_util.cpp.o
+[168/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/runtime/cache_service.cpp.o
+[169/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/runtime/cache_loan.cpp.o
+[170/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/runtime/cache_window.cpp.o
+[171/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/runtime/native_pages.cpp.o
+[172/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/runtime/mx7_shadow.cpp.o
+[173/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/runtime/expert_policy.cpp.o
+[174/309] Building CXX object fn/CMakeFiles/fnfl-stamp.dir/fnfl_stamp.cpp.o
+[175/309] Linking CXX static library fn/libfnfl-stamp.a
+[176/309] Linking CXX shared library bin/libllama-common.so.0.4.1
+[177/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/runtime/service_loop.cpp.o
+[178/309] Creating library symlink bin/libllama-common.so.0 bin/libllama-common.so
+[179/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/runtime/expert_cache.cpp.o
+[180/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/runtime/prompt_share.cpp.o
+[181/309] Provisioning UI assets
+FAILED: [code=1] tools/ui/CMakeFiles/llama-ui-assets tools/ui/ui.cpp tools/ui/ui.h <internal-notes>/worktree-adaptive/build-spec3/tools/ui/CMakeFiles/llama-ui-assets <internal-notes>/worktree-adaptive/build-spec3/tools/ui/ui.cpp <internal-notes>/worktree-adaptive/build-spec3/tools/ui/ui.h 
+cd <internal-notes>/worktree-adaptive/build-spec3/tools/ui && /usr/bin/cmake -DUI_SOURCE_DIR=<internal-notes>/worktree-adaptive/tools/ui -DUI_BINARY_DIR=<internal-notes>/worktree-adaptive/build-spec3/tools/ui -DLLAMA_SOURCE_DIR=<internal-notes>/worktree-adaptive -DLLAMA_BUILD_NUMBER=40 -DHF_BUCKET=ggml-org/llama-ui -DHF_VERSION=b40 -DHF_ENABLED=ON -DBUILD_UI=OFF -DLLAMA_UI_GZIP=ON -DLOCAL_ARCHIVE= -DLOCAL_SHA256= -P <internal-notes>/worktree-adaptive/scripts/ui-assets.cmake
+-- UI: downloading from b40: https://huggingface.co/buckets/ggml-org/llama-ui/resolve/b40/dist.tar.gz
+-- UI: download dist.tar.gz.sha256 from b40 failed: "HTTP response code said error"
+-- UI: downloading from latest: https://huggingface.co/buckets/ggml-org/llama-ui/resolve/latest/dist.tar.gz
+-- UI: archive verified and extracted
+-- UI: HF download succeeded, stamp updated (ggml-org/llama-ui|b40, resolved: latest)
+CMake Error at <internal-notes>/worktree-adaptive/scripts/ui-assets.cmake:139 (message):
+  UI: current asset files:
+
+      _app/immutable/assets/0.BbPb9Azb.css
+      _app/immutable/assets/LlamaMono.7z2dnkpH.woff2
+      _app/immutable/assets/LlamaSans.C2rXtH67.woff2
+      _app/immutable/assets/app.CTpgNTOq.css
+      _app/immutable/assets/hf-logo.DAS6hTOG.svg
+      _app/immutable/assets/nerdamer.Cl-GVG6T.js
+      _app/immutable/assets/pdf.worker.min.DbR_HJhJ.mjs
+      _app/immutable/chunks/1CIrbR2Q.js
+      _app/immutable/chunks/1l-8ymtB.js
+      _app/immutable/chunks/26Y1-4rB.js
+      _app/immutable/chunks/3SQ5KT5a.js
+      _app/immutable/chunks/3gktSOex.js
+      _app/immutable/chunks/3ymKbqSp.js
+      _app/immutable/chunks/531-IPPG.js
+      _app/immutable/chunks/5I1j5qRd.js
+      _app/immutable/chunks/5k5YNuRS.js
+      _app/immutable/chunks/6ijdDMZq.js
+      _app/immutable/chunks/73P-F8U9.js
+      _app/immutable/chunks/73lFXAp6.js
+      _app/immutable/chunks/8u8Pml-P.js
+      _app/immutable/chunks/B-P1Uyq8.js
+      _app/immutable/chunks/B-PCS5zA.js
+      _app/immutable/chunks/B1CroMsf.js
+      _app/immutable/chunks/B1F_0bnw.js
+      _app/immutable/chunks/B1pH5dXO.js
+      _app/immutable/chunks/B3koHNzP.js
+      _app/immutable/chunks/B4bepPhE.js
+      _app/immutable/chunks/BCEr2jAI.js
+      _app/immutable/chunks/BCRbq8jp.js
+      _app/immutable/chunks/BD9AMQkN.js
+      _app/immutable/chunks/BECLvyNb.js
+      _app/immutable/chunks/BF2vYMts.js
+      _app/immutable/chunks/BGBfXPIx.js
+      _app/immutable/chunks/BGRQnnF2.js
+      _app/immutable/chunks/BGfA2oQG.js
+      _app/immutable/chunks/BHHhacaR.js
+      _app/immutable/chunks/BI2r-hyN.js
+      _app/immutable/chunks/BJ2OcN8V.js
+      _app/immutable/chunks/BLbzjUaV.js
+      _app/immutable/chunks/BMhS-uq9.js
+      _app/immutable/chunks/BNjRHcgO.js
+      _app/immutable/chunks/BOkolQqs.js
+      _app/immutable/chunks/BQvSqJrQ.js
+      _app/immutable/chunks/BSf_7YOu.js
+      _app/immutable/chunks/BUe16zE4.js
+      _app/immutable/chunks/BW462adD.js
+      _app/immutable/chunks/BWVYCPTK.js
+      _app/immutable/chunks/BWaJ3C7D.js
+      _app/immutable/chunks/BX-o3EIz.js
+      _app/immutable/chunks/BXgVOBG5.js
+      _app/immutable/chunks/BXvXbiZh.js
+      _app/immutable/chunks/BaXwJpWq.js
+      _app/immutable/chunks/BahAjTwm.js
+      _app/immutable/chunks/BakFZ2ml.js
+      _app/immutable/chunks/BcBB30ub.js
+      _app/immutable/chunks/BiMsFFN_.js
+      _app/immutable/chunks/BjYI8dhz.js
+      _app/immutable/chunks/Bjg1FiVd.js
+      _app/immutable/chunks/Bjy-W4x2.js
+      _app/immutable/chunks/BkW-mzl-.js
+      _app/immutable/chunks/BmerogBf.js
+      _app/immutable/chunks/Boj4HSji.js
+      _app/immutable/chunks/BpsPHbGc.js
+      _app/immutable/chunks/Bqj0DVIt.js
+      _app/immutable/chunks/BqpFWvKu.js
+      _app/immutable/chunks/BsbfJrTt.js
+      _app/immutable/chunks/Bz9WErDY.js
+      _app/immutable/chunks/BzWcX1gm.js
+      _app/immutable/chunks/C0zufGsU.js
+      _app/immutable/chunks/C3EegiWg.js
+      _app/immutable/chunks/C5TQXDMb.js
+      _app/immutable/chunks/C8bVcNXx.js
+      _app/immutable/chunks/C9Z__FYS.js
+      _app/immutable/chunks/C9lP4FWY.js
+      _app/immutable/chunks/CA93Z2eM.js
+      _app/immutable/chunks/CBFuTPWj.js
+      _app/immutable/chunks/CDc1Vb3D.js
+      _app/immutable/chunks/CEFdYGQ4.js
+      _app/immutable/chunks/CElFSg8P.js
+      _app/immutable/chunks/CHTJ6C4a.js
+      _app/immutable/chunks/CJ1TLoQF.js
+      _app/immutable/chunks/CJH3ep_3.js
+      _app/immutable/chunks/CJb8JxGC.js
+      _app/immutable/chunks/CP1rWjpH.js
+      _app/immutable/chunks/CPLFVNxS.js
+      _app/immutable/chunks/CR1Ogma7.js
+      _app/immutable/chunks/CR3yefiA.js
+      _app/immutable/chunks/CR7dvLJ4.js
+      _app/immutable/chunks/CR9tZ93c.js
+      _app/immutable/chunks/CRcZGluc.js
+      _app/immutable/chunks/CSRnPoYO.js
+      _app/immutable/chunks/CSrFSEx0.js
+      _app/immutable/chunks/CVYb4e6m.js
+      _app/immutable/chunks/CWGByNpv.js
+      _app/immutable/chunks/CXP1cmYR.js
+      _app/immutable/chunks/CXnZM-Nf.js
+      _app/immutable/chunks/C_5_0OWv.js
+      _app/immutable/chunks/C_EjVcnO.js
+      _app/immutable/chunks/C_UcIgej.js
+      _app/immutable/chunks/C_mGJ3Jy.js
+      _app/immutable/chunks/CaM3tfvi.js
+      _app/immutable/chunks/CaU6e6N4.js
+      _app/immutable/chunks/Cb2OgvrR.js
+      _app/immutable/chunks/CcGrHbps.js
+      _app/immutable/chunks/Cgnqi5KA.js
+      _app/immutable/chunks/CiO3JXx7.js
+      _app/immutable/chunks/CjhsRFLe.js
+      _app/immutable/chunks/CkSV9Luo.js
+      _app/immutable/chunks/ClNaFHRt.js
+      _app/immutable/chunks/CpIe18ku.js
+      _app/immutable/chunks/CpMp0mBm.js
+      _app/immutable/chunks/CpiLaDrO.js
+      _app/immutable/chunks/Cu9sx8W2.js
+      _app/immutable/chunks/CvpFlG-b.js
+      _app/immutable/chunks/CvqMZYuf.js
+      _app/immutable/chunks/CxTKDHeA.js
+      _app/immutable/chunks/D-4KA1m9.js
+      _app/immutable/chunks/D3oKByup.js
+      _app/immutable/chunks/D463B8d-.js
+      _app/immutable/chunks/D4SHFYCI.js
+      _app/immutable/chunks/D5l_8KUR.js
+      _app/immutable/chunks/D5uGO-jm.js
+      _app/immutable/chunks/D6zc0cUO.js
+      _app/immutable/chunks/D8SR3GGH.js
+      _app/immutable/chunks/DC-R59BF.js
+      _app/immutable/chunks/DD2jBes6.js
+      _app/immutable/chunks/DEWZKVv3.js
+      _app/immutable/chunks/DEdPwm2c.js
+      _app/immutable/chunks/DGOW1qT8.js
+      _app/immutable/chunks/DGokiC3s.js
+      _app/immutable/chunks/DGs-X5Vp.js
+      _app/immutable/chunks/DJFrA4nv.js
+      _app/immutable/chunks/DJqXWVRL.js
+      _app/immutable/chunks/DLXDdhyK.js
+      _app/immutable/chunks/DMzbk8qN.js
+      _app/immutable/chunks/DNWPCnjT.js
+      _app/immutable/chunks/DO8eeo3I.js
+      _app/immutable/chunks/DOTrSD3H.js
+      _app/immutable/chunks/DQKGwi3G.js
+      _app/immutable/chunks/DRbqW1u4.js
+      _app/immutable/chunks/DS4EA3dC.js
+      _app/immutable/chunks/DSQwiuj1.js
+      _app/immutable/chunks/DTzUSEH8.js
+      _app/immutable/chunks/DV7smCjo.js
+      _app/immutable/chunks/DVi5cKOT.js
+      _app/immutable/chunks/DWRKyvJ-.js
+      _app/immutable/chunks/DZJEcL8n.js
+      _app/immutable/chunks/D_ESCULk.js
+      _app/immutable/chunks/Da8STgqx.js
+      _app/immutable/chunks/DasnpDVC.js
+      _app/immutable/chunks/DclECHGd.js
+      _app/immutable/chunks/DdjbPXam.js
+      _app/immutable/chunks/DeCngaqu.js
+      _app/immutable/chunks/Dg6dmf5K.js
+      _app/immutable/chunks/Dh71fdD_.js
+      _app/immutable/chunks/Dh9PJFmJ.js
+      _app/immutable/chunks/Dhhcn_CA.js
+      _app/immutable/chunks/DjOhhVLG.js
+      _app/immutable/chunks/DkTKhn5C.js
+      _app/immutable/chunks/DoVWcw3Q.js
+      _app/immutable/chunks/DptdJbGO.js
+      _app/immutable/chunks/DqHi-6vF.js
+      _app/immutable/chunks/Dr9rmg8t.js
+      _app/immutable/chunks/Dv0yWYFF.js
+      _app/immutable/chunks/DvbP7u24.js
+      _app/immutable/chunks/DwUuKi_Q.js
+      _app/immutable/chunks/DwhXSSGr.js
+      _app/immutable/chunks/Dxj7e8BX.js
+      _app/immutable/chunks/F90s6HK_.js
+      _app/immutable/chunks/FGVCSpsQ.js
+      _app/immutable/chunks/GZmu99Fo.js
+      _app/immutable/chunks/Hak9sRVf.js
+      _app/immutable/chunks/Hj_vmM07.js
+      _app/immutable/chunks/JVA7wRWo.js
+      _app/immutable/chunks/KNgW1fZo.js
+      _app/immutable/chunks/Ke-GOEW9.js
+      _app/immutable/chunks/LZCIum1w.js
+      _app/immutable/chunks/NqH9ctA4.js
+      _app/immutable/chunks/PigSugnL.js
+      _app/immutable/chunks/Qa3iLJWP.js
+      _app/immutable/chunks/V0F2hNk9.js
+      _app/immutable/chunks/Vgr6fxPS.js
+      _app/immutable/chunks/Wu2ux-Fn.js
+      _app/immutable/chunks/YB8mb-y7.js
+      _app/immutable/chunks/YlWmQdSJ.js
+      _app/immutable/chunks/YlzcZYWN.js
+      _app/immutable/chunks/ZpNubZZ_.js
+      _app/immutable/chunks/aGu1RaYf.js
+      _app/immutable/chunks/aHBM9jLK.js
+      _app/immutable/chunks/aZNm1DXx.js
+      _app/immutable/chunks/bShcHfOZ.js
+      _app/immutable/chunks/cD8rF-Vw.js
+      _app/immutable/chunks/dTiwAriW.js
+      _app/immutable/chunks/hBR4I1od.js
+      _app/immutable/chunks/hKzGh-52.js
+      _app/immutable/chunks/iLCLl-5n.js
+      _app/immutable/chunks/ifxXhTOO.js
+      _app/immutable/chunks/jK6vAkqq.js
+      _app/immutable/chunks/lM-YLvZH.js
+      _app/immutable/chunks/nSe0mzJm.js
+      _app/immutable/chunks/oUUdvLrs.js
+      _app/immutable/chunks/p0dfWXuO.js
+      _app/immutable/chunks/p0pDTEuW.js
+      _app/immutable/chunks/p7Fa3A78.js
+      _app/immutable/chunks/qGz9CBa_.js
+      _app/immutable/chunks/rqf_V7Lc.js
+      _app/immutable/chunks/tFw2_zZo.js
+      _app/immutable/chunks/tYyfRjr6.js
+      _app/immutable/chunks/tnVFwE0j.js
+      _app/immutable/chunks/tuAJdZsI.js
+      _app/immutable/chunks/upDuL0ca.js
+      _app/immutable/chunks/wv2tBZQi.js
+      _app/immutable/chunks/xylFSQAW.js
+      _app/immutable/chunks/zdpkyKaR.js
+      _app/immutable/entry/app.jRarI89m.js
+      _app/immutable/entry/payload.DSmR2FwN.js
+      _app/immutable/entry/start.CJOmiUY4.js
+      _app/immutable/nodes/0.CihHiGz1.js
+      _app/immutable/nodes/1.CDea5ceZ.js
+      _app/immutable/nodes/2.D8SXf0iF.js
+      _app/immutable/nodes/3.D4DV8OFQ.js
+      _app/immutable/nodes/4.D7y4OscG.js
+      _app/immutable/nodes/5.V9K599T-.js
+      _app/immutable/nodes/6.DXdTZ0QX.js
+      _app/immutable/nodes/7.DPsA-hsX.js
+      _app/version.json
+      apple-splash-landscape-1136x640.png
+      apple-splash-landscape-1334x750.png
+      apple-splash-landscape-2266x1488.png
+      apple-splash-landscape-2360x1640.png
+      apple-splash-landscape-2388x1668.png
+      apple-splash-landscape-2532x1170.png
+      apple-splash-landscape-2556x1179.png
+      apple-splash-landscape-2622x1206.png
+      apple-splash-landscape-2732x2048.png
+      apple-splash-landscape-2778x1284.png
+      apple-splash-landscape-2796x1290.png
+      apple-splash-landscape-2868x1320.png
+      apple-splash-landscape-dark-1136x640.png
+      apple-splash-landscape-dark-1334x750.png
+      apple-splash-landscape-dark-2266x1488.png
+      apple-splash-landscape-dark-2360x1640.png
+      apple-splash-landscape-dark-2388x1668.png
+      apple-splash-landscape-dark-2532x1170.png
+      apple-splash-landscape-dark-2556x1179.png
+      apple-splash-landscape-dark-2622x1206.png
+      apple-splash-landscape-dark-2732x2048.png
+      apple-splash-landscape-dark-2778x1284.png
+      apple-splash-landscape-dark-2796x1290.png
+      apple-splash-landscape-dark-2868x1320.png
+      apple-splash-portrait-1170x2532.png
+      apple-splash-portrait-1179x2556.png
+      apple-splash-portrait-1206x2622.png
+      apple-splash-portrait-1284x2778.png
+      apple-splash-portrait-1290x2796.png
+      apple-splash-portrait-1320x2868.png
+      apple-splash-portrait-1488x2266.png
+      apple-splash-portrait-1640x2360.png
+      apple-splash-portrait-1668x2388.png
+      apple-splash-portrait-2048x2732.png
+      apple-splash-portrait-640x1136.png
+      apple-splash-portrait-750x1334.png
+      apple-splash-portrait-dark-1170x2532.png
+      apple-splash-portrait-dark-1179x2556.png
+      apple-splash-portrait-dark-1206x2622.png
+      apple-splash-portrait-dark-1284x2778.png
+      apple-splash-portrait-dark-1290x2796.png
+      apple-splash-portrait-dark-1320x2868.png
+      apple-splash-portrait-dark-1488x2266.png
+      apple-splash-portrait-dark-1640x2360.png
+      apple-splash-portrait-dark-1668x2388.png
+      apple-splash-portrait-dark-2048x2732.png
+      apple-splash-portrait-dark-640x1136.png
+      apple-splash-portrait-dark-750x1334.png
+      apple-touch-icon-180x180.png
+      build.json
+      config.json
+      favicon-dark.ico
+      favicon-dark.svg
+      favicon.ico
+      favicon.svg
+      index.html
+      manifest.webmanifest
+      maskable-icon-512x512.png
+      pwa-192x192.png
+      pwa-512x512.png
+      pwa-64x64.png
+      recommended-mcp/context7.png
+      recommended-mcp/exa.ico
+      recommended-mcp/github-dark.png
+      recommended-mcp/github-light.png
+      recommended-mcp/huggingface.ico
+      service-worker.js
+      sw.js
+
+  UI: missing required asset(s):
+
+      bundle[hash].js
+      bundle[hash].css
+      workbox[hash].js
+
+  UI: hint: try cleaning your build directory:
+  <internal-notes>/worktree-adaptive/build-spec3/tools/ui/dist
+Call Stack (most recent call first):
+  <internal-notes>/worktree-adaptive/scripts/ui-assets.cmake:198 (ui_validate_assets)
+  <internal-notes>/worktree-adaptive/scripts/ui-assets.cmake:623 (emit_files)
+
+
+[182/309] Building CXX object fn/CMakeFiles/fnfl-glue.dir/glue/fnfl_glue.cpp.o
+[183/309] Building CXX object tools/server/CMakeFiles/server-context.dir/server-chat.cpp.o
+[184/309] Building CXX object tools/server/CMakeFiles/server-context.dir/server-queue.cpp.o
+[185/309] Building CXX object tools/server/CMakeFiles/server-context.dir/server-task.cpp.o
+[186/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_gu_iq3.cu.o
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+   98 | inline constexpr expert_profile expert_profiles[] = {
+      |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+[187/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_gu_iq2.cu.o
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+   98 | inline constexpr expert_profile expert_profiles[] = {
+      |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+[188/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-dense.dir/kernels/dense/dense.cu.o
+ninja: build stopped: subcommand failed.
+BUILD_RC=1
+-- llama.cpp version: 0.4.1-dev
+CMAKE_BUILD_TYPE=Release
+-- ccache found, compilation results will be cached. Disable with GGML_CCACHE=OFF.
+-- CMAKE_SYSTEM_PROCESSOR: x86_64
+-- GGML_SYSTEM_ARCH: x86
+-- ggml version: 0.24.0
+-- ggml commit:  a9629cf
+-- OpenSSL found: 3.5.5
+-- Configuring done (0.6s)
+-- Generating done (0.1s)
+-- Build files have been written to: <internal-notes>/worktree-adaptive/build-spec3
+[1/138] FNFL: the build stamp
+[2/138] Building CXX object src/CMakeFiles/llama.dir/llama.cpp.o
+[3/138] Building CXX object vendor/hash/CMakeFiles/vendor-hash.dir/hash.cpp.o
+[4/138] Building CXX object common/CMakeFiles/llama-common-base.dir/build-info.cpp.o
+[5/138] Building CXX object vendor/hash/CMakeFiles/vendor-hash.dir/sha1/sha1.c.o
+[6/138] Linking CXX static library common/libllama-common-base.a
+[7/138] Building CXX object fn/CMakeFiles/fnfl-stamp.dir/fnfl_stamp.cpp.o
+[8/138] Linking CXX static library fn/libfnfl-stamp.a
+[9/138] FNFL: checking the hub-header and no-borrowed-kernel rules
+[10/138] Building C object vendor/hash/CMakeFiles/vendor-hash.dir/sha256/sha256.c.o
+[11/138] Building C object ggml/src/CMakeFiles/ggml-base.dir/ggml.c.o
+[12/138] Linking CUDA static library fn/libfnfl-kernels-dense.a
+[13/138] Linking CXX shared library bin/libggml-base.so.0.24.0
+[14/138] Linking CXX static library fn/libfnfl-kernels-draft.a
+[15/138] Creating library symlink bin/libggml-base.so.0 bin/libggml-base.so
+[16/138] Building CXX object tools/fnfl-splice-test/CMakeFiles/fnfl-splice-test.dir/__/server/server-splice.cpp.o
+[17/138] Linking CXX shared library bin/libggml.so.0.24.0
+[18/138] Creating library symlink bin/libggml.so.0 bin/libggml.so
+[19/138] Linking CUDA static library fn/libfnfl-kernels-head.a
+[20/138] Linking CUDA static library fn/libfnfl-kernels-ple.a
+[21/138] Building C object vendor/hash/CMakeFiles/vendor-hash.dir/xxhash/xxhash.c.o
+[22/138] Building CXX object tools/server/CMakeFiles/server-context.dir/server-common.cpp.o
+FAILED: [code=1] tools/server/CMakeFiles/server-context.dir/server-common.cpp.o 
+ccache /usr/bin/g++-13 -DGGML_SHARED -DLLAMA_SHARED -DLLAMA_SUBPROCESS -I<internal-notes>/worktree-adaptive/tools/server -I<internal-notes>/worktree-adaptive/build-spec3/tools/server -I<internal-notes>/worktree-adaptive -I<internal-notes>/worktree-adaptive/common/. -I<internal-notes>/worktree-adaptive/vendor/nlohmann/.. -I<internal-notes>/worktree-adaptive/vendor/sheredom/.. -I<internal-notes>/worktree-adaptive/src/../include -I<internal-notes>/worktree-adaptive/ggml/src/../include -isystem ~/opt/cudart-12.8/include -O3 -DNDEBUG -fPIC -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -MD -MT tools/server/CMakeFiles/server-context.dir/server-common.cpp.o -MF tools/server/CMakeFiles/server-context.dir/server-common.cpp.o.d -o tools/server/CMakeFiles/server-context.dir/server-common.cpp.o -c <internal-notes>/worktree-adaptive/tools/server/server-common.cpp
+<internal-notes>/worktree-adaptive/tools/server/server-common.cpp: In member function ‘json server_slot_stats::to_json() const’:
+<internal-notes>/worktree-adaptive/tools/server/server-common.cpp:104:9: error: ‘fnfl_adaptive_d_hist’ was not declared in this scope
+  104 |     if (fnfl_adaptive_d_hist[1] + fnfl_adaptive_d_hist[2] + fnfl_adaptive_d_hist[3] + fnfl_adaptive_d_hist[4] > 0) {
+      |         ^~~~~~~~~~~~~~~~~~~~
+<internal-notes>/worktree-adaptive/tools/server/server-common.cpp:109:47: error: ‘fnfl_adaptive_changes’ was not declared in this scope
+  109 |         base["fnfl_adaptive_changes_total"] = fnfl_adaptive_changes;
+      |                                               ^~~~~~~~~~~~~~~~~~~~~
+[23/138] Building CXX object tools/fnfl-splice-test/CMakeFiles/fnfl-splice-test.dir/fnfl-splice-test.cpp.o
+[24/138] Linking CXX shared library bin/libllama.so.0.4.1
+[25/138] Linking CXX static library fn/libfnfl-kernels-experts.a
+[26/138] Provisioning UI assets
+-- UI: gzip compression applied (<internal-notes>/worktree-adaptive/build-spec3/tools/ui/ui-gzip/_gzip)
+-- UI: embedded 76 assets
+[27/138] Building CXX object tools/server/CMakeFiles/server-context.dir/server-stream.cpp.o
+[28/138] Building CXX object tools/server/CMakeFiles/server-context.dir/server-tools.cpp.o
+[29/138] Building CXX object tools/server/CMakeFiles/server-context.dir/server-context.cpp.o
+ninja: build stopped: subcommand failed.
+BUILD_RC=1
+[1/115] Creating library symlink bin/libllama.so.0 bin/libllama.so
+[2/115] Linking CXX static library vendor/hash/libvendor-hash.a
+[3/115] FNFL: the build stamp
+[4/115] Provisioning UI assets
+-- UI: assets unchanged, skipping embedding
+[5/115] Linking CXX executable bin/fnfl-splice-test
+[6/115] Linking CXX shared library bin/libllama-common.so.0.4.1
+[7/115] Creating library symlink bin/libllama-common.so.0 bin/libllama-common.so
+[8/115] Building CXX object fn/CMakeFiles/fnfl-stamp.dir/fnfl_stamp.cpp.o
+[9/115] Linking CXX static library fn/libfnfl-stamp.a
+[10/115] FNFL: checking the hub-header and no-borrowed-kernel rules
+[11/115] Linking CXX static library fn/libfnfl-vision.a
+[12/115] Linking CXX static library fn/CMakeFiles/fnfl-kernels-experts-ladder.dir/cmake_device_link.o
+nvlink warning : Skipping incompatible '/lib/x86_64-linux-gnu/librt.a' when searching for -lrt
+nvlink warning : Skipping incompatible '/usr/lib/x86_64-linux-gnu/librt.a' when searching for -lrt
+nvlink warning : Skipping incompatible '/lib/x86_64-linux-gnu/libpthread.a' when searching for -lpthread
+nvlink warning : Skipping incompatible '/usr/lib/x86_64-linux-gnu/libpthread.a' when searching for -lpthread
+nvlink warning : Skipping incompatible '/lib/x86_64-linux-gnu/libdl.a' when searching for -ldl
+nvlink warning : Skipping incompatible '/usr/lib/x86_64-linux-gnu/libdl.a' when searching for -ldl
+[13/115] Linking CXX static library fn/libfnfl-kernels-experts-ladder.a
+[14/115] Linking CXX static library fn/libfnfl-model.a
+[15/115] Linking CXX static library fn/libfnfl-runtime.a
+[16/115] Building CXX object tools/server/CMakeFiles/server-context.dir/server-splice.cpp.o
+[17/115] Linking CXX static library fn/libfnfl-loader.a
+[18/115] Linking CXX static library fn/libfnfl-glue.a
+[19/115] Building CUDA object fn/CMakeFiles/fnfl-proto-timing.dir/proto/xp1/timing.cu.o
+[20/115] Linking CUDA static library fn/libfnfl-proto-timing.a
+[21/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/tools/cases.cpp.o
+[22/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/tools/test_dump.cpp.o
+[23/115] Building CXX object tools/server/CMakeFiles/server-context.dir/server-mcp.cpp.o
+[24/115] Building CXX object tools/server/CMakeFiles/server-context.dir/server-schema.cpp.o
+[25/115] Building CXX object tools/server/CMakeFiles/server-context.dir/server-common.cpp.o
+[26/115] Linking CXX static library tools/server/libserver-context.a
+[27/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/act/act_test.cpp.o
+[28/115] Building CXX object tools/server/CMakeFiles/llama-server-impl.dir/server.cpp.o
+[29/115] Building CXX object tools/ui/CMakeFiles/llama-ui.dir/ui.cpp.o
+[30/115] Linking CXX static library tools/ui/libllama-ui.a
+[31/115] Building CXX object tools/server/CMakeFiles/llama-server-impl.dir/server-http.cpp.o
+[32/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/qsa/qsaj_test.cpp.o
+[33/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/qsa/qa2_test.cpp.o
+[34/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/qsa/qsa_test.cpp.o
+[35/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/draft/draft_test.cpp.o
+[36/115] Building CUDA object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/experts/grids_dev_test.cu.o
+[37/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/hc/hc_test.cpp.o
+[38/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/experts/experts_prompt_test.cpp.o
+[39/115] Building CUDA object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/gdn/gdn_ref.cu.o
+[40/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/experts/experts_cpu_test.cpp.o
+[41/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/experts/grids_test.cpp.o
+[42/115] Building CXX object tools/server/CMakeFiles/llama-server-impl.dir/server-models.cpp.o
+[43/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/gdn/gdnj_test.cpp.o
+[44/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/ple_pin_test.cpp.o
+[45/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/quant/quant_test.cpp.o
+[46/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/gdn/gdn_test.cpp.o
+[47/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/ple/ple_test.cpp.o
+[48/115] Building CUDA object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/gdn/gdn_prompt_ref.cu.o
+[49/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/dense/dense_test.cpp.o
+[50/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/dense/dense_prompt_test.cpp.o
+[51/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/gdn/gdn_prompt_test.cpp.o
+[52/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/dense/dense_joint_test.cpp.o
+[53/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/hc/hc_prompt_test.cpp.o
+[54/115] Building CUDA object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/dense/dense_cold.cu.o
+[55/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/qsa/qsa_prompt_test.cpp.o
+[56/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/ple/ple_prompt_test.cpp.o
+[57/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/draft/draft_prompt_test.cpp.o
+[58/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/samp/samp_harness.cpp.o
+[59/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/xchg/xchg_test.cpp.o
+[60/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/samp/samp_joint_test.cpp.o
+[61/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/xchg/xchg2_test.cpp.o
+[62/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/xchg/x16_test.cpp.o
+[63/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/samp/samp_ref.cpp.o
+[64/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/xchg/link_test.cpp.o
+[65/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/miss_split_test.cpp.o
+[66/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/experts/experts_test.cpp.o
+[67/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/head/head_test.cpp.o
+[68/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/kernels/samp/samp_test.cpp.o
+[69/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/admission_test.cpp.o
+[70/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/model/ladder_test.cpp.o
+[71/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/layer_test.cpp.o
+[72/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/prompt_plan_test.cpp.o
+[73/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/rollback_test.cpp.o
+[74/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/model/kv_tier_test.cpp.o
+[75/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/tools/prompt_tune.cpp.o
+[76/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/mx7_check.cpp.o
+[77/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/split_test.cpp.o
+[78/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/stage_cmds.cpp.o
+[79/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/state_test.cpp.o
+[80/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/ppl.cpp.o
+[81/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/draft_cmds.cpp.o
+[82/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/joint_kl.cpp.o
+[83/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/slots_gpu_test.cpp.o
+[84/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/rollback_mu1_test.cpp.o
+[85/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/prefill_cmds.cpp.o
+[86/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/slots_test.cpp.o
+[87/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/vision_service_test.cpp.o
+[88/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/spec_cmds.cpp.o
+[89/115] Building CXX object fn/CMakeFiles/fnfl-vision-test.dir/runtime/image_rows.cpp.o
+[90/115] Building CXX object fn/CMakeFiles/fnfl-vision-test.dir/tools/fnfl_vision.cpp.o
+[91/115] Building CXX object fn/CMakeFiles/fnfl-vision-test.dir/runtime/image_rows_test.cpp.o
+[92/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/split_stage_test.cpp.o
+[93/115] Building CXX object fn/CMakeFiles/fnfl-vision-host.dir/runtime/image_rows.cpp.o
+[94/115] Building CXX object fn/CMakeFiles/fnfl-vision-test.dir/vision/vision_ref.cpp.o
+[95/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/target_cmds.cpp.o
+[96/115] Building CXX object fn/CMakeFiles/fnfl-vision-host.dir/runtime/image_rows_test.cpp.o
+[97/115] Building CXX object fn/CMakeFiles/fnfl-drive-checks.dir/runtime/vis_kl.cpp.o
+[98/115] Building CXX object fn/CMakeFiles/fnfl-vision-host.dir/vision/vision_ref.cpp.o
+[99/115] Building CXX object fn/CMakeFiles/fnfl-vision-host.dir/tools/fnfl_vision.cpp.o
+[100/115] Building CXX object fn/CMakeFiles/fnfl-vision-host.dir/vision/sizes.cpp.o
+[101/115] Building CXX object fn/CMakeFiles/fnfl-vision-host.dir/vision/image.cpp.o
+[102/115] Building CXX object tools/server/CMakeFiles/llama-server.dir/main.cpp.o
+[103/115] Building CXX object fn/CMakeFiles/fnfl-vision-test.dir/vision/vision_test_gpu.cpp.o
+[104/115] Linking CXX shared library bin/libllama-server-impl.so
+[105/115] Building CXX object fn/CMakeFiles/fnfl-drive.dir/tools/fnfl_drive.cpp.o
+[106/115] Linking CXX executable bin/llama-server
+[107/115] Building CXX object fn/CMakeFiles/fnfl-vision-host.dir/vision/weights.cpp.o
+[108/115] Building CXX object fn/CMakeFiles/fnfl-vision-host.dir/borrowed/image_decode.cpp.o
+[109/115] Building CXX object fn/CMakeFiles/fnfl-vision-test.dir/vision/vision_test_host.cpp.o
+[110/115] Building CXX object fn/CMakeFiles/fnfl-vision-host.dir/vision/vision_test_host.cpp.o
+[111/115] Linking CXX executable bin/fnfl-vision-host
+[112/115] Linking CXX executable bin/fnfl-vision-test
+[113/115] Linking CXX executable bin/fnfl-drive
+[114/115] Building CXX object tools/fnfl-chat-replay/CMakeFiles/fnfl-chat-replay.dir/fnfl-chat-replay.cpp.o
+[115/115] Linking CXX executable bin/fnfl-chat-replay
+BUILD_RC=0
