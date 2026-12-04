@@ -1,9 +1,10 @@
 {
- "generated_utc": "2026-12-04T14:10:19+00:00",
+ "generated_utc": "2026-12-04T14:12:21+00:00",
  "generator": "tools/authorship-stamp/stamp_disclosure.py",
  "base_commit": "refs/tags/v0.5.0",
+ "base_tag": "v0.5.0",
  "base_tree": "upstream fnfl-v100 v0.5.0 (tag commit 765d857)",
- "published_head": "bdfb135dc07a9d3d7a003710f28e40a2bb661937",
+ "published_head": "bc113d615ba0a9ad6041f8c676585df0dff66e38",
  "engine_production_tip": "bdfb135",
  "engine_production_source_commit": "17bfae6",
  "classes": {
