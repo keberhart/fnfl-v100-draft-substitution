@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# fnfl-lab machine-authorship notice (machine generated, see NOTICE and docs/methodology/AUTHORSHIP.md).
+# In this fork line this file was authored or modified by an AI coding agent under human
+# direction. Upstream authorship and the MIT license still cover everything not written
+# here; measurements in results/ are single-box and self-reported. Not a warranty.
 """J12: generate fn/runtime/adaptive_depth_test.cpp (template below filled with the calibration table).
 
 The stream profiles are calibrated from the REAL post-cutover soak (out/20261203-live-soak/soak.json)

@@ -1,3 +1,7 @@
+// fnfl-lab machine-authorship notice (machine generated, see NOTICE and docs/methodology/AUTHORSHIP.md).
+// In this fork line this file was authored or modified by an AI coding agent under human
+// direction. Upstream authorship and the MIT license still cover everything not written
+// here; measurements in results/ are single-box and self-reported. Not a warranty.
 // fnfl.h for the server: checks the GGUF against FNFL's model, loads it on both cards (the loader fnfl-drive uses) and
 // drives the runtime's engine (fn/runtime/runtime.h, SV1).
 

@@ -1,3 +1,7 @@
+// fnfl-lab machine-authorship notice (machine generated, see NOTICE and docs/methodology/AUTHORSHIP.md).
+// In this fork line this file was authored or modified by an AI coding agent under human
+// direction. Upstream authorship and the MIT license still cover everything not written
+// here; measurements in results/ are single-box and self-reported. Not a warranty.
 #pragma once
 
 // The PLE n-gram gather on the host (E1; FC-PLE1): each round row's 16 hashed rows of per_layer_token_embd, read from

@@ -1,3 +1,7 @@
+// fnfl-lab machine-authorship notice (machine generated, see NOTICE and docs/methodology/AUTHORSHIP.md).
+// In this fork line this file was authored or modified by an AI coding agent under human
+// direction. Upstream authorship and the MIT license still cover everything not written
+// here; measurements in results/ are single-box and self-reported. Not a warranty.
 // TTTSBS: fnfl-safety, the host safety build (no CUDA, no card): the lifetime ledger (fn/xchg/life.h) and the link's
 // test hooks (fn/xchg/link_fault.h) compiled in, under ASan + UBSan or TSan when its build directory says so.
 //   fnfl-safety safety-test [all|CASES]   the split's buffer lifetimes on the failure paths (fn/runtime/safety_test.h)
