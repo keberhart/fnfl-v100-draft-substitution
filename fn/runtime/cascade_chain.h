@@ -99,6 +99,18 @@ inline cascade_chain_out cascade_chain_build(const int32_t * ledger_tail, int32_
     return out;
 }
 
+// J17 (docs/J17-band-conditional-chain.md): the band gate on --fnfl-cascade-chain-min-gen. Host-side chain
+// drafting is permitted for a step only once the current completion has already produced at least min_gen
+// tokens. The boundary is >= and the decision is made ONCE per step (the engine evaluates it at the head of
+// its chain hook, before cascade_chain_build's link loop, so it can never drift mid-batch). min_gen 0 (the
+// default) is open at every step including gen_so_far 0: today's chain behavior, byte for byte - the knob is
+// inert by default. gen_so_far is NEVER negative (the engine's own per-completion counter, slot_rt::n_gen),
+// so min_gen <= 0 is open unconditionally. Closed: the hook returns k 0 and the step takes its arm's incumbent
+// path (draft + substitute hook as configured) - never a half-chain state.
+inline bool cascade_chain_gate_open(int32_t gen_so_far, int32_t min_gen) {
+    return gen_so_far >= min_gen;
+}
+
 // Wiring state (the engine arms this from engine_config at init and at every cascade hook call, mirroring
 // fnfl_arm_adaptive): dark unless cascade n-grams are ON and cascade_mode == 3 (chain). Modes 0/1/2 arm with
 // cap_eff 0, so no chain output is possible and no telemetry can appear - the take-1 zero-histogram guard.
@@ -107,17 +119,23 @@ struct cascade_chain_state {
     int32_t cap = 0;        // effective chain ceiling (0: dark); clamped to 1..cascade_chain_max when armed
     int32_t min_order = 0;  // copy of the (possibly gate-adapted) substitution gate order, census only
     int32_t lead = 0;       // copy of the substitution gate lead, census only
+    int32_t min_gen = 0;    // J17: copy of --fnfl-cascade-chain-min-gen (0: the gate is open everywhere)
     int32_t last_order = 0; // the last build's first accepted link: longest key order / lead (census only,
     int32_t last_lead = 0;  //   the engine copies them into step_info::cascade_order / cascade_lead)
     bool dark() const { return !armed || cap < 1; }
 };
 
+// The J17 chain_min_gen parameter (default 0: the pre-J17 calls compile unchanged and arm an always-open gate,
+// i.e. today's behavior) is read at init/rebind only - the same discipline as cascade_chain / cascade_min_order
+// / cascade_lead. Negative config values clamp to 0 (the CLI refuses them; the engine clamps anyway).
 inline void fnfl_arm_cascade_chain(cascade_chain_state & st, int32_t cascade_ngram, int32_t cascade_mode,
-                                   int32_t cascade_chain, int32_t cascade_min_order, int32_t cascade_lead) {
+                                   int32_t cascade_chain, int32_t cascade_min_order, int32_t cascade_lead,
+                                   int32_t chain_min_gen = 0) {
     st.armed = cascade_ngram > 0 && cascade_mode == 3;
     st.cap = st.armed ? std::clamp(cascade_chain, 1, cascade_chain_max) : 0;
     st.min_order = cascade_min_order;
     st.lead = cascade_lead;
+    st.min_gen = std::max(0, chain_min_gen);
 }
 
 // The committed-links account (engine step_leave and the server census use THIS rule, single source): a chain

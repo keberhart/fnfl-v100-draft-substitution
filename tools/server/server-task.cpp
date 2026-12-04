@@ -1673,8 +1673,12 @@ std::string server_task_result_metrics::to_metrics() {
     }
 
     // J14 (cascade chain): the chain mode's telemetry, emitted once chain steps actually ran (off / modes
-    // append / substitute: the counters stay zero and these lines never appear)
-    if (metrics.fnfl_chain_steps > 0) {
+    // append / substitute: the counters stay zero and these lines never appear).
+    // J17 (band gate): the block widens to gated-only activity (a chain window whose every eligible step the
+    // min-gen gate refused must still show its census: steps 0 plus the gated-out count and the gate value);
+    // with min_gen 0 the gate never fires, the widened condition equals the old one, and the new lines carry
+    // zeros. The JSON server_slot_stats block stays out (the J12/e4f8bba precedent: prometheus lines only)
+    if (metrics.fnfl_chain_steps > 0 || metrics.fnfl_chain_gated > 0) {
         prometheus << "# HELP llamacpp:fnfl_chain_steps_total FNFL chain steps (whole draft built from gated "
                       "ngram lookups, no MTP draft passes)\n"
                    << "# TYPE llamacpp:fnfl_chain_steps_total counter\n"
@@ -1688,6 +1692,14 @@ std::string server_task_result_metrics::to_metrics() {
         prometheus << "# HELP llamacpp:fnfl_chain_hits_total FNFL chain links verified and committed\n"
                    << "# TYPE llamacpp:fnfl_chain_hits_total counter\n"
                    << "llamacpp:fnfl_chain_hits_total " << metrics.fnfl_chain_hits << "\n";
+        prometheus << "# HELP llamacpp:fnfl_chain_gated_total FNFL chain-eligible steps refused by the band gate "
+                      "(--fnfl-cascade-chain-min-gen)\n"
+                   << "# TYPE llamacpp:fnfl_chain_gated_total counter\n"
+                   << "llamacpp:fnfl_chain_gated_total " << metrics.fnfl_chain_gated << "\n";
+        prometheus << "# HELP llamacpp:fnfl_chain_gate_min_gen FNFL band gate value N: chain drafting only after "
+                      "N tokens generated in the completion\n"
+                   << "# TYPE llamacpp:fnfl_chain_gate_min_gen gauge\n"
+                   << "llamacpp:fnfl_chain_gate_min_gen " << metrics.fnfl_chain_gate_min_gen << "\n";
     }
 
     return prometheus.str();

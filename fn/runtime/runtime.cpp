@@ -386,10 +386,12 @@ bool engine::init(std::unique_ptr<model::model> m, const engine_config & c, std:
         // fires), so cascade off and modes 0/1/2 are byte-identical today's behaviour - the zero-histogram
         // guard for a chain window
         fnfl_arm_cascade_chain(x.chain, c_.cascade_ngram, c_.cascade_mode, c_.cascade_chain, c_.cascade_min_order,
-                               c_.cascade_lead);
+                               c_.cascade_lead, c_.cascade_chain_min_gen);
         x.chain_steps = 0;
         x.chain_committed = 0;
         x.chain_avoided = 0;
+        x.chain_gated_out = 0; // J17 (band gate census, per-request like the rest of the chain account)
+        x.chain_first_gen = -1;
         for (auto & v : x.chain_hist) {
             v = 0;
         }
@@ -514,11 +516,12 @@ std::string engine::settings() const {
     const target * t = s_.empty() ? nullptr : s_[0].t.get();
     char buf[1792];
     // J14 (settings self-declaration, the settings-proof law): mode 3 declares itself as chain with its chain
-    // length and the exact gate; modes 0/1/2 and off keep the wording they had before this feature, byte for byte
+    // length and the exact gate; modes 0/1/2 and off keep the wording they had before this feature, byte for byte.
+    // J17: mode 3 additionally declares its band gate (min-gen); the other wordings are untouched
     char casc_txt[192];
     if (c_.cascade_mode == 3) {
-        snprintf(casc_txt, sizeof(casc_txt), "mode chain, chain length %d (gate order >= %d, lead >= %d)",
-                 c_.cascade_chain, c_.cascade_min_order, c_.cascade_lead);
+        snprintf(casc_txt, sizeof(casc_txt), "mode chain, chain length %d (gate order >= %d, lead >= %d), min-gen %d",
+                 c_.cascade_chain, c_.cascade_min_order, c_.cascade_lead, c_.cascade_chain_min_gen);
     } else {
         snprintf(casc_txt, sizeof(casc_txt), "mode %s, substitute gate order >= %d, lead >= %d",
                  c_.cascade_mode == 2 ? "substitute" : c_.cascade_mode == 1 ? "append" : "off", c_.cascade_min_order,
@@ -673,11 +676,30 @@ void engine::cascade_subst(slot_rt & x, target & t, step_info & s) {
 // step_propose skip draft_step (target's draft-delta contract: draft_n() stands at the committed position, and
 // step_close's draft_catchup advances it by exactly the accepted rows) and skip the substitute hook - exactly one
 // cascade mode fires a step.
-int32_t engine::cascade_chain_step(slot_rt & x, target & t, int32_t cap, int32_t * links) {
+int32_t engine::cascade_chain_step(slot_rt & x, target & t, int32_t cap, int32_t * links, int32_t * gate_refused) {
     fnfl_arm_cascade_chain(x.chain, c_.cascade_ngram, c_.cascade_mode, c_.cascade_chain, c_.cascade_min_order,
-                           c_.cascade_lead); // per-step rebind: engine_config is the single source
+                           c_.cascade_lead, c_.cascade_chain_min_gen); // per-step rebind: engine_config is the single source
     if (x.chain.dark() || x.casc.order <= 0 || cap < 1) {
         return 0; // dark: no chain output is possible, and the table is not touched
+    }
+    // J17 (band gate, docs/J17-band-conditional-chain.md): chain drafting runs only once the OPEN completion has
+    // already generated >= cascade_chain_min_gen tokens. gen_so_far is the engine's own per-completion counter,
+    // slot_rt::n_gen (runtime.h; engine::step_leave advances it by the closed step's tokens, the request's prefill/
+    // restore/read_begin reset it to 0) - no new counter, no wall time, nothing global. ONE decision here, at the
+    // head of the hook, before any lookup or table sync: the boundary is >=, and it cannot drift mid-batch (the
+    // hook runs once a step in every lane: engine::step, the joint members, the alone fallbacks). min_gen 0 (the
+    // default): cascade_chain_gate_open is true at every gen_so_far, this line is a pass-through and the whole
+    // J14 path follows byte for byte. Closed: the step falls back to its arm's incumbent path (draft + substitute
+    // hook as configured) - k 0 here is today's zero-hit fallback shape, never a half-chain state - and the census
+    // records it (x.chain_gated_out for the request line, *gate_refused for the step's record and /metrics).
+    if (!cascade_chain_gate_open(x.n_gen, x.chain.min_gen)) {
+        ++x.chain_gated_out;
+        if (gate_refused != nullptr) {
+            *gate_refused = 1;
+        }
+        x.chain.last_order = 0;
+        x.chain.last_lead  = 0;
+        return 0;
     }
     // J12 (cascade coupling): the effective substitute gate order for this step, exactly as cascade_subst computes
     // it. Off (the default; the J14 windows run cascade_adaptive 0): order_or returns c_.cascade_min_order verbatim.
@@ -707,6 +729,11 @@ int32_t engine::cascade_chain_step(slot_rt & x, target & t, int32_t cap, int32_t
     const int32_t k = std::min(cr.k, max_spec_d); // row ceiling twice rather than trust one clamp
     for (int32_t j = 0; j < k; ++j) {
         links[j] = cr.links[size_t(j)];
+    }
+    // J17 (witness): the gate datum the harvest reads - the generated-token count (n_gen at the step, the same
+    // value the gate compared) at which this request's FIRST chained step happened. -1: no chain step ran
+    if (k >= 1 && x.chain_first_gen < 0) {
+        x.chain_first_gen = x.n_gen;
     }
     return k;
 }
@@ -766,20 +793,28 @@ void engine::finish(slot_rt & x, const char * ended) {
     // J14 (chain mode 3): the chain's per-request census line (its own line, the J10 cascade / J12 adaptive
     // precedent: every existing FNFL parser untouched): printed ONLY when mode 3 ran at least one chain step -
     // a cascade-off arm, a mode 0/1/2 arm and an armed-but-no-hit chain arm print zero such lines (the
-    // zero-histogram guard: an empty census in a chain window is an engine defect, not a quiet arm)
-    if (c_.cascade_ngram > 0 && c_.cascade_mode == 3 && x.chain_steps > 0) {
+    // zero-histogram guard: an empty census in a chain window is an engine defect, not a quiet arm).
+    // J17 (band gate): the line carries the gate datum the harvest reads - "gate N_gen G" (G: the completion's
+    // generated-token count at its FIRST chained step, -1: no chain step) and "gated-out steps S" (chain-eligible
+    // speculative steps the min-gen gate refused). The print condition widens by the gated-out count only: with
+    // min-gen 0 the gate never fires (S 0) and the line keeps its J14 shape and format byte for byte; a gated-
+    // out-only request prints "steps 0" - proof the gate did what it was told instead of an inference
+    if (c_.cascade_ngram > 0 && c_.cascade_mode == 3 && (x.chain_steps > 0 || x.chain_gated_out > 0)) {
         fprintf(stderr,
                 "FNFL chain: steps %lld, links 1:%lld 2:%lld 3:%lld 4:%lld; committed %lld; mtp passes avoided "
-                "%lld\n",
+                "%lld; gate N_gen %lld; gated-out steps %lld\n",
                 static_cast<long long>(x.chain_steps), static_cast<long long>(x.chain_hist[1]),
                 static_cast<long long>(x.chain_hist[2]), static_cast<long long>(x.chain_hist[3]),
                 static_cast<long long>(x.chain_hist[4]), static_cast<long long>(x.chain_committed),
-                static_cast<long long>(x.chain_avoided));
+                static_cast<long long>(x.chain_avoided), static_cast<long long>(x.chain_first_gen),
+                static_cast<long long>(x.chain_gated_out));
         fflush(stderr);
     }
     x.chain_steps     = 0; // per-request telemetry counters (reset like the cascade and adaptive ones)
     x.chain_committed = 0;
     x.chain_avoided   = 0;
+    x.chain_gated_out = 0; // J17
+    x.chain_first_gen = -1;
     for (int32_t j = 1; j <= cascade_chain_max; ++j) {
         x.chain_hist[j] = 0;
     }
@@ -1240,7 +1275,7 @@ run_status engine::step_enter(int32_t slot, const int32_t * out, int32_t & b) {
 }
 
 run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end, int32_t * d_out, int32_t * a_out,
-                        int32_t * chain_out, int32_t * chain_committed_out) {
+                        int32_t * chain_out, int32_t * chain_committed_out, int32_t * chain_gated_out) {
     n_out = 0;
     end = false;
     const double     t0 = pace::clock_ms();
@@ -1301,7 +1336,7 @@ run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end
     chain_propose_fn chain;
     if (c_.cascade_ngram > 0 && c_.cascade_mode == 3) {
         chain = [this, &x, &s](target & t, int32_t cap, int32_t * links) {
-            const int32_t k = cascade_chain_step(x, t, cap, links);
+            const int32_t k = cascade_chain_step(x, t, cap, links, &s.chain_gated); // J17: a gate refusal rides the step record
             if (k >= 1) {
                 s.cascade_order = x.chain.last_order; // the census gate report, like cascade_subst's
                 s.cascade_lead  = x.chain.last_lead;
@@ -1311,7 +1346,8 @@ run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end
     }
     const bool ran = runtime::step(*s_[size_t(slot)].t, b, spec_d, eog(slot), s, err_, nullptr, cascade_token,
                                    subst ? &subst : nullptr, chain ? &chain : nullptr);
-    const run_status st   = step_leave(slot, ran, s, out, n_out, end, d_out, a_out, chain_out, chain_committed_out);
+    const run_status st   = step_leave(slot, ran, s, out, n_out, end, d_out, a_out, chain_out, chain_committed_out,
+                                       chain_gated_out);
     const bool       left = st != run_status::ok || end;
     pace_steps(&slot, 1, t0, &left);
     return st;
@@ -1356,7 +1392,8 @@ void engine::step_joint(const int32_t * slots, int32_t n, joint_step_out * res) 
 }
 
 run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32_t * out, int32_t & n_out, bool & end,
-                              int32_t * d_out, int32_t * a_out, int32_t * chain_out, int32_t * chain_committed_out) {
+                              int32_t * d_out, int32_t * a_out, int32_t * chain_out, int32_t * chain_committed_out,
+                              int32_t * chain_gated_out) {
     slot_rt & x = s_[size_t(slot)];
     // J11-M (draft telemetry): a step reports no drafts unless its record says otherwise
     if (d_out != nullptr) {
@@ -1371,6 +1408,11 @@ run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32
     }
     if (chain_committed_out != nullptr) {
         *chain_committed_out = 0;
+    }
+    // J17 (band gate census): the step record carries the refusal (1: chain-eligible and gate-closed; 0 anywhere
+    // else, off-invariance by construction - the hook never sets it on dark arms or modes 0/1/2)
+    if (chain_gated_out != nullptr) {
+        *chain_gated_out = s.chain_gated;
     }
     if (!ran) {
         const std::string what = "step: " + err_;
@@ -1516,7 +1558,7 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
     }
     const auto leave = [&](int32_t k, bool ran, const step_info & s) {
         res[k].st = step_leave(slots[k], ran, s, res[k].out, res[k].n_out, res[k].end, &res[k].d, &res[k].a,
-                               &res[k].chain, &res[k].chain_committed);
+                               &res[k].chain, &res[k].chain_committed, &res[k].chain_gated);
         res[k].why = res[k].st == run_status::ok ? std::string() : err_;
     };
     if (!mem.empty()) {
@@ -1588,7 +1630,7 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
             chain_propose_fn chain;
             if (chain_mode) {
                 chain = [this, k, slots, &s](target & t, int32_t cap, int32_t * links) {
-                    const int32_t kk = cascade_chain_step(s_[size_t(slots[k])], t, cap, links);
+                    const int32_t kk = cascade_chain_step(s_[size_t(slots[k])], t, cap, links, &s[k].chain_gated);
                     if (kk >= 1) {
                         s[k].cascade_order = s_[size_t(slots[k])].chain.last_order;
                         s[k].cascade_lead  = s_[size_t(slots[k])].chain.last_lead;
@@ -1701,7 +1743,7 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
         chain_propose_fn chain;
         if (c_.cascade_ngram > 0 && c_.cascade_mode == 3) {
             chain = [this, k, slots, &s](target & t, int32_t cap, int32_t * links) {
-                const int32_t kk = cascade_chain_step(s_[size_t(slots[k])], t, cap, links);
+                const int32_t kk = cascade_chain_step(s_[size_t(slots[k])], t, cap, links, &s.chain_gated);
                 if (kk >= 1) {
                     s.cascade_order = s_[size_t(slots[k])].chain.last_order;
                     s.cascade_lead  = s_[size_t(slots[k])].chain.last_lead;
