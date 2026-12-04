@@ -1,0 +1,89 @@
+{
+  "schema": "fnfl-speculative/design-abc/v1",
+  "date": "2026-12-03",
+  "agent": "sa-0-e45ce1fd (design phase only: no builds, no GPU, no prod, no push)",
+  "refs": {
+    "baseline": "leakhunt-borrow engine tip 8d20584",
+    "branches": {
+      "fnfl-spec/cascade-subst": "8d20584 + 0e45560 + 088d524 (clean cherry-picks of cascade-t5b 9833570+28ea287, zero conflicts) + d501935 (J10-C substitution) + f230af0 (B stacked); worktree <internal-notes>/worktree",
+      "fnfl-spec/metrics-fill": "8d20584 + 123f220 (standalone B, +69/-8, 5 files); worktree <internal-notes>/<internal-notes>"
+    },
+    "verification": "g++ -fsyntax-only -std=c++17 clean on fn/runtime/runtime.cpp, fn/glue/fnfl_glue.cpp, tools/server/server-context.cpp on BOTH branches (host-only; full build/tests are the parent's)"
+  },
+  "subset_findings": {
+    "restricts_draft_proposals": true,
+    "mechanism": [
+      "Draft head = per-card half of the 65,536-ID subset, argmax/pick over subset only: fn/model/draft.h:10, draft.h:59 (logits [4][32768] over card's subset half), draft.h:85-91 (draft_head_fill); GGML_OP_DRAFT_PICK candidates are subset rows (ggml/src/ggml-draft-pick.h:5), outputs [0] token id [1] subset row [2] q(token) [3] p0 [4] n_q [5] pick index [6] chain-left-none + q row (:25-26); sampled gate target.cpp:695 (prod temp 1.0 top-k 20 -> SP1 live)"
+    ],
+    "out_of_subset_behavior": [
+      "T0 greedy accept d.tok[t+1]==d.argmax[t] (fn/kernels/samp/samp.cu:2097): out-of-subset target argmax can never match subset argmax -> chain break",
+      "T>0 exact rejection u*q(x)<p(x) (samp.cu:1015; host samp_ref.cpp:368-369); q_list[t] written by draft pick for draft rows only (samp.cu:978-987, read :990); absent token q=0 (samp.cu:994; ref_q::at samp_ref.cpp:279) -> token lives only in residual max(0,p-q) (samp_ref.cpp:296,:325) -> never draftable, hard chain break; no special rejection code exists or is needed",
+      "Cost per occurrence: burned already-paid verify row + lost continuation; census chain completion 0.32 short .. 0.10 xdeep upper-bounds extension"
+    ],
+    "file_format": "whitespace-separated ints (one/line); each ID in [0,248320), unique, EOF-clean, exactly 65,536; home-relative ~/ expanded (fn/model/draft.cpp:1264-1288 read_draft_subset); knob --fnfl-draft-subset common/arg.cpp:4204",
+    "provenance": "single import commit d3ca790 'FNFL v0.1.0'; selection script not in repo; draft.h:90 points to external DR1 Stage-C artifact work/DR1/stageC/subset/draft-subset.ids; selection rule UNVERIFIED",
+    "composition_measured": {
+      "sorted_on_disk": false, "first_line": 248044, "last_line": 55437,
+      "id_set_runs": 7652,
+      "low_block": {"range": "0..55448", "count": 55449, "share_of_subset": 0.846},
+      "tail_block": {"range": "248044..248319", "count": 276, "note": "vocabulary end: special/EOS zone"},
+      "middle_scattered": 9811,
+      "correction": "earlier '50,188 contiguous runs' figure measured on-disk line adjacency, not ID-set runs",
+      "implication": "head covers the frequent low-ID core; out-of-subset exposure concentrates in the ~183k middle band"
+    },
+    "audit_tool": {
+      "path": "tools/subset-audit/subset_audit.py (worktree; py_compile clean; composition + windows-harvest modes smoke-tested)",
+      "routes": "POST /tokenize on live prod one-request-at-a-time (--max-requests 200 --sleep 0.3, w203 precedent, vocab-only CPU call) OR offline HF transformers --tokenizer; refuses to run without a real tokenizer route (exit 3)",
+      "outputs": "subset_composition.json, coverage.json (overall + census bands short/mid/deep/xdeep per tools/census/census.py:30-33), coverage.tsv, out_of_subset.tsv (top 60)",
+      "unverified": "response-side (generated tokens) coverage needs post-B window metrics or an authorized /completion echo"
+    }
+  },
+  "fill_patch": {
+    "branch": "fnfl-spec/metrics-fill @ 123f220 (standalone at 8d20584); also f230af0 on cascade-subst",
+    "data_exists": "step_info kind==2 carries d (step_propose, fn/runtime/runtime.cpp:150-177 @8d20584) and a (step_close/step_cut a=rv.n_out-1, feeding the FNFL request line) — no new measurement needed",
+    "gap": "fnfl_step_result{tokens,n_tokens,end} (fn/fnfl.h:176-182 @8d20584) carried no draft record; apply_step bumped only n_gen; counters server-common.h:265-267 + metrics.n_accepted_per_pos server-common.h:386 + /metrics lines server-task.cpp:1650-1656 + Prometheus server-task.cpp:1649-1654 all existed unfilled (verified zero live per STATUS 5.2)",
+    "plumbing": [
+      "runtime.h: joint_step_out gains d/a; engine::step gains optional d_out/a_out; private step_leave gains d_out/a_out",
+      "runtime.cpp: step_leave zeroes outs on failure / writes s.d,s.a on kind==2 (def branch:1177); engine::step def branch:1090 passes them; step_joint_body leave lambda passes &res[k].d,&res[k].a (branch:1302)",
+      "fn/fnfl.h: fnfl_step_result gains d/a",
+      "fn/glue/fnfl_glue.cpp: fnfl_step / fnfl_step_joint / fnfl_step_pipe copy d/a (branch 783-795, 806-830, 836-870)",
+      "server-context.cpp: server_slot gains n_accepted_per_pos (cleared at reset :145); apply_step accumulates n_draft_tokens+=d, n_draft_accepted+=a, n_draft_verif_steps+=min(d,a+1), per_pos[j]+=(a>j); metrics_on_prediction (single call site server-context.cpp:758, per slot reset) merges per-slot histogram into metrics.n_accepted_per_pos"
+    ],
+    "semantics_chosen": "n_draft_verif_steps = accepted + first-rejected draft (mainline llama.cpp parity); n_accepted_per_pos[j] = accepted count at proposal position j; rides already-shipped /metrics + Prometheus serialization (no endpoint work)",
+    "split_path": "pipe/split stays d/a=0 by design: leader::group_end wire record (fn/runtime/stage.cpp:1719-1794, engine::split_leave branch runtime.cpp:1469) carries next_d/next_prop but no completing-step d/a; prod is single-box (--fnfl-split-layer default 0, arg.cpp:4416-4418; no split flag in w220 rail)",
+    "patch_files": ["design/patches/standalone-B/0001-*.patch", "design/patches/B_standalone_vs_8d20584.diff", "design/patches/0004-*.patch (B stacked on C)"]
+  },
+  "substitution_patch": {
+    "branch": "fnfl-spec/cascade-subst @ d501935 (cascade rebase 0e45560+088d524 + substitution)",
+    "rebase_evidence": "cherry-pick of 9833570+28ea287 onto 8d20584: zero conflicts; prod drift 09e18b8..8d20584 on runtime.cpp +92/-1 (Route B vision) — no overlap (diffs at <internal-notes>
+    "w203_causal_finding": "verified: prod (-np 2, single box) routes two generating slots through engine::step_joint (tu_decode, server-context.cpp:2218-2290 @8d20584); T5b's append hook lived only in engine::step -> append cascade could not fire at prod topology",
+    "mechanism": "gated cascade candidate REPLACES s.prop[d-1]; s.d unchanged -> verified on the d+1 rows already paid, zero new row; candidate computed post-draft via draft_subst_fn hook (runtime.h branch:89; called step_propose branch:177) -> engine::cascade_subst (branch runtime.cpp:576-603): key = committed ledger tail (<=cascade_ngram) x s.prop[0..d-2]; table observes committed transitions only (cascade_sync/observe branch runtime.cpp:549-566) -> speculative prefixes match only previously-verified-and-committed continuations",
+    "gate": "cascade_lookup::lookup_subst (fn/runtime/cascade_ngram.h branch): longest available key; key order >= --fnfl-cascade-min-order (default 2) AND argmax lead (entry.count +1/-1 lead semantics) >= --fnfl-cascade-lead (default 2); no shorter-key fallback; d<2 never substituted",
+    "lanes": "substitute hooks joint draft fill (branch runtime.cpp:1340-1347), per-member fallback draft (:1353-1358), joint-off alone loop (:1451-1458); append stays byte-identical T5b/w203 control (engine::step lane only)",
+    "expected_value": "prod d3 census marginals row2~0.75/row3~0.50/row4~0.32 accepted tok/step; substitution pays iff cascade candidate acceptance at slot3 > MTP's: absolute >0.32 tok/step or conditional (chain reached slot2) >0.32/0.50 ~= 0.64; zero row cost collapses the append break-even (0.55-0.60 tokens via +1.13..+2.46ms row price) to a pure quality swap",
+    "semantic_risk": "at the substituted slot verify tests the candidate against the draft's q_list (samp.cu:990): candidate outside kept list -> qx=0 (samp.cu:994) -> u*0<p(x) accepts ~1 while p(x)>0 (match-style acceptance, biased toward attested continuations; mainline ngram speculators behave the same without rejection); exact 'coupon' alternative (synthetic q_list {x:q=1} -> accept w.p. p(x), residual exact) deferred: needs draft-pick/verify device plumbing; T5b append-row q_list state (stale vs zero) UNVERIFIED kernel-level",
+    "knobs": "--fnfl-cascade-mode off|append|substitute (default append; inert unless --fnfl-cascade-ngram K), --fnfl-cascade-lead 1..8 (2), --fnfl-cascade-min-order 1..4 (2) [branch common/arg.cpp:4422-4456]; server-only, invalid values throw",
+    "telemetry": "settings line prints cascade mode/gate (branch runtime.cpp:479-490); mode-aware per-request 'FNFL cascade:' line fires whenever mode on and cascade fired (branch:634-656): mode, census band, order, spec_d, fired/speculative steps, committed hits, table entries/cap/KiB; counters casc_sub/casc_sub_hit (runtime.h slot_rt:534; step_leave accounting branch runtime.cpp:1205-1222; hit = full-chain accepted AND candidate survived EOS cut)",
+    "window_plan": "3 arms at prod shape: OFF | substitute(min-order 2, lead 2) | substitute(min-order 3, lead 1), with B built so /metrics draft_n_accepted_per_pos gives per-row truth; promote arm beating OFF on wall_med per band; append arm only meaningful on -np 1 rail",
+    "patch_files": ["design/patches/0001-*.patch", "design/patches/0002-*.patch", "design/patches/0003-*.patch", "design/patches/C_full_vs_8d20584.diff"]
+  },
+  "risks_open": [
+    "BIASED ACCEPTANCE at substituted slot (qx=0 match-style) vs exact coupon scheme (device plumbing deferred): parent's semantic decision before any window",
+    "substitute hit quality unmeasured: gate defaults (min-order 2, lead 2) are analytical, not empirical; window decides",
+    "keys containing speculative prefixes learn only from committed chains: expected band-dependent hit rate, UNVERIFIED",
+    "T5b append-row kernel q_list state (stale vs zero) UNVERIFIED — build-window forensics item; may partially explain w203's 15% 'hit' as chain-completion rate",
+    "append mode remains inert on joint lanes at -np 2 (kept as byte-identical w203 control only)",
+    "split-pipe telemetry stays zero by design (prod non-split; wire-record d/a extension deferred)",
+    "subset selection rule undocumented in repo (external DR1 artifact) — provenance UNVERIFIED",
+    "no builds or tests run in this design phase (per hard rules); only -fsyntax-only verification",
+    "response-side subset coverage unmeasured until post-B window or authorized /completion echo"
+  ],
+  "artifacts": {
+    "DESIGN.md": "<internal-notes>/worktree/design/DESIGN.md",
+    "patches": "<internal-notes>/worktree/design/patches/ (0001-0004, C_full_vs_8d20584.diff, B_standalone_vs_8d20584.diff, standalone-B/0001, README.md)",
+    "audit_tool": "<internal-notes>/worktree/tools/subset-audit/subset_audit.py",
+    "audit_output_smoke": "<internal-notes>/out/subset-audit-test/subset_composition.json",
+    "report": "<internal-notes>/worktree/design/report.json",
+    "scratch_diffs": "/home/operator/.hermes/cache/scratch/fnflspec/{cascade-t5b-full.diff, prod-drift.diff}"
+  }
+}

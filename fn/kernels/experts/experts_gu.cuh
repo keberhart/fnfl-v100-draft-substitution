@@ -503,14 +503,20 @@ static_assert(pairs_are(gu_iq2::pairs,
                           pair_key(dfmt::iq4_xs, dfmt::q6_k), pair_key(dfmt::iq3_s, dfmt::iq4_xs),
                           pair_key(dfmt::iq3_s, dfmt::iq3_s), pair_key(dfmt::q4_k, dfmt::iq3_s),
                           pair_key(dfmt::q4_k, dfmt::q5_k), pair_key(dfmt::q5_k, dfmt::q4_k),
-                          pair_key(dfmt::iq4_xs, dfmt::q4_k), pair_key(dfmt::iq4_xs, dfmt::iq4_xs) }),
-              "the IQ2 body's pairs");
+                          pair_key(dfmt::iq4_xs, dfmt::q4_k), pair_key(dfmt::iq4_xs, dfmt::iq4_xs),
+                          pair_key(dfmt::q8_0, dfmt::q8_0) }),
+              "the IQ2 body's pairs");                          // IQ3E (w168c): the file's (Q8_0, Q8_0) pair joins
+                                                              // both families last (profile order); the bodies'
+                                                              // written-out lists carry it too
 static_assert(pairs_are(gu_iq3::pairs,
                         { pair_key(dfmt::iq4_xs, dfmt::q6_k), pair_key(dfmt::iq3_s, dfmt::iq3_s),
                           pair_key(dfmt::q4_k, dfmt::iq3_s), pair_key(dfmt::iq3_s, dfmt::q4_k),
                           pair_key(dfmt::q6_k, dfmt::iq3_s), pair_key(dfmt::iq4_xs, dfmt::iq4_xs),
-                          pair_key(dfmt::iq4_xs, dfmt::q4_k), pair_key(dfmt::q4_k, dfmt::iq4_xs) }),
-              "the IQ3 body's pairs");
+                          pair_key(dfmt::iq4_xs, dfmt::q4_k), pair_key(dfmt::q4_k, dfmt::iq4_xs),
+                          pair_key(dfmt::q8_0, dfmt::q8_0) }),
+              "the IQ3 body's pairs");                          // IQ3E (w168c): the file's pair joins the family
+                                                              // (with_pair's generated switch carries it; the direct
+                                                              // B = 4/5 lists gained it)
 
 // the family's shared pair for key (gate x 16 + up): body(gate, up) as integral constants, one block-uniform switch
 // whose cases are the family's pairs (its slots past pairs.n are no key's)
@@ -1520,6 +1526,8 @@ __global__ void __launch_bounds__(gp_threads, 1) gate_up_kernel_p(gate_up_args a
                     FN_GU_PAIR(q5_k, q4_k)
                     FN_GU_PAIR(iq4_xs, q4_k)
                     FN_GU_PAIR(iq4_xs, iq4_xs)
+                    FN_GU_PAIR(q8_0, q8_0) // IQ3E (w168c): the file's pair (map 1's U form, its runtime triple; the
+                                            // shared unit is the Q8_0 draft's (Q8_0, Q8_0) instantiation)
                     default:
                         break;
                 }
@@ -1739,10 +1747,12 @@ template <fmt F> bool gate_up_deployed(dfmt fg, dfmt fu, int32_t rows, const gat
 #define FN_EXPERTS_GU_CASE(rf, sgf, suf, layer)                                                                        \
     deployed = deployed || (F == fmt::rf && fg == dfmt::sgf && fu == dfmt::suf);
             FN_EXPERTS_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE)
-#undef FN_EXPERTS_GU_CASE
-            if (!deployed) {
-                return false;
-            }
+            FN_EXPERTS_IQ3E_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE) // IQ3E (w168c): both triples are admitted at
+#undef FN_EXPERTS_GU_CASE                                           // map 1 (the profile's hint): the IQ2 one runs
+            if (!deployed) {                                      // the is_iq2 U form below (runtime triple; its
+                return false;                                     // written-out pair switch gained the file's pair
+            }                                                     // - no static IQ2 triple instantiates there,
+                                                                  // the U || IQ3 assert), the IQ3 a static launch
             if constexpr (is_iq2(F)) {
                 gate_up_args u = a;
                 u.u_f = int32_t(F);
@@ -1761,22 +1771,35 @@ template <fmt F> bool gate_up_deployed(dfmt fg, dfmt fu, int32_t rows, const gat
         }                                                                                                              \
     }
                 FN_EXPERTS_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE)
-#undef FN_EXPERTS_GU_CASE
-                return false;
-            }
+                FN_EXPERTS_IQ3E_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE) // IQ3E (w168c): the file's IQ3 triple as a
+#undef FN_EXPERTS_GU_CASE                                             // static pair-argument launch (its shared
+                return false;                                         // pair is the draft's (Q8_0, Q8_0) unit; the
+            }                                                         // IQ2 triple took the U form above
         }
     }
     if constexpr (is_iq2(F)) {
-        if (rows >= 4 && a.map != 2 && a.map != 3) { // SP2: B = 5 as B = 4, the per-triple instantiations
+        // IQ3E (w168c): the file's IQ2 (Q8_0, Q8_0) pair runs the profile's map 1: B = 4 and 5 as the U form above
+        // (runtime triple, its written-out pair switch gained the file's pair) and B = 1-3 as the statics in the
+        // scan here; map 0 runs it as a static at every B (gate_up_kernel's shared pair is a template argument -
+        // the Q8_0 draft's shared_unit, no pair switch joined). Maps 2 and 3 refuse it: the IQ2 u-bodies'
+        // written-out ten-pair lists stay exactly the deployed model's (TTTS3's SASS note). The pair form and the
+        // lanes refuse it too (experts.cu's guards); their callers run gate_up per shard - the documented fallback.
+        const bool iq3e_pair = fg == dfmt::q8_0 && fu == dfmt::q8_0;
+        if (iq3e_pair && a.map != 0 && a.map != 1) {
+            return false; // maps 2 and 3: the IQ2 u-bodies' written-out pair lists stay the deployed ten
+        }
+        if ((rows >= 4 || iq3e_pair) && a.map != 2 && a.map != 3) { // SP2: B = 5 as B = 4, the per-triple instantiations;
+                                                                   // IQ3E (w168c): the file's IQ2 triple at every B
 #define FN_EXPERTS_GU_CASE(rf, sgf, suf, layer)                                                                        \
     if constexpr (F == fmt::rf) {                                                                                      \
         if (fg == dfmt::sgf && fu == dfmt::suf) {                                                                      \
-            return rows == 4 ? launch_gate_up<fmt::rf, dfmt::sgf, dfmt::suf, 4>(a, st)                                 \
-                             : launch_gate_up<fmt::rf, dfmt::sgf, dfmt::suf, 5>(a, st);                                \
+            return gate_up_rows<fmt::rf, dfmt::sgf, dfmt::suf>(rows, a, st);                                            \
         }                                                                                                              \
     }
             FN_EXPERTS_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE)
-#undef FN_EXPERTS_GU_CASE
+            FN_EXPERTS_IQ3E_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE) // IQ3E (w168c): the file's IQ2 triple at B = 4
+#undef FN_EXPERTS_GU_CASE                                        // and 5 (1..3 reach the per-instance scan at the
+                                                                 // end): gate_up_kernel pairs as template args
             return false;
         }
         bool deployed = false;
@@ -1787,6 +1810,8 @@ template <fmt F> bool gate_up_deployed(dfmt fg, dfmt fu, int32_t rows, const gat
         if (!deployed) {
             return false;
         }
+        // IQ3E (w168c): no file triple reaches this IQ2 u-form block (maps 2 and 3): the guard above refuses the
+        // file's IQ2 pair there - the IQ2 body's written-out pair lists stay exactly the deployed model's ten.
         gate_up_args u = a;
         u.u_f = int32_t(F);
         u.u_fg = int32_t(fg);
@@ -1811,10 +1836,10 @@ template <fmt F> bool gate_up_deployed(dfmt fg, dfmt fu, int32_t rows, const gat
                 bool deployed = false;
 #define FN_EXPERTS_GU_CASE(rf, sgf, suf, layer)                                                                        \
     deployed = deployed || (F == fmt::rf && fg == dfmt::sgf && fu == dfmt::suf);
-                FN_EXPERTS_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE)
-#undef FN_EXPERTS_GU_CASE
-                if (!deployed) {
-                    return false;
+                FN_EXPERTS_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE) // IQ3E (w168c): no injection here - map 3's IQ3
+#undef FN_EXPERTS_GU_CASE                                         // body's written-out pair lists stay the deployed
+                if (!deployed) {                                  // eight (TTTS3's note); the file's triples run map
+                    return false;                                 // 1 (its hint, profiles.h) and refuse map 3
                 }
                 gate_up_args u = a;
                 u.u_f = int32_t(F);
@@ -1830,9 +1855,12 @@ template <fmt F> bool gate_up_deployed(dfmt fg, dfmt fu, int32_t rows, const gat
         }                                                                                                              \
     }
         FN_EXPERTS_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE)
-#undef FN_EXPERTS_GU_CASE
-        return false;
-    }
+        if (!(fg == dfmt::q8_0 && fu == dfmt::q8_0 && a.map == 3)) {
+            FN_EXPERTS_IQ3E_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE) // IQ3E (w168c): the per-instance statics - the
+        }                                                         // file's IQ3 triple at maps 0, 1 (rows 1..3) and
+#undef FN_EXPERTS_GU_CASE                                         // 2 (map 2 keeps SP2's kernels for the IQ3
+        return false;                                             // formats); the pairs arrive as template
+    }                                                             // arguments, no written-out switch joined)
 }
 
 // ME1: the Q4 candidate's K-quant routed formats take gate_up_kernel at every B (no paired kernel, no body) with the

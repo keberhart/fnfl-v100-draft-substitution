@@ -36,6 +36,31 @@ struct fnfl_config {
     // once loaded; it expires when the engineer decides lazy residency keeps the warm as its only path
     bool        ple_warm = true;
     int32_t spec_d = 2;       // SP2: the drafts a speculative step proposes, 1..4 (--fnfl-spec-d)
+    // J10-T5b (--fnfl-cascade-ngram 0..4, 0 off; --fnfl-cascade-cap): the cascade lookup draft after the MTP
+    // chain (fn/runtime/cascade_ngram.h). Off is the behaviour without the switch exactly.
+    int32_t cascade_ngram = 0;
+    int32_t cascade_cap   = 150000;
+    // J10-C (--fnfl-cascade-mode off|append|substitute; default append = the T5b/w203 line; --fnfl-cascade-lead
+    // 1..8 default 2, --fnfl-cascade-min-order 1..4 default 2): how a found candidate joins the step. 2
+    // substitute: the gated candidate REPLACES the chain's last draft slot (s.d unchanged, zero extra row).
+    // J14 (--fnfl-cascade-mode chain = 3, --fnfl-cascade-chain 1..4 default 3): 3 chain: the step's WHOLE draft
+    // prefix is built from gated ngram lookups host-side, zero MTP draft passes (fn/runtime/cascade_chain.h).
+    int32_t cascade_mode      = 1;
+    int32_t cascade_chain     = 3;
+    // J17 (--fnfl-cascade-chain-min-gen 0..(no upper bound), default 0): the band gate on chain drafting - a step
+    // may draft through the chain only once its completion has already generated >= this many tokens (0: the gate
+    // is open everywhere, today's behavior; fn/runtime/cascade_chain.h::cascade_chain_gate_open)
+    int32_t cascade_chain_min_gen = 0;
+    int32_t cascade_lead      = 2;
+    int32_t cascade_min_order = 2;
+    // J12 (--fnfl-adaptive-d 0|1, --fnfl-adaptive-window, --fnfl-adaptive-cooldown, --fnfl-adaptive-margin,
+    // --fnfl-cascade-adaptive): the adaptive spec_d controller + gate coupling (fn/runtime/adaptive_depth.h).
+    // Defaults 0/false: the behaviour without the switches exactly.
+    bool     adaptive_d        = false;
+    int32_t  adaptive_window   = 64;
+    int32_t  adaptive_cooldown = 64;
+    int32_t  adaptive_margin   = 50;
+    bool     cascade_adaptive  = false;
     // MUP1 (--fnfl-small-read-rows N, 0 .. 8192; 0 off): beside writers a read of at most N rows runs in one step
     int32_t     small_read_rows = 512;
     // SP2's switch (--fnfl-draft-attention dense|sparse; empty: dense): the draft's attention over its cells; it
@@ -80,7 +105,31 @@ struct fnfl_config {
     // load). Its classes are reserved on the box that embeds (the split's front: in the unused other-reader arena);
     // the split's follower then runs with --image-planes (X-HELLO's settings carry it). Empty: text only
     std::string                                      mmproj;
+    // VIS1B (Route B, --fnfl-mmproj-host): the projector host-resident. The load pins the shares in the
+    // "vision host weights (VIS1B)" class (865.1 MiB across the two cards), the engine converts once at boot and
+    // keeps 0 weight or scratch MiB resident; vision_service borrows the arena and scratch when a chunk carries a
+    // new image (its cudaMemGetInfo gate refuses the image when the card cannot give them) and returns them when
+    // the image queue drains. Whole box with --mmproj only. --fnfl-mmproj-host-chunk N: the borrowed scratch's
+    // encoder chunk (0: 1024; the margin lever: 274.0 / 247.0 / 233.5 MiB a card at 2048 / 1024 / 512)
+    bool                                             mmproj_host       = false;
+    int32_t                                          mmproj_host_chunk = 0;
+    // --fnfl-mmproj-host-stream: the per-image borrow stages the share instead of uploading it whole: borrow()
+    // cudaMallocs plan_stages' rotating stage arena (42.7 / 63.1 MiB a card), advance() runs one block per slice
+    // and stream_stage() H2D's that block's bytes (stage 0 the patch embedding too, card 1's last stage the
+    // merger) just before the block's kernels; the gate need becomes scratch + one stage + slack
+    bool                                             mmproj_host_stream = false;
 };
+
+// VIS1B: the knob as the engine's code sees it (new code lives behind it; off means today's path unchanged).
+// Only ever true with a projector on a whole box (fnfl_load refuses the combinations)
+inline bool fnfl_mmproj_host(const fnfl_config & config) {
+    return config.mmproj_host && !config.mmproj.empty();
+}
+
+// VIS1B stream: the staged borrow, only ever on the host route (fnfl_load refuses it without --fnfl-mmproj-host)
+inline bool fnfl_mmproj_host_stream(const fnfl_config & config) {
+    return fnfl_mmproj_host(config) && config.mmproj_host_stream;
+}
 
 // KV8 Amendment 1 (operator, 2026-10-22: q8 the serving default): the target KV's format from c alone (its kv_format
 // and its --fnfl-single-card, --fnfl-cached-tp and --fnfl-kv-host settings), no model or device touched. Not given: q8
@@ -172,18 +221,26 @@ struct fnfl_model_meta {
 };
 
 // one step's result: the 1-5 accepted tokens (SP2), and whether the slot's generation ended (an end-of-generation
-// token)
+// token). J11-M (draft telemetry): d/a: the step's draft proposals and how many were accepted (a speculative step;
+// 0: a one-token step, or a path that carries no draft record yet - the split's pipe). J14 (chain census):
+// chain/chain_committed: a chain step's links k and its committed links (0 otherwise, like d/a on a lone step).
+// J17 (band gate): chain_gated: 1 when the step was chain-eligible and refused by --fnfl-cascade-chain-min-gen
+// (0 otherwise, off-invariance by construction)
 struct fnfl_step_result {
     int32_t tokens[5] = {};
     int32_t n_tokens = 0;
     bool end = false;
-    // GLFL16 thinking budget: the reasoning tokens tokens[i] added to the request's count (think_add[i]; 0 when the
-    // request named no reasoning sequences) and whether the budget forced it (bit i of think_forced: a token of the
-    // message, of the forced close's lead, of the closing sequence or of the forced close's tail)
+    // GLFL16 thinking budget: the slot's last step's reasoning-token accounting (upstream v0.5.0)
     int32_t think_add[5] = {};
     uint32_t think_forced = 0;
-    // IFR1 R3: the reasoning tokens tokens[i] added past the budget to finish a UTF-8 character (not counted in it)
+    // IFR1 R3: the reasoning tokens tokens[i] added past the budget to finish a UTF-8 character
     int32_t think_extra[5] = {};
+    // this fork line's step census (J11-M draft telemetry, J14 chain census, J17 band gate)
+    int32_t d = 0;
+    int32_t a = 0;
+    int32_t chain = 0;
+    int32_t chain_committed = 0;
+    int32_t chain_gated = 0;
 };
 
 // IFR1 R3: a token's entry in fnfl_sampling::think_utf8 from its bytes (as the shell renders it); 0 for whole UTF-8
@@ -465,3 +522,21 @@ int32_t     fnfl_read_begin_images(fnfl_engine *             engine,
                                    const fnfl_prompt_image * images,
                                    int32_t                   n_images,
                                    int32_t *                 n_processed = nullptr);
+
+// P1 (<internal-notes> notes/02): a slot's whole state as one blob, for the server's prompt
+// cache - the retention layer its adoption needs (state travels by prompt, not by slot). The slot
+// must be idle; the config resident (no ME1 tier); the prompt holds no images (v1); the blob is
+// format-bound (fn/runtime/state_blob.h). bytes: -1 with the reason in err, else the size for a
+// dump of the slot's current state. dump fills the caller's buffer at that exact size. adopt
+// resets an idle slot, uploads the blob's rows, stores the checkpoint's bytes into a book entry
+// and records it at the blob's n, so the next fnfl_prefill / fnfl_read_begin with n_reuse equal to
+// that n restores through the ordinary path (the w158-proven one) - the tokens themselves are not
+// part of the blob, only their prompt_key travels beside the state.
+// P1c: those tokens travel beside the blob too (pfx, its first n of them at least). adopt checks
+// their key before it touches the slot and then publishes the depth as the tokens the slot holds,
+// which is what makes that n_reuse legal at the guard: a depth the slot does not speak for is a
+// depth it cannot resume from (engine::state_adopt, w161-micro)
+int64_t     fnfl_state_bytes(fnfl_engine * engine, int32_t slot, std::string & err);
+fnfl_status fnfl_state_dump(fnfl_engine * engine, int32_t slot, void * dst, int64_t bytes, std::string & err);
+fnfl_status fnfl_state_adopt(fnfl_engine * engine, int32_t slot, const void * src, int64_t bytes,
+                             const int32_t * pfx, int64_t n_pfx, std::string & err);

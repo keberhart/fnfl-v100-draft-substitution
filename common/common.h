@@ -448,6 +448,18 @@ struct common_params_fnfl {
     std::string          ple_table;              // lazy or full; empty: the engine's default (lazy)
     bool                 ple_warm = true;        // STALL: --fnfl-ple-warm on|off
     int32_t              spec_d         = 2;     // SP2: the drafts a speculative step proposes, 1..4
+    int32_t              cascade_ngram  = 0;     // J10-T5b: cascade lookup draft order (0 off): --fnfl-cascade-ngram
+    int32_t              cascade_cap    = 150000; // J10-T5b: cascade table entries a order: --fnfl-cascade-cap
+    int32_t              cascade_mode   = 1;     // J10-C: 0 off, 1 append (T5b/w203), 2 substitute, 3 chain (J14): --fnfl-cascade-mode
+    int32_t              cascade_chain  = 3;     // J14: chain mode only, max links a chain step proposes, 1..4: --fnfl-cascade-chain
+    int32_t              cascade_chain_min_gen = 0; // J17: chain mode only, band gate: chain drafts only after >= N generated tokens (0 open): --fnfl-cascade-chain-min-gen
+    int32_t              cascade_lead   = 2;     // J10-C: substitute gate, the key's argmax lead: --fnfl-cascade-lead
+    int32_t              cascade_min_order = 2;  // J10-C: substitute gate, the shortest key: --fnfl-cascade-min-order
+    bool                 adaptive_d        = false; // J12: adaptive spec_d (0|1): --fnfl-adaptive-d (0 = baseline exactly)
+    int32_t              adaptive_window   = 64;    // J12: the accept-rate EMA's time constant, spec steps: --fnfl-adaptive-window
+    int32_t              adaptive_cooldown = 64;    // J12: spec steps between policy changes: --fnfl-adaptive-cooldown
+    int32_t              adaptive_margin   = 50;   // J12: the EV hysteresis band, per-mille: --fnfl-adaptive-margin
+    bool                 cascade_adaptive  = false; // J12: substitution gate coupling (0|1): --fnfl-cascade-adaptive
     int32_t              small_read_rows = 512;   // MUP1: beside writers a read of at most N rows runs in one step
     // APF1 (--fnfl-writer-pause-ms P, 10 .. 1,000; live through POST /props tu.writer_pause_ms): beside writers each
     // box runs read units only before the latest start that keeps every writer group's next step within P ms
@@ -461,6 +473,12 @@ struct common_params_fnfl {
     int32_t              expert_cpu      = -1;   // ME1: the CPU expert workers (-1: physical cores less one)
     bool                 cached_tp       = false; // ME1: the two cards with the routed experts from the cache
     bool                 kv_host         = false; // ME1: the host-backed KV tier (with single_card)
+    // VIS1B (Route B, --fnfl-mmproj-host / --fnfl-mmproj-host-chunk N): the vision projector host-resident,
+    // its device arena and scratch borrowed per image run; N: the borrowed scratch's encoder chunk (0: 1024).
+    // --fnfl-mmproj-host-stream: the borrowed weight arena is one encoder stage at a time (block-group H2D)
+    bool                 mmproj_host      = false;
+    int32_t              mmproj_host_chunk = 0;
+    bool                 mmproj_host_stream = false;
     int32_t              device_cap_mib  = -1;    // ME1: a ceiling on the device's whole use (-1: none)
     std::string          expert_profile;          // ME2: the expert cache's boot ranking (a STRP file)
     std::string          expert_profile_save;     // ME2: where the cache saves its learned ranking
@@ -470,6 +488,10 @@ struct common_params_fnfl {
     std::vector<std::pair<std::string, std::string>> settings;
     int32_t              expert_reserve_mib = 768;
     std::string          kv_format;                // KV8: bf16 or q8; empty: the engine's default (bf16)
+    // PC1 (--fnfl-pc, default off): the server keeps each answered or diverged-away prompt's engine state
+    // blob (fn/fnfl.h fnfl_state_*) in RAM within --fit "cache" / cache_ram_mib MiB (-1: no limit) and adopts
+    // a matching entry when a later task's prompt extends it, so the engine resumes instead of re-prefilling
+    bool                 prompt_cache = false;
     // TTTS1: the split across two boxes at layer K (0: one box), its follower's address and port, X-HELLO's commit
     // and device-code digest
     int32_t                                          split_layer = 0;

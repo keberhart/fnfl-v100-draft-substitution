@@ -7,7 +7,10 @@
 #include <cuda_runtime.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 static_assert(fn::embed::err_token != fn::head::err_all_nan, "embedding and head errors must be distinct");
@@ -206,7 +209,7 @@ fn::dense::product_args vocab_args(const logits_args & a) {
     fn::dense::product_args p;
     p.k = k_in;
     p.n_mats = 1;
-    p.mats[0].f      = a.q8 ? fn::dense::fmt::q8_0 : fn::dense::fmt::q5_k;
+    p.mats[0].f      = a.q8 ? fn::dense::fmt::q8_0 : (a.q6 ? fn::dense::fmt::q6_k : fn::dense::fmt::q5_k);
     p.mats[0].m = a.n;
     p.mats[0].w = a.w;
     p.mats[0].out = a.logits;
@@ -229,13 +232,14 @@ template <int B> bool launch_reduce(const reduce_args & a, cudaStream_t st) {
 
 } // namespace
 
-size_t logits_work_bytes(int32_t n, bool q8) {
+size_t logits_work_bytes(int32_t n, bool q8, bool q6) {
     if (n < 8 || n % 8 != 0 || n > n_vocab_card) {
         return 0;
     }
     logits_args a = {};
     a.n = n;
     a.q8          = q8;
+    a.q6          = q6;
     return fn::dense::work_bytes(vocab_args(a));
 }
 
@@ -259,17 +263,18 @@ bool draft_ids(const int32_t * subset, int32_t n, int32_t card, int32_t * ids) {
     return true;
 }
 
-int64_t draft_head_bytes(int32_t m, bool q8) {
+int64_t draft_head_bytes(int32_t m, bool q8, bool q6) {
     if (m < 0) {
         return 0;
     }
-    return fn::dense::row_bytes(q8 ? fn::dense::fmt::q8_0 : fn::dense::fmt::q5_k, k_in) * m;
+    return fn::dense::row_bytes(q8 ? fn::dense::fmt::q8_0 : (q6 ? fn::dense::fmt::q6_k : fn::dense::fmt::q5_k), k_in) * m;
 }
 
 // one 8-row tile at a time: the tile's rows gathered contiguously, then dense::pack's layout of those 8 rows (pack
 // lays out each 8-row tile on its own, so packing tile by tile equals packing the gathered m rows at once)
-bool pack_draft_head(const uint8_t * vocab, size_t row_bytes, const int32_t * ids, int32_t m, uint8_t * dst, bool q8) {
-    const fn::dense::fmt f  = q8 ? fn::dense::fmt::q8_0 : fn::dense::fmt::q5_k;
+bool pack_draft_head(const uint8_t * vocab, size_t row_bytes, const int32_t * ids, int32_t m, uint8_t * dst, bool q8,
+                     bool q6) {
+    const fn::dense::fmt f  = q8 ? fn::dense::fmt::q8_0 : (q6 ? fn::dense::fmt::q6_k : fn::dense::fmt::q5_k);
     const size_t         rb = static_cast<size_t>(fn::dense::row_bytes(f, k_in));
     if (vocab == nullptr || ids == nullptr || dst == nullptr || m < 8 || m % 8 != 0 || m > n_vocab_card ||
         row_bytes < rb) {
@@ -291,6 +296,113 @@ bool pack_draft_head(const uint8_t * vocab, size_t row_bytes, const int32_t * id
     return true;
 }
 
+// W187 probe (env FNFL_VPROBE=1): the vocab rows' finiteness census right where the head's product wrote them.
+// WHY: the live fault (all-NaN logit rows, err 1<<22) survives every twin EXCEPT a Q6_K output.weight (Q5_K and
+// Q8_0 twins serve clean), yet the dp suite clears the same product shape (124,160 x 2,560, split 1) on synthetic
+// bytes in both directions. The probe splits producer from consumer on the live server: hmix nonfinite > 0 names
+// the upstream writer (trunk/X-HMIX), a finite hmix with a dead logits row convicts the product/weights. Silent
+// unless a row is FULLY nonfinite - the fault signature - so it is safe to carry in a serving window.
+__global__ void probe_vocab_rows_kernel(const float * __restrict__ lg, const float * __restrict__ hx, int32_t n,
+                                        int32_t card) {
+    const int32_t  row = blockIdx.x;
+    const float   *lr  = lg + int64_t(row) * n;
+    int32_t        nan = 0, pinf = 0, ninf = 0, hnonf = 0, ffirst = 1 << 30, flast = -1;
+    for (int32_t i = threadIdx.x; i < n / 4; i += blockDim.x) {
+        const float4 v = reinterpret_cast<const float4 *>(lr)[i];
+        const float  c[4] = {v.x, v.y, v.z, v.w};
+        for (int32_t j = 0; j < 4; ++j) {
+            nan += (c[j] != c[j]) ? 1 : 0;
+            pinf += (c[j] == INFINITY) ? 1 : 0;
+            ninf += (c[j] == -INFINITY) ? 1 : 0;
+        }
+        const int32_t anynf = (v.x != v.x || v.y != v.y || v.z != v.z || v.w != v.w || v.x == INFINITY || v.y == INFINITY ||
+                               v.z == INFINITY || v.w == INFINITY || v.x == -INFINITY || v.y == -INFINITY || v.z == -INFINITY ||
+                               v.w == -INFINITY)
+                                  ? 4 * i
+                                  : (1 << 30);
+        if (anynf < (1 << 30)) {
+            ffirst = min(ffirst, anynf);
+            flast  = max(flast, anynf + 3);
+        }
+    }
+    for (int32_t i = threadIdx.x; i < k_in; i += blockDim.x)
+        hnonf += !isfinite(hx[int64_t(row) * k_in + i]);
+    // magnitudes: the overflow family (inf - inf in the fp32 accumulate) needs huge inputs; a finite hmix with
+    // |x| ~ 1e30 convicts requant-overflow, small |x| convicts the decode itself
+    float amax_h = 0.f, amax_l = 0.f;
+    for (int32_t i = threadIdx.x; i < k_in; i += blockDim.x)
+        amax_h = fmaxf(amax_h, fabsf(hx[int64_t(row) * k_in + i]) < 1e38f ? fabsf(hx[int64_t(row) * k_in + i]) : 0.f);
+    for (int32_t i = threadIdx.x; i < n / 4; i += blockDim.x) {
+        const float4 v = reinterpret_cast<const float4 *>(lr)[i];
+        const float  c[4] = {v.x, v.y, v.z, v.w};
+#pragma unroll
+        for (int32_t j = 0; j < 4; ++j)
+            amax_l = fmaxf(amax_l, isfinite(c[j]) ? fabsf(c[j]) : 0.f);
+    }
+    __shared__ int sn, sp, sf, sh, sfirst, slast;
+    __shared__ float smaxh, smaxl;
+    if (threadIdx.x == 0) {
+        sn = sp = sf = sh = 0;
+        sfirst = 1 << 30;
+        slast  = -1;
+        smaxh = smaxl = 0.f;
+    }
+    __syncthreads();
+    atomicAdd(&sn, nan);
+    atomicAdd(&sp, pinf);
+    atomicAdd(&sf, ninf);
+    atomicAdd(&sh, hnonf);
+    atomicMin(&sfirst, ffirst);
+    atomicMax(&slast, flast < 0 ? 0 : flast); // trip means some lane has a real flast >= 3; clean lanes contribute 0
+    atomicMax(reinterpret_cast<int *>(&smaxh), __float_as_int(amax_h));
+    atomicMax(reinterpret_cast<int *>(&smaxl), __float_as_int(amax_l));
+    __syncthreads();
+    if (threadIdx.x == 0 && ((sn | sp | sf) != 0 || sh != 0))
+        printf("VPROBE c%d row %d: logits nan %d +inf %d -inf %d of %d (cols %d..%d max %.4g); hmix nonfinite %d of "
+               "%d max %.4g\n",
+               card, row, sn, sp, sf, n, sfirst, slast, smaxl, sh, k_in, smaxh);
+}
+
+void probe_vocab_rows_if(int32_t rows, const logits_args & a, const void * stream) {
+    static const bool on = getenv("FNFL_VPROBE") != nullptr;
+    if (!on || rows < 1 || rows > max_rows) {
+        return;
+    }
+    probe_vocab_rows_kernel<<<rows, 256, 0, static_cast<cudaStream_t>(const_cast<void *>(stream))>>>(a.logits, a.hmix,
+                                                                                                     a.n, a.card);
+}
+
+// single-row census for the greedy read side (caller gates on FNFL_VPROBE). W187 v3: trips on ANY nonfinite
+// (a single +inf max logit zeroes the sampler's weights: exp((li-M)/T) with M=inf is NaN -> zt==0), printing
+// the NaN/+inf/-inf breakdown - the all-rows-nonfinite trip was the wrong net for err_samp_empty (1<<22).
+__global__ void probe_row_kernel(const float * __restrict__ lr, int32_t n, int32_t row) {
+    int32_t nan = 0, pinf = 0, ninf = 0;
+    for (int32_t i = threadIdx.x; i < n / 4; i += blockDim.x) {
+        const float4 v = reinterpret_cast<const float4 *>(lr)[i];
+        const float c[4] = {v.x, v.y, v.z, v.w};
+        for (int32_t j = 0; j < 4; ++j) {
+            nan += (c[j] != c[j]) ? 1 : 0;
+            pinf += (c[j] == INFINITY) ? 1 : 0;
+            ninf += (c[j] == -INFINITY) ? 1 : 0;
+        }
+    }
+    __shared__ int sn, sp, snf;
+    if (threadIdx.x == 0) {
+        sn = sp = snf = 0;
+    }
+    __syncthreads();
+    atomicAdd(&sn, nan);
+    atomicAdd(&sp, pinf);
+    atomicAdd(&snf, ninf);
+    __syncthreads();
+    if (threadIdx.x == 0 && (sn | sp | snf) != 0)
+        printf("VPROBE-R row %d: logits nonfinite (nan %d +inf %d -inf %d of %d)\n", row, sn, sp, snf, n);
+}
+
+void probe_logits_row_if(const float * lr, int32_t n, int32_t row, cudaStream_t st) {
+    probe_row_kernel<<<1, 256, 0, st>>>(lr, n, row);
+}
+
 bool logits(int32_t rows, const logits_args & a, void * stream) {
     if (rows < 1 || rows > max_rows || !logits_ok(a, stream)) {
         return false;
@@ -300,7 +412,9 @@ bool logits(int32_t rows, const logits_args & a, void * stream) {
         return false;
     }
     p.work = a.work;
-    return fn::dense::product(rows, p, stream);
+    const bool ok = fn::dense::product(rows, p, stream);
+    probe_vocab_rows_if(rows, a, stream);  // W187: env-gated finiteness census on the same stream (no numerics touched)
+    return ok;
 }
 
 bool logits_joint(int32_t             lanes,
@@ -330,7 +444,10 @@ bool logits_joint(int32_t             lanes,
     if (fn::dense::joint_work_bytes(p) > 0) {
         return false;
     }
-    return fn::dense::product_joint(p, j, stream);
+    const bool ok = fn::dense::product_joint(p, j, stream);
+    for (int32_t k = 0; k < lanes; ++k)
+        probe_vocab_rows_if(rows, a[k], stream);  // W187 probe, lane by lane (silent unless a row is dead)
+    return ok;
 }
 
 bool greedy_reduce(int32_t rows, const reduce_args & a, void * stream) {
@@ -339,6 +456,15 @@ bool greedy_reduce(int32_t rows, const reduce_args & a, void * stream) {
         !aligned(a.pair_own, 8) || !aligned(a.pair_peer, 16) || !aligned(a.work, 16) ||
         (a.hash_words != nullptr && !aligned(a.hash_words, 16))) {
         return false;
+    }
+    // W187 probe #2: the READ side. If this prints, the logits died between the product's write (probe #1)
+    // and greedy's keys - an in-flight overwrite; if it stays silent while err_all_nan still fires, the
+    // zero-keys came from elsewhere (xchg slot or key arithmetic), convicting the consumers.
+    static const bool vprobe = getenv("FNFL_VPROBE") != nullptr;
+    if (vprobe) {
+        cudaStream_t st0 = static_cast<cudaStream_t>(stream);
+        for (int32_t b = 0; b < rows; ++b)
+            probe_logits_row_if(a.logits + int64_t(b) * a.n, a.n, b, st0);
     }
     cudaStream_t st = static_cast<cudaStream_t>(stream);
     switch (rows) {

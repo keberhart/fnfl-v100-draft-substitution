@@ -21,6 +21,7 @@
 #include <climits>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <iterator>
 #include <string>
 #include <utility>
@@ -737,7 +738,10 @@ void expert_args(const card_ctx & c, const layer_weights & w, int32_t rows, cons
     ga.hmix = hmix_in(c, u);
     ga.hmix_peer_half = 1 - c.card;
     ga.err = c.rings->err(c.card);
-    ga.map = c.ex_map; // SP4
+    // IQ3E (w168c): a file whose profile names a map (profiles.h's hint) runs its gate/up there - the serving
+    // default (card_ctx::ex_map, 3) is the deployed model's. target::set_expert_map keeps its hold: the bench's map
+    // arrives as pass_card's c.ex_map != its default only when the caller set it (set_expert_map writes every pass).
+    ga.map = fn::experts::profile_map_hint(w.ex_profile, c.ex_map); // SP4 (+ the profiles' hint, w168c)
     da = {w.ex_down, w.ex_sh_down, c.grids, glu_in, c.ex.ids, c.ex.meta, c.ex.wts, c.ws.sg, c.ws.partial, c.ex.status};
     if (rv != nullptr) {
         fn::experts::use_route(*rv, ga, da);
@@ -966,6 +970,25 @@ bool half_exchange(card_ctx & c, int32_t set, int32_t rows, int32_t slot, bool s
 
 void note_piece(const card_ctx & c, const char * piece) {
     note(c, piece);
+    // w168c diagnostic: the new triples' stage trail (draft and expert pieces only; FNFL_EX_DEBUG)
+    static const bool exd = std::getenv("FNFL_EX_DEBUG") != nullptr;
+    static std::FILE * const fx = [] {
+        if (std::getenv("FNFL_EX_FILE") == nullptr) {
+            return static_cast<std::FILE *>(nullptr);
+        }
+        std::FILE * const f = std::fopen(std::getenv("FNFL_EX_FILE"), "a");
+        if (f != nullptr) {
+            std::setvbuf(f, nullptr, _IONBF, 0); // unbuffered: a killed process must not eat the trail
+        }
+        return f;
+    }();
+    if (exd) { // w168c: the whole stage trail lands in the file (no log cap there)
+        if (fx != nullptr) {
+            std::fprintf(fx, "card %d piece %s\n", c.card, piece);
+        } else {
+            std::fprintf(stderr, "FNFL-EX: card %d piece %s\n", c.card, piece);
+        }
+    }
 }
 
 std::vector<std::string> unbuilt_pieces(int32_t layer) {
@@ -976,7 +999,7 @@ std::vector<std::string> unbuilt_pieces(int32_t layer) {
     return out;
 }
 
-bool resolve_weights(const model & m, int32_t layer, int32_t card, layer_weights & out, std::string & err) {
+bool resolve_weights(model & m, int32_t layer, int32_t card, layer_weights & out, std::string & err) {
     out = layer_weights();
     out.layer = layer;
     out.gdn = layer % fn::full_attn_interval != fn::full_attn_interval - 1;
@@ -1058,6 +1081,9 @@ bool resolve_weights(const model & m, int32_t layer, int32_t card, layer_weights
     out.ex_profile =
         fn::experts::profile_of(fmt(out.ex_gu_fmt), fn::dense::fmt(out.sh_gate.fmt), fn::dense::fmt(out.sh_up.fmt),
                                 fmt(out.ex_down_fmt), fmt(out.ex_sh_down_fmt));
+    if (out.ex_profile >= 0 && fn::experts::expert_profiles[out.ex_profile].map_hint >= 0) {
+        m.expert_map_hint = fn::experts::expert_profiles[out.ex_profile].map_hint; // IQ3E (w168c): the file's map
+    }
     if (out.ex_profile < 0) {
         std::string known;
         for (int32_t i = 0; i < fn::experts::n_expert_profiles; ++i) {

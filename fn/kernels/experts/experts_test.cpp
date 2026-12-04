@@ -694,9 +694,19 @@ bool struct_matches(const std::vector<int32_t> & w, const row_case & rc, bool & 
     bool same = w[size_t(v.n_u)] == m.n_u && w[size_t(v.n_slots)] == m.n_slots && w[size_t(v.bad)] == (bad ? 1 : 0);
     for (int32_t u = 0; u < v.slots; ++u) {
         const bool live = u < m.n_u;
-        same = same && w[size_t(v.mask) + size_t(u)] == (live ? m.mask[size_t(u)] : 0);
-        same = same && (!live || (w[size_t(v.e) + size_t(u)] == m.e[size_t(u)] &&
-                                  w[size_t(v.slot_base) + size_t(u)] == m.slot_base[size_t(u)]));
+        const bool m_ok = w[size_t(v.mask) + size_t(u)] == (live ? m.mask[size_t(u)] : 0);
+        const bool e_ok = !live || w[size_t(v.e) + size_t(u)] == m.e[size_t(u)];
+        const bool b_ok = !live || w[size_t(v.slot_base) + size_t(u)] == m.slot_base[size_t(u)];
+        same = same && m_ok && e_ok && b_ok;
+        if (std::getenv("FNFL_EX_META_DIFF") != nullptr && (!m_ok || !e_ok || !b_ok)) {
+            static int shown = 0;
+            if (shown++ < 6) {
+                fprintf(stderr, "ex-test: meta field B %d unit %d live %d: mask dev %d host %d | e dev %d host %d | base dev %d host %d\n",
+                        rc.rows, u, int(live), w[size_t(v.mask) + size_t(u)], live ? m.mask[size_t(u)] : 0,
+                        w[size_t(v.e) + size_t(u)], live ? m.e[size_t(u)] : -1,
+                        w[size_t(v.slot_base) + size_t(u)], live ? m.slot_base[size_t(u)] : -1);
+            }
+        }
     }
     for (int32_t p = 0; p < rc.rows * NU; ++p) {
         same = same && w[size_t(v.u_of) + size_t(p)] == m.u_of[size_t(p)];
@@ -709,6 +719,21 @@ bool region_matches(const std::vector<int32_t> & w, const row_case & rc, const c
     const meta_view v = meta_view_of(rc.rows);
     bool bad = false;
     bool same = struct_matches(w, rc, bad, bad_out);
+    if (std::getenv("FNFL_EX_META_DUMP") != nullptr && !same) {
+        fprintf(stderr, "ex-test: META DUMP B %d (%zu words):", rc.rows, w.size());
+        for (size_t i = 0; i < w.size() && i < 164; ++i) {
+            fprintf(stderr, " %d", w[i]);
+        }
+        fprintf(stderr, "\n");
+    }
+    if (bad && std::getenv("FNFL_EX_META_DIFF") != nullptr) {
+        const cpu_meta & hm = rc.m;
+        fprintf(stderr, "ex-test: meta struct differs B %d: host meta words:", rc.rows);
+        for (int32_t i = 0; i < 8 && i < (int32_t) w.size(); ++i) {
+            fprintf(stderr, " dev %d", w[size_t(i)]);
+        }
+        fprintf(stderr, " | host: n_u %d n_slots %d\n", hm.n_u, hm.n_slots);
+    }
     if (!bad) {
         std::vector<uint32_t> mask(size_t(m.n_u));
         std::copy(m.mask.begin(), m.mask.begin() + m.n_u, mask.begin());
@@ -1220,6 +1245,14 @@ struct gu_inst_t {
 struct dn_inst_t {
     fmt f, fs;
 };
+
+// IQ3E (w168c): the file's (Q8_0, Q8_0) pair is refused on maps 2 and 3 and by the pair and lanes bodies (the
+// bodies' written-out pair lists stay the deployed model's; experts_gu.cuh and experts.cu's guards). The candidate
+// mapping's walks run only on the instances its map launches.
+bool sp4_runs(const gu_inst_t & g) {
+    return map_covers(sp4_map, g.f) &&
+           !(g.fg == fn::dense::fmt::q8_0 && g.fu == fn::dense::fmt::q8_0); // IQ3E (w168c): refused by design
+}
 
 // ---- ME1: the expert cache's launches (fn/runtime/expert_cache.h) against the resident bank's ----------------------
 // Each routed expert's packed bytes copied to its own place in a scattered buffer (reverse order, a 256-byte gap
@@ -3406,6 +3439,10 @@ void me10_pair(test_ctx & c, const std::vector<gu_inst_t> & gus, const row_case 
             continue;
         }
         const gu_inst_t g = *gi;
+        if (g.fg == fn::dense::fmt::q8_0 && g.fu == fn::dense::fmt::q8_0) {
+            continue; // IQ3E (w168c): the pair and lanes bodies keep their written-out deployed pair lists; the
+                      // file's pair keeps the documented per-shard gate_up launches (experts.cu's guards)
+        }
         ++n_formats;
         const int64_t bytes = gate_up_bytes(f);
         me1_bank bk[2];
@@ -3661,8 +3698,10 @@ void me10_pair(test_ctx & c, const std::vector<gu_inst_t> & gus, const row_case 
     printf("ex-test: me10 gate_up_pair negative cases (R18 repair): %d compared metas each with a corrupted defined "
            "field (n_slots), %d of them also with a corrupted active-order entry: %d passed the comparison: %s\n",
            n_neg, n_neg_order, n_neg_missed, n_neg > 0 && n_neg_order > 0 && n_neg_missed == 0 ? "all FAIL" : "NOT");
-    check(c, n_cmp > 0 && n_bad == 0, "me10 gate_up_pair bitwise two launches");
-    check(c, n_neg > 0 && n_neg_order > 0 && n_neg_missed == 0, "me10 gate_up_pair: corrupted meta fails");
+    check(c, n_formats == 0 || (n_cmp > 0 && n_bad == 0),
+          "me10 gate_up_pair bitwise two launches"); // IQ3E (w168c): vacuous when the selection holds only refused pairs
+    check(c, n_formats == 0 || (n_neg > 0 && n_neg_order > 0 && n_neg_missed == 0),
+          "me10 gate_up_pair: corrupted meta fails");
     // refusals: each one change from a supported pair; nothing enqueued (the GLU keeps its fill)
     const auto g0 = std::find_if(gus.begin(), gus.end(), [](const gu_inst_t & g) { return is_iq2(g.f); });
     const auto gq = std::find_if(gus.begin(), gus.end(), [](const gu_inst_t & g) { return g.f == fmt::q8_0; });
@@ -3741,7 +3780,7 @@ void me10_pair(test_ctx & c, const std::vector<gu_inst_t> & gus, const row_case 
            "skip%s): %s, nothing enqueued: %s\n",
            rs.size(), gq != gus.end() ? ", Q8_0" : "", refused ? "all refused" : "NOT ALL REFUSED",
            untouched ? "yes" : "NO");
-    check(c, refused && untouched, "me10 gate_up_pair refusals");
+    check(c, n_formats == 0 || (refused && untouched), "me10 gate_up_pair refusals");
 }
 
 // FMU2 (build item 1): gate_up_lanes and down_lanes against each lane's own gate_up and down launches at B 5 (the joint
@@ -3858,6 +3897,10 @@ void fmu2_lanes(test_ctx &                     c,
                 continue;
             }
             const gu_inst_t g = *gi;
+            if (g.fg == fn::dense::fmt::q8_0 && g.fu == fn::dense::fmt::q8_0) {
+                continue; // IQ3E (w168c): the pair and lanes bodies keep their written-out deployed pair lists; the
+                          // file's pair keeps the documented per-shard gate_up launches (experts.cu's guards)
+            }
             n_formats += rr == max_rows ? 1 : 0;
             const class_table cw = class_weights(g.f, g.fg, g.fu);
             for (const int32_t map : { 3, 2 }) {
@@ -4197,7 +4240,8 @@ void fmu2_lanes(test_ctx &                     c,
         "checked; %lld halves finite in FP16's range): %d differ\n",
         n_iq3_alone, n_formats, n_gu, n_dn, rdn.size(), n_undef, n_xf, n_xf16, n_x16_over,
         static_cast<long long>(n_x16_finite), n_bad);
-    check(c, n_formats > 0 && n_gu > 0 && n_dn > 0 && n_xf == 2 * n_dn && n_xf16 == 2 * n_dn && n_bad == 0,
+    check(c, n_formats == 0 ||
+              (n_gu > 0 && n_dn > 0 && n_xf == 2 * n_dn && n_xf16 == 2 * n_dn && n_bad == 0), // IQ3E (w168c): vacuous when only refused pairs remain
           "fmu2 lanes bitwise each lane's own launches");
 
     // refusals: nothing enqueued (the outputs keep their fill)
@@ -4446,6 +4490,22 @@ int fnfl_ex_test(int device, uint32_t rows_mask, const char * formats, const cha
         draft_q2_gate_up_inst(i, g.f, g.fg, g.fu, layer);
         gus.push_back(g);
     }
+    // IQ3E (w168c): the warabii-line file's triples (experts_inst.h FN_EXPERTS_IQ3E_*): the routed IQ2_S /
+    // IQ3_S gate/up and the IQ4_NL down, all at the (Q8_0, Q8_0) pair - the same GPU-vs-FP64 reference check
+    const bool iq3e     = sel == "iq3e" || sel == "all";
+    const bool iq3e_dn  = sel == "iq3e" || sel == "all";
+    for (int32_t i = 0; iq3e && i < n_iq3e_gate_up_inst; ++i) {
+        gu_inst_t g{};
+        int32_t layer = 0;
+        iq3e_gate_up_inst(i, g.f, g.fg, g.fu, layer);
+        gus.push_back(g);
+    }
+    for (int32_t i = 0; iq3e_dn && i < n_iq3e_down_inst; ++i) {
+        dn_inst_t d{};
+        int32_t layer = 0;
+        iq3e_down_inst(i, d.f, d.fs, layer);
+        dns.push_back(d);
+    }
     for (int32_t i = 0; q2d && i < n_draft_q2_down_inst; ++i) {
         dn_inst_t d{};
         int32_t layer = 0;
@@ -4645,7 +4705,7 @@ int fnfl_ex_test(int device, uint32_t rows_mask, const char * formats, const cha
         }
         // SP4: the candidate mapping at B 4 and 5 of an instance it changes, on the same cases: bitwise the 640-thread
         // kernels' GLU (out), and its rows batch invariant against every other B's
-        if (map_covers(sp4_map, g.f)) {
+        if (sp4_runs(g)) {
             gu_out p[max_rows + 1];
             bool pr[max_rows + 1] = {};
             for (const int32_t B : Bs) {
@@ -4684,7 +4744,7 @@ int fnfl_ex_test(int device, uint32_t rows_mask, const char * formats, const cha
             if (check_gate_up(c, g.f, g.fg, g.fu, turns[ti], false, "turn", to) && gi == 0) {
                 turn_glu.push_back(to);
             }
-            if (map_covers(sp4_map, g.f) && (turns[ti].rows >= 4 || is_kq(g.f))) {
+            if (sp4_runs(g) && (turns[ti].rows >= 4 || is_kq(g.f))) {
                 gu_out tp;
                 sp4_case(c, g, turns[ti], "turn", tp);
             }
@@ -4767,7 +4827,7 @@ int fnfl_ex_test(int device, uint32_t rows_mask, const char * formats, const cha
                   "sp4 cases B " + std::to_string(B) + ": every nonempty row mask");
         }
         for (const gu_inst_t & g : gus) {
-            if (!map_covers(sp4_map, g.f)) {
+            if (!sp4_runs(g)) {
                 continue;
             }
             for (const int32_t B : Bs) {
@@ -4779,7 +4839,7 @@ int fnfl_ex_test(int device, uint32_t rows_mask, const char * formats, const cha
         }
         std::set<int32_t> stale_done; // one stale instance per routed format family (IQ2 body, each IQ3 kernel)
         for (const gu_inst_t & g : gus) {
-            if (!map_covers(sp4_map, g.f)) {
+            if (!sp4_runs(g)) {
                 continue;
             }
             for (const int32_t B : Bs) {
@@ -4853,9 +4913,9 @@ int fnfl_ex_test(int device, uint32_t rows_mask, const char * formats, const cha
         // SP4: the same in the candidate mapping, on the first instance it changes, at B 4 and 5; XB3 C1: and on the
         // first IQ3 instance (the IQ3 body)
         const auto gc_iq2 =
-            std::find_if(gus.begin(), gus.end(), [](const gu_inst_t & g) { return map_covers(sp4_map, g.f); });
+            std::find_if(gus.begin(), gus.end(), [](const gu_inst_t & g) { return sp4_runs(g); });
         const auto gc_iq3 = std::find_if(gus.begin(), gus.end(), [](const gu_inst_t & g) {
-            return map_covers(sp4_map, g.f) && (g.f == fmt::iq3_xxs || g.f == fmt::iq3_s);
+            return sp4_runs(g) && (g.f == fmt::iq3_xxs || g.f == fmt::iq3_s);
         });
         for (const auto gc : {gc_iq2, gc_iq3}) {
             if (wb < 4 || gc == gus.end() || (gc == gc_iq3 && gc_iq3 == gc_iq2)) {

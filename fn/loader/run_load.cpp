@@ -40,6 +40,7 @@ double since(std::chrono::steady_clock::time_point t0) {
 void file_state_params(const model::model & m, model::state_params & sp) {
     const int32_t t_out = model::model::find("output.weight");
     sp.head_q8          = t_out >= 0 && std::strcmp(m.tp(t_out).format, "Q8_0") == 0;  // TTTS2
+    sp.head_q6          = t_out >= 0 && std::strcmp(m.tp(t_out).format, "Q6_K") == 0;  // IQ3E
     sp.ple_kv           = model::ple_kv_of(m);                                         // TTTS3
     sp.ple_conv32       = model::ple_conv32_of(m);
 }
@@ -78,7 +79,8 @@ bool reserve_class(model::model & m, const model::buffer_class & plan, int64_t &
     // ME1: on one device the prefill checkpoints are held in pinned host memory (completed copies, PF1's restore by
     // cudaMemcpyDefault); with the host-backed KV tier the target and draft KV too (mapped)
     const bool host = model::host_class(plan.name, m.single, m.kv_host);
-    const bool mapped = plan.name != "prefill checkpoints (PF1)" && plan.name != "vision staging (VIS1)";
+    const bool mapped = plan.name != "prefill checkpoints (PF1)" && plan.name != "vision staging (VIS1)" &&
+                        plan.name != "vision host weights (VIS1B)";  // VIS1B: the kernel never reads it from the device
     for (int32_t c = 0; c < 2; ++c) {
         const int64_t bytes = plan.allocation(c);
         if (!(host ? rc->buf[c].allocate_host(m.device[c], (size_t)bytes, err, mapped)
@@ -372,9 +374,23 @@ bool load_for_run(const load_params & p, int32_t n_cells, model::model & m, run_
         vp.weights[1]  = int64_t(vision::weight_bytes(vision::vision_split, vision::blocks, false, true));
         vp.scratch     = int64_t(vision::plan_scratch(vision::max_patches).total);
         vp.patch_stage = int64_t(vision::patch_stage_bytes(vision::max_patches));
+        vp.host_weights = p.mmproj_host;  // VIS1B (Route B): the shares move to pinned host, borrowed per image
     }
     vp.planes_only = vis && !m.win.ple();
     vp.token_row   = vis && m.win.whole();  // one box drafts over the rows it supplies
+    if (vp.host_weights) {
+        // the pinned projector is real host memory the box must have: the same MemAvailable sanity the host-backed
+        // tiers get, with a GiB of headroom (risk #6: the boot would otherwise fail inside cudaHostAlloc)
+        const int64_t need = vp.weights[0] + vp.weights[1];
+        const int64_t avail = host_available_bytes();
+        if (avail >= 0 && avail < need + (int64_t(1) << 30)) {
+            err = "vision host weights: " + std::to_string(double(need) / 1048576.0) +
+                  " MiB pinned needs MemAvailable above that plus 1 GiB, have " +
+                  std::to_string(double(avail) / 1048576.0) + " MiB";
+            return false;
+        }
+        rep.vision_host_bytes = need;
+    }
     if (!reserve_state(m, sp, p.n_slots, rep.host_state_bytes, err, p.pool_cells, vis ? &vp : nullptr)) {
         return false;
     }

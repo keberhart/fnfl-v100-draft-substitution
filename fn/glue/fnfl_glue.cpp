@@ -417,6 +417,18 @@ fnfl_engine * fnfl_load(const fnfl_load_params & params, fnfl_model_meta & meta,
     // SP2's switch: dense (DA-TC) unless the server names sparse
     c.draft.attention = params.config.draft_attention.empty() ? "dense" : params.config.draft_attention;
     c.spec_d = params.config.spec_d;
+    c.cascade_ngram = params.config.cascade_ngram; // J10-T5b
+    c.cascade_cap   = params.config.cascade_cap;
+    c.cascade_mode      = params.config.cascade_mode;      // J10-C (J14: 3 = chain)
+    c.cascade_chain     = params.config.cascade_chain;     // J14 (--fnfl-cascade-chain)
+    c.cascade_chain_min_gen = params.config.cascade_chain_min_gen; // J17 (--fnfl-cascade-chain-min-gen)
+    c.cascade_lead      = params.config.cascade_lead;
+    c.cascade_min_order = params.config.cascade_min_order;
+    c.adaptive_d        = params.config.adaptive_d;        // J12 (adaptive depth, STATUS fnfl-speculative §14)
+    c.adaptive_window   = params.config.adaptive_window;
+    c.adaptive_cooldown = params.config.adaptive_cooldown;
+    c.adaptive_margin   = params.config.adaptive_margin;
+    c.cascade_adaptive  = params.config.cascade_adaptive;
     c.small_read_rows = params.config.small_read_rows;  // MUP1
     c.draft.subset = params.config.draft_subset.empty() ? default_subset : params.config.draft_subset;
     c.eog = params.eog_ids;
@@ -447,6 +459,26 @@ fnfl_engine * fnfl_load(const fnfl_load_params & params, fnfl_model_meta & meta,
     lp.pool_cells = pool_cells;
     lp.mmproj       = params.config.mmproj;  // VIS1 Stage B
     c.mmproj        = params.config.mmproj;
+    // VIS1B (Route B): the host route is the whole box's projector only. The split's front borrows the other-reader
+    // arena for the vision work class, and its back runs planes only; the pinned share and its per-image borrow are
+    // designed for the box that embeds alone. fnfl_mmproj_host(): the knob as the engine sees it
+    if (params.config.mmproj_host && !fnfl_mmproj_host(params.config)) {
+        err = "--fnfl-mmproj-host needs --mmproj (it is the projector's residency, not a replacement for it)";
+        return nullptr;
+    }
+    if (params.config.mmproj_host && split_k != 0) {
+        err = "--fnfl-mmproj-host is not for --fnfl-split-layer: the front borrows the other-reader arena and the "
+              "back takes planes only";
+        return nullptr;
+    }
+    if (params.config.mmproj_host_stream && !params.config.mmproj_host) {
+        err = "--fnfl-mmproj-host-stream needs --fnfl-mmproj-host: it stages the host route's per-image borrow";
+        return nullptr;
+    }
+    lp.mmproj_host = fnfl_mmproj_host(params.config);  // VIS1B (Route B)
+    c.mmproj_host  = lp.mmproj_host;
+    c.mmproj_host_stream = fnfl_mmproj_host_stream(params.config);  // VIS1B stream (the staged borrow)
+    c.vision_chunk = params.config.mmproj_host_chunk;
     auto e          = std::make_unique<fnfl_engine>();
     if (split_k != 0) {
         // TTTS1: this box the front: layers 0 .. k - 1 (with the embeddings; the head and the draft are the back's)
@@ -721,6 +753,55 @@ uint32_t fnfl_think_utf8_entry(int32_t token, const char * bytes, size_t n) {
     return fn::think::utf8_entry(token, bytes, n);
 }
 
+// this fork line: the state blob for the server's prompt cache; the split pipe (TTTS1) does not carry
+// blobs, and a refused slot says why in err (fnfl.h's contract)
+int64_t fnfl_state_bytes(fnfl_engine * engine, int32_t slot, std::string & err) {
+    if (engine == nullptr || slot < 0 || slot >= engine->rt.n_slots()) {
+        err = "state bytes: no such slot";
+        return -1;
+    }
+    if (engine->split != nullptr) {
+        err = "state blob: the split pipe (TTTS1) does not carry blobs";
+        return -1;
+    }
+    return engine->rt.prefill_driver().state_bytes(engine->rt.test_target(slot), err);
+}
+
+fnfl_status fnfl_state_dump(fnfl_engine * engine, int32_t slot, void * dst, int64_t bytes, std::string & err) {
+    if (engine == nullptr || slot < 0 || slot >= engine->rt.n_slots() || dst == nullptr || bytes < 1) {
+        err = "state dump: no such slot or buffer";
+        return FNFL_BAD_REQUEST;
+    }
+    if (engine->split != nullptr) {
+        err = "state blob: the split pipe (TTTS1) does not carry blobs";
+        return FNFL_NOT_BUILT;
+    }
+    return engine->rt.prefill_driver().state_dump(engine->rt.test_target(slot),
+                                                  static_cast<uint8_t *>(dst), bytes, err)
+               ? FNFL_OK
+               : FNFL_ERROR;
+}
+
+fnfl_status fnfl_state_adopt(fnfl_engine * engine, int32_t slot, const void * src, int64_t bytes,
+                             const int32_t * pfx, int64_t n_pfx, std::string & err) {
+    if (engine == nullptr || slot < 0 || slot >= engine->rt.n_slots() || src == nullptr || bytes < 1 ||
+        pfx == nullptr || n_pfx < 1) {
+        err = "state adopt: no such slot, blob or prefix";
+        return FNFL_BAD_REQUEST;
+    }
+    if (engine->split != nullptr) {
+        err = "state blob: the split pipe (TTTS1) does not carry blobs";
+        return FNFL_NOT_BUILT;
+    }
+    // the engine (not the prefiller) takes the call: adopting is also telling the slot what depth it
+    // now holds, and that lives with the slot (engine::state_adopt)
+    const fnfl_status st =
+        to_status(engine->rt.state_adopt(slot, src, bytes, std::vector<int32_t>(pfx, pfx + n_pfx)));
+    if (st != FNFL_OK) {
+        err = engine->rt.error();
+    }
+    return st;
+}
 fnfl_status fnfl_step(fnfl_engine * engine, int32_t slot, fnfl_step_result & result) {
     result = fnfl_step_result();
     if (engine == nullptr) {
@@ -735,10 +816,14 @@ fnfl_status fnfl_step(fnfl_engine * engine, int32_t slot, fnfl_step_result & res
         }
         result.n_tokens = out.n_out;
         result.end      = out.end;
-        think_of(engine, slot, result);
+        think_of(engine, slot, result);  // GLFL16 (upstream)
+        result.d = out.d;                // J11-M (0 on the split: group_end's wire record carries no draft stats yet)
+        result.a = out.a;
         return to_status(out.st);
     }
-    const fnfl_status st = to_status(engine->rt.step(slot, result.tokens, result.n_tokens, result.end));
+    const fnfl_status st = to_status(engine->rt.step(slot, result.tokens, result.n_tokens, result.end, &result.d,
+                                                     &result.a, &result.chain, &result.chain_committed,
+                                                     &result.chain_gated));
     think_of(engine, slot, result);
     return st;
 }
@@ -768,6 +853,11 @@ fnfl_status fnfl_step_joint(fnfl_engine * engine, const int32_t * slots, int32_t
         }
         results[k].n_tokens = out[k].n_out;
         results[k].end      = out[k].end;
+        results[k].d        = out[k].d; // J11-M
+        results[k].a        = out[k].a;
+        results[k].chain    = out[k].chain;            // J14 (chain census)
+        results[k].chain_committed = out[k].chain_committed;
+        results[k].chain_gated     = out[k].chain_gated; // J17 (band gate census)
         status[k]           = to_status(out[k].st);
         errors[k]           = out[k].why;
         think_of(engine, slots[k], results[k]);
@@ -815,6 +905,8 @@ fnfl_status fnfl_step_pipe(fnfl_engine *      engine,
         }
         results[k].n_tokens = out[k].n_out;
         results[k].end = out[k].end;
+        results[k].d = out[k].d; // J11-M (0 on the split until the back's wire record carries the draft stats)
+        results[k].a = out[k].a;
         status[k] = to_status(out[k].st);
         errors[k] = out[k].why;
         think_of(engine, slots[k], results[k]);

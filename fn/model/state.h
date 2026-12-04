@@ -96,6 +96,7 @@ struct state_params {
     window  win;  // TTTS1: the box's layers and extras (whole by default)
     // TTTS2: output.weight is Q8_0 (UD-Q4_K_XL): the draft head copy holds Q8_0 rows (head::draft_head_bytes)
     bool            head_q8    = false;
+    bool            head_q6    = false;  // IQ3E: the draft head copy holds Q6_K rows
     // TTTS3: the PLE key and value's format (UD-Q4_K_XL: Q8_0 as stored) and TTTS2's F32 taps: their prompt replicas'
     // bytes (prompt_replica_bytes)
     fn::ple::kv_fmt ple_kv     = fn::ple::kv_fmt::bf16;
@@ -174,6 +175,12 @@ struct vision_params {
     // one box (it drafts over the rows it supplies): the weights class's image-token row on each card, the draft's
     // input at image rows (vision_service::token_row; the split's back embeds the tokens itself)
     bool    token_row    = false;
+    // VIS1B (Route B, --fnfl-mmproj-host): the projector lives in host memory. "vision weights (VIS1)" reserves no
+    // weight bytes and "vision work (VIS1)" no scratch (the token-row sliver and the lane parts stay); a card's
+    // share is borrowed from the device when the service's image queue gains work and returned when it drains
+    // (vision_service::borrow / unborrow). The fourth class is host-pinned: each card's converted share, the exact
+    // bytes upload produces (vision::weight_bytes a card), read back by one flat H2D copy at each borrow
+    bool host_weights = false;
 };
 
 // the image-token row (vision_params::token_row), each card: the token (int32) and the embed error word, then

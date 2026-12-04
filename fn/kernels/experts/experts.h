@@ -352,8 +352,12 @@ constexpr int32_t n_q4_down_inst = 2;
 bool q4_gate_up_inst(int32_t i, fmt & f, fn::dense::fmt & fg, fn::dense::fmt & fu, int32_t & first_layer);
 bool q4_down_inst(int32_t i, fmt & f, fmt & fs, int32_t & first_layer);
 // ME7: the Q2 draft's instantiations (experts_inst.h FN_EXPERTS_DRAFT_Q2_*), opt-in: the tests' list
+constexpr int32_t n_iq3e_gate_up_inst     = 2;   // IQ3E (w168c): the warabii-line file's triples
+constexpr int32_t n_iq3e_down_inst        = 1;   // IQ3E: its one down pair
 constexpr int32_t n_draft_q2_gate_up_inst = 1;
 constexpr int32_t n_draft_q2_down_inst = 1;
+bool iq3e_gate_up_inst(int32_t i, fmt & f, fn::dense::fmt & fg, fn::dense::fmt & fu, int32_t & first_layer);
+bool iq3e_down_inst(int32_t i, fmt & f, fmt & fs, int32_t & first_layer);
 bool draft_q2_gate_up_inst(int32_t i, fmt & f, fn::dense::fmt & fg, fn::dense::fmt & fu, int32_t & first_layer);
 bool draft_q2_down_inst(int32_t i, fmt & f, fmt & fs, int32_t & first_layer);
 
