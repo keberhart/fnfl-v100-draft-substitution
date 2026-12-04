@@ -1,0 +1,11 @@
+*.gguf
+*.safetensors
+*.bin
+build/
+out/
+!results/**
+*.log
+.hermes.md
+AGENTS.md
+.aider*
+__pycache__/
