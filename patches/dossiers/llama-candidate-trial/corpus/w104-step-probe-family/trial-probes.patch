@@ -1,0 +1,18 @@
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 130d0c4f0..c03b7b586 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -15,11 +15,11 @@ struct llama_step_timing {
+ };
+ 
+ static bool llama_step_timing_enabled() {
+-    static const bool enabled = [] { const char * e = getenv("LLAMA_STEP_TIMING"); return e && atoi(e) != 0; }();
++    static const bool enabled = [] { const char * e = getenv("LLAMA_STEP_TIMING"); fprintf(stderr, "STEPDBG: env=%s\n", e ? e : "(null)"); return e && atoi(e) != 0; }();
+     return enabled;
+ }
+ static int64_t llama_step_timing_every() {
+-    static const int64_t every = [] { const char * e = getenv("LLAMA_STEP_TIMING"); const int64_t v = e ? atoi(e) : 0; return v > 1 ? v : 200; }(); // W35: value doubles as block size
++    static const int64_t every = [] { const char * e = getenv("LLAMA_STEP_TIMING"); const int64_t v = e ? atoi(e) : 0; return v > 0 ? v : 200; }(); // W35: value doubles as block size (W105: honor 1)
+     return every;
+ }
+ 

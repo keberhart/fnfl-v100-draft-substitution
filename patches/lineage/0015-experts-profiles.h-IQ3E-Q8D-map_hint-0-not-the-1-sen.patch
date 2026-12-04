@@ -1,0 +1,37 @@
+From 3a3407892a1c4db8ec55b9df67ef9fd9c1c72a6e Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 11:37:03 +0000
+Subject: [PATCH 15/38] experts/profiles.h: IQ3E-Q8D map_hint 0, not the -1
+ sentinel (w170) - LOAD-BEARING
+
+The -1 was the profile-list lookup's sentinel leaking into the hint field: the engine then ran map 3,
+cache priming's gate_up was refused, and every ladder arm died at layer 0. Applied in the working tree
+2026-11-24 06:03Z and present in the live production binary ever since, but never committed on any
+branch - which is how production came to run a source state git could not name (the launcher stamps
+"git:?").
+
+Lineage: production binary build-iq3e/bin/llama-server md5 65c3ad51a14b6a58e08996e03a591b22,
+libllama-server-impl.so 7a615146444f61bb22fbb8b656ffb75b, linked 2026-11-24T21:49Z. Every source edit
+in this branch predates that link (profiles.h 06:03, experts_test 05:55, hc.cu 20:54, dense_test 20:17,
+samp.cu 21:12, head.cu 21:48), so 0b25f00 + these three commits is the reproducible source state behind
+the live binary. build-iq3e/ itself is untracked; build-fnfl stays dirty with build outputs.
+---
+ fn/kernels/experts/profiles.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/fn/kernels/experts/profiles.h b/fn/kernels/experts/profiles.h
+index 118c455..c6fc311 100644
+--- a/fn/kernels/experts/profiles.h
++++ b/fn/kernels/experts/profiles.h
+@@ -100,7 +100,7 @@ inline constexpr expert_profile expert_profiles[] = {
+     { "UD-Q4_K_XL", profile_src::gu_of(profile_src::q4_gu,       -1), profile_src::dn_of(profile_src::q4_dn,       -1) },
+     { "Q8_0 draft", profile_src::gu_of(profile_src::deployed_gu, 1),  profile_src::dn_of(profile_src::deployed_dn, 1)  },
+     { "Q2_0 draft", profile_src::gu_of(profile_src::q2d_gu,      -1), profile_src::dn_of(profile_src::q2d_dn,      -1) },
+-    { "IQ3E-Q8D",   profile_src::gu_of(profile_src::iq3e_gu,     -1), profile_src::dn_of(profile_src::iq3e_dn,     -1), -1, 1 },
++    { "IQ3E-Q8D",   profile_src::gu_of(profile_src::iq3e_gu,     -1), profile_src::dn_of(profile_src::iq3e_dn,     -1),  0, 1 }, // w170: map_hint 0 (the entry comment; -1 was the list lookup's sentinel leaking into the hint field - the file then ran map 3, the cache priming's gate_up was refused, and every ladder arm died at layer 0)
+ };
+ inline constexpr int32_t n_expert_profiles = int32_t(sizeof(expert_profiles) / sizeof(expert_profiles[0]));
+ static_assert(expert_profiles[0].gu.n + expert_profiles[2].gu.n == n_gate_up_inst &&
+-- 
+2.53.0
+

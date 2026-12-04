@@ -1,0 +1,45 @@
+From 55433fbd720839b2111f68946f80551436cded99 Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 03:54:52 +0000
+Subject: [PATCH 19/38] FNFL_VISION_FP64: default-off self-compute knob for the
+ GPU encoder test - with no .fp64.bin fixture, compute the FP64 reference
+ on-card (w209 encoder fixture-gap closure, w210)
+
+---
+ fn/tools/fnfl_vision.cpp      | 3 ++-
+ fn/vision/vision_test_gpu.cpp | 5 ++++-
+ 2 files changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/fn/tools/fnfl_vision.cpp b/fn/tools/fnfl_vision.cpp
+index 11f8c4c..7ba2577 100644
+--- a/fn/tools/fnfl_vision.cpp
++++ b/fn/tools/fnfl_vision.cpp
+@@ -85,7 +85,8 @@ int main(int argc, char ** argv) {
+         return t::run_kernels(std::atoi(argv[2]));
+     }
+     if (cmd == "encoder" && argc >= 6) {
+-        return t::run_encoder(argv[2], rest(argc, argv, 5), argv[3], std::atoi(argv[4]), 8, false);
++        return t::run_encoder(argv[2], rest(argc, argv, 5), argv[3], std::atoi(argv[4]), 8,
++                              std::getenv("FNFL_VISION_FP64") != nullptr);
+     }
+     if (cmd == "cap" && argc >= 5) {
+         return t::run_cap(argv[2], argv[4], std::atoi(argv[3]));
+diff --git a/fn/vision/vision_test_gpu.cpp b/fn/vision/vision_test_gpu.cpp
+index 4d10e3c..b9304ba 100644
+--- a/fn/vision/vision_test_gpu.cpp
++++ b/fn/vision/vision_test_gpu.cpp
+@@ -405,7 +405,10 @@ int run_encoder(const std::string &              mmproj,
+                 int32_t                          device,
+                 int32_t                          threads,
+                 bool                             fp64) {
+-    (void) fp64;
++    // FNFL_VISION_FP64: the self-compute knob (window w210): with no .fp64.bin fixture on file,
++    // compute the FP64 reference on-card instead of skipping the judgement
++    static const bool self_fp64 = std::getenv("FNFL_VISION_FP64") != nullptr;
++    fp64 = fp64 || self_fp64;
+     host_weights w;
+     std::string  err;
+     range_report rr;
+-- 
+2.53.0
+

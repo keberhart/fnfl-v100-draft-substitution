@@ -1,0 +1,1379 @@
+From a9629cf38154d5df91dc6e64a511922b63bfd840 Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 11:09:00 +0000
+Subject: [PATCH] =?UTF-8?q?J12:=20default-off=20adaptive=20speculative=20d?=
+ =?UTF-8?q?epth=20+=20substitution-gate=20coupling=20(STATUS=20fnfl-specul?=
+ =?UTF-8?q?ative=20=C2=A714)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Controller core fn/runtime/adaptive_depth.h (header-only, integer per-mille, host-side only,
+zero device alloc): EMA of accepted-drafts-per-spec-step + persisted per-row reach memory;
+AIMD spec_d in [1..4] priced by w201 row economics (C 1794, d2->d3 +1130, d3->d4 +2460 ms),
+EV hysteresis band, cooldown, warmup (one time constant before any change - fixes EMA-seed
+start-transient flapping). Gate coupling phase-B lite: hit-quality/fired EMAs tighten/loosen
+min-order in [2..4] (3 time constants of fired samples warmup). Knobs --fnfl-adaptive-d
+(default 0 = baseline exactly) / --fnfl-adaptive-window / --fnfl-adaptive-cooldown /
+--fnfl-adaptive-margin / --fnfl-cascade-adaptive (default 0).
+
+Engine: per-slot depth_or on all lanes (neural-alone, joint eligibility + shared round depth,
+per-member fallback, alone fallback); observe rides step_leave's closed-step d/a ledger;
+cascade_subst gate order via order_or. Telemetry: FNFL adaptive per-request line (engine),
+slot accumulators + /metrics fnfl_adaptive_d_hist{1..4} + fnfl_adaptive_changes_total
+(zero and absent while off). CPU-only unit test fnfl-adaptive-test (934 assertions, soak-
+calibrated bands from out/20261203-live-soak/soak.json + census §6 marginals): green.
+Simulator tools/adaptive-sim/sim.py: 15/45 grid settings plateau-robust; defaults
+(50,64,64) sit in the plateau centre 14/17 neighbours.
+---
+ common/arg.cpp                     |  59 +++++++
+ common/common.h                    |   5 +
+ fn/CMakeLists.txt                  |   9 ++
+ fn/fnfl.h                          |   8 +
+ fn/glue/fnfl_glue.cpp              |   5 +
+ fn/runtime/adaptive_depth.h        | 190 ++++++++++++++++++++++
+ fn/runtime/adaptive_depth_test.cpp | 176 ++++++++++++++++++++
+ fn/runtime/runtime.cpp             |  64 +++++++-
+ fn/runtime/runtime.h               |  14 ++
+ tools/adaptive-sim/gen_test.py     | 222 ++++++++++++++++++++++++++
+ tools/adaptive-sim/sim.py          | 248 +++++++++++++++++++++++++++++
+ tools/server/server-common.cpp     |  10 ++
+ tools/server/server-common.h       |   4 +
+ tools/server/server-context.cpp    |  32 ++++
+ tools/server/server-task.cpp       |  15 ++
+ 15 files changed, 1053 insertions(+), 8 deletions(-)
+ create mode 100644 fn/runtime/adaptive_depth.h
+ create mode 100644 fn/runtime/adaptive_depth_test.cpp
+ create mode 100644 tools/adaptive-sim/gen_test.py
+ create mode 100644 tools/adaptive-sim/sim.py
+
+diff --git a/common/arg.cpp b/common/arg.cpp
+index 54cdae2..1cefd9b 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -4458,6 +4458,65 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+             params.fnfl.cascade_min_order = value;
+         }
+     ).set_examples({LLAMA_EXAMPLE_SERVER}));
++    // FNFL (J12): adaptive speculative depth from the lagging accept-rate stream (STATUS §14; the policy
++    // core is fn/runtime/adaptive_depth.h). 0 off: the fixed --fnfl-spec-d semantics, bit-identical.
++    add_opt(common_arg(
++        {"--fnfl-adaptive-d"}, "N",
++        "FNFL (J12): 0 off (default: the fixed --fnfl-spec-d, the behaviour without the switch exactly) | "
++        "1 on: the lagging accept-rate controller adjusts the speculative depth around --fnfl-spec_d "
++        "(AIMD shape, bounds 1..4, per-slot, host-side only; see --fnfl-adaptive-window/cooldown/margin)",
++        [](common_params & params, int value) {
++            if (value != 0 && value != 1) {
++                throw std::invalid_argument("--fnfl-adaptive-d is 0|1");
++            }
++            params.fnfl.adaptive_d = value == 1;
++        }
++    ).set_examples({LLAMA_EXAMPLE_SERVER}));
++    add_opt(common_arg(
++        {"--fnfl-adaptive-window"}, "N",
++        "FNFL (J12): the controller's accept-rate / per-position EMA time constant in speculative steps "
++        "(8..512; default: 64)",
++        [](common_params & params, int value) {
++            if (value < 8 || value > 512) {
++                throw std::invalid_argument("--fnfl-adaptive-window is 8..512");
++            }
++            params.fnfl.adaptive_window = value;
++        }
++    ).set_examples({LLAMA_EXAMPLE_SERVER}));
++    add_opt(common_arg(
++        {"--fnfl-adaptive-cooldown"}, "N",
++        "FNFL (J12): speculative steps the controller must wait between policy changes, the anti-flapping "
++        "cooldown (4..512; default: 64)",
++        [](common_params & params, int value) {
++            if (value < 4 || value > 512) {
++                throw std::invalid_argument("--fnfl-adaptive-cooldown is 4..512");
++            }
++            params.fnfl.adaptive_cooldown = value;
++        }
++    ).set_examples({LLAMA_EXAMPLE_SERVER}));
++    add_opt(common_arg(
++        {"--fnfl-adaptive-margin"}, "N",
++        "FNFL (J12): the EV hysteresis band a depth change must clear, per-mille of accepted tokens a step "
++        "(0..400; coarse by the anti-overfit law; default: 50)",
++        [](common_params & params, int value) {
++            if (value < 0 || value > 400) {
++                throw std::invalid_argument("--fnfl-adaptive-margin is 0..400");
++            }
++            params.fnfl.adaptive_margin = value;
++        }
++    ).set_examples({LLAMA_EXAMPLE_SERVER}));
++    add_opt(common_arg(
++        {"--fnfl-cascade-adaptive"}, "N",
++        "FNFL (J12): 0 off (default: --fnfl-cascade-min-order stays fixed) | 1 on: the substitution gate's "
++        "min-order couples to the hit-quality / fired-rate EMAs, held or moved one notch within 2..4 "
++        "(loosen on strong hits, tighten on weak; host-side integer compares only)",
++        [](common_params & params, int value) {
++            if (value != 0 && value != 1) {
++                throw std::invalid_argument("--fnfl-cascade-adaptive is 0|1");
++            }
++            params.fnfl.cascade_adaptive = value == 1;
++        }
++    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+     // FNFL (MUP1 piece 3): small reads beside writers in one step
+     add_opt(
+         common_arg(
+diff --git a/common/common.h b/common/common.h
+index 422cef3..ec7410a 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -449,6 +449,11 @@ struct common_params_fnfl {
+     int32_t              cascade_mode   = 1;     // J10-C: 0 off, 1 append (T5b/w203), 2 substitute: --fnfl-cascade-mode
+     int32_t              cascade_lead   = 2;     // J10-C: substitute gate, the key's argmax lead: --fnfl-cascade-lead
+     int32_t              cascade_min_order = 2;  // J10-C: substitute gate, the shortest key: --fnfl-cascade-min-order
++    bool                 adaptive_d        = false; // J12: adaptive spec_d (0|1): --fnfl-adaptive-d (0 = baseline exactly)
++    int32_t              adaptive_window   = 64;    // J12: the accept-rate EMA's time constant, spec steps: --fnfl-adaptive-window
++    int32_t              adaptive_cooldown = 64;    // J12: spec steps between policy changes: --fnfl-adaptive-cooldown
++    int32_t              adaptive_margin   = 50;   // J12: the EV hysteresis band, per-mille: --fnfl-adaptive-margin
++    bool                 cascade_adaptive  = false; // J12: substitution gate coupling (0|1): --fnfl-cascade-adaptive
+     int32_t              small_read_rows = 512;   // MUP1: beside writers a read of at most N rows runs in one step
+     // APF1 (--fnfl-writer-pause-ms P, 10 .. 1,000; live through POST /props tu.writer_pause_ms): beside writers each
+     // box runs read units only before the latest start that keeps every writer group's next step within P ms
+diff --git a/fn/CMakeLists.txt b/fn/CMakeLists.txt
+index 7bc93eb..4187219 100644
+--- a/fn/CMakeLists.txt
++++ b/fn/CMakeLists.txt
+@@ -171,6 +171,15 @@ add_dependencies(fnfl-link fnfl-check-includes)
+ # test hooks compiled in (FNFL_LIFETIME, FNFL_TEST_HOOKS; never in serving). FNFL_SANITIZE on its own build directory:
+ # address (ASan + UBSan, use-after-scope and use-after-return instrumented) or thread (TSan)
+ set(FNFL_SANITIZE "" CACHE STRING "fnfl-safety's sanitizer: address, thread or empty")
++# J12: the adaptive-depth controller's CPU-only unit test (no GPU, no model, no llama libs: the policy
++# core is header-only pure integer logic, fn/runtime/adaptive_depth.h). Streams calibrated from the live
++# soak (out/20261203-live-soak/soak.json) and the census §6 marginals; generated table, see
++# tools/adaptive-sim/gen_test.py
++add_executable(fnfl-adaptive-test EXCLUDE_FROM_ALL
++    runtime/adaptive_depth_test.cpp
++    runtime/adaptive_depth.h
++)
++
+ add_executable(fnfl-safety EXCLUDE_FROM_ALL
+     tools/fnfl_safety.cpp
+     xchg/life.cpp
+diff --git a/fn/fnfl.h b/fn/fnfl.h
+index 52e9887..5553a3f 100644
+--- a/fn/fnfl.h
++++ b/fn/fnfl.h
+@@ -45,6 +45,14 @@ struct fnfl_config {
+     int32_t cascade_mode      = 1;
+     int32_t cascade_lead      = 2;
+     int32_t cascade_min_order = 2;
++    // J12 (--fnfl-adaptive-d 0|1, --fnfl-adaptive-window, --fnfl-adaptive-cooldown, --fnfl-adaptive-margin,
++    // --fnfl-cascade-adaptive): the adaptive spec_d controller + gate coupling (fn/runtime/adaptive_depth.h).
++    // Defaults 0/false: the behaviour without the switches exactly.
++    bool     adaptive_d        = false;
++    int32_t  adaptive_window   = 64;
++    int32_t  adaptive_cooldown = 64;
++    int32_t  adaptive_margin   = 50;
++    bool     cascade_adaptive  = false;
+     // MUP1 (--fnfl-small-read-rows N, 0 .. 8192; 0 off): beside writers a read of at most N rows runs in one step
+     int32_t     small_read_rows = 512;
+     // SP2's switch (--fnfl-draft-attention dense|sparse; empty: dense): the draft's attention over its cells; it
+diff --git a/fn/glue/fnfl_glue.cpp b/fn/glue/fnfl_glue.cpp
+index 9ad79df..2940259 100644
+--- a/fn/glue/fnfl_glue.cpp
++++ b/fn/glue/fnfl_glue.cpp
+@@ -418,6 +418,11 @@ fnfl_engine * fnfl_load(const fnfl_load_params & params, fnfl_model_meta & meta,
+     c.cascade_mode      = params.config.cascade_mode;      // J10-C
+     c.cascade_lead      = params.config.cascade_lead;
+     c.cascade_min_order = params.config.cascade_min_order;
++    c.adaptive_d        = params.config.adaptive_d;        // J12 (adaptive depth, STATUS fnfl-speculative §14)
++    c.adaptive_window   = params.config.adaptive_window;
++    c.adaptive_cooldown = params.config.adaptive_cooldown;
++    c.adaptive_margin   = params.config.adaptive_margin;
++    c.cascade_adaptive  = params.config.cascade_adaptive;
+     c.small_read_rows = params.config.small_read_rows;  // MUP1
+     c.draft.subset = params.config.draft_subset.empty() ? default_subset : params.config.draft_subset;
+     c.eog = params.eog_ids;
+diff --git a/fn/runtime/adaptive_depth.h b/fn/runtime/adaptive_depth.h
+new file mode 100644
+index 0000000..a0a32f8
+--- /dev/null
++++ b/fn/runtime/adaptive_depth.h
+@@ -0,0 +1,190 @@
++#pragma once
++
++// J12 (adaptive depth, STATUS <internal-notes> §14): the lagging-indicator controller for the
++// speculative depth (the --fnfl-spec-d knob) plus the phase-B lite coupling to the substitution gate
++// order (--fnfl-cascade-min-order). Whole host-side, pure integer arithmetic (per-mille fixed point, no
++// floats in the rule): no device allocation, trivially inspectable compares. The shape is the operator's
++// TCP-window framing (§14): a depth row widens only when its expected marginal earning clearly beats its
++// wall cost, narrows when it clearly does not, cooldown between changes (AIMD), bounds [1..4].
++//
++// Economics (no magic thresholds; STATUS §6 census + §10, rows priced by w201):
++//   mean row price C = 1.794 ms;  marginal d2->d3 = +1.13 ms;  d3->d4 = +2.46 ms (STATUS §6)
++//   A speculative step earns T = 1 + a tokens on a measured wall W (ms). Row j pays delta ms and earns
++//   the chance the chain reaches its position, reach[j] = the slot's EMA of (accepted >= j) (the
++//   per-position success histogram on the TIME axis; the census §6 marginals row2 ~0.75, row3 ~0.50,
++//   row4 ~0.32 are its steady-state readings). (T + r)/(W + delta) > T/W  <=>  r > T*delta/W: the row
++//   pays iff its reach beats the wall it spends at the slot's own current token rate:
++//     cost(j) = k_delta_ms[j] * (1000 + ema_acc) / ema_wall_ms   [per-mille tokens a step]
++//   Down d->d-1 when reach[d] + margin < cost(d) (the last paid row stopped earning its cost).
++//   Up d->d+1 needs three integer compares: reach[d] >= 950 (the chain ran the whole runway - the only
++//   observable signal that an extension could pay: positions beyond d are not measured unless paid for),
++//   reach[d] > cost(d+1) + margin, and reach[d+1] > cost(d+1) + margin when that row was ever observed
++//   (the persisted memory turns a failed wider probe into a settled decision: probe once, remember).
++//   Sanity at the prod shape (acc 2.113, wall 14.15 ms): row3 break-even ~0.25 (census reach 0.50: hold
++//   d3, matching w201's d3 optimum), row4 ~0.55-0.68 (census reach 0.32 and reach3 0.50 < 0.95: never
++//   raise, matching w203's dead 4th row), row2 ~0.40 vs reach ~0.75.
++//
++// Off is the behaviour without the switch exactly (--fnfl-adaptive-d 0, --fnfl-cascade-adaptive 0):
++// observe() returns 0 without touching state, depth_or / order_or return the config values.
++
++#include <algorithm>
++#include <cstdint>
++
++namespace fn::runtime {
++
++// one slot's speculative-depth policy: observes closed speculative steps only (lagging indicators)
++struct adaptive_depth {
++    // milli-ms row prices (depth j-1 -> j), w201 (STATUS §6/§10): k_delta_ms[j] is the wall cost of
++    // paying for row j. Row 2's exact marginal was never measured; C = 1794 mean row price is the
++    // documented stand-in. Row 1 is the baseline draft round every speculative step pays: 0.
++    static constexpr int64_t k_delta_ms[5] = {0, 0, 1794, 1130, 2460};
++    static constexpr int64_t k_full_runway = 950; // per-mille: the chain ran the whole paid runway
++
++    // the config from engine_config (--fnfl-adaptive-*)
++    bool     on       = false;
++    int32_t  window   = 64;   // the EMA time constant, spec steps (--fnfl-adaptive-window, 8..512)
++    int32_t  cooldown = 64;   // spec steps between allowed changes (--fnfl-adaptive-cooldown, 4..512)
++    int32_t  margin   = 100;  // the EV hysteresis band, per-mille (--fnfl-adaptive-margin, 0..400)
++
++    int32_t  depth      = 0;  // the depth for the next step (0: no observation yet: the config's)
++    int64_t  ema_acc    = -1; // per-mille accepted drafts a spec step (-1: no sample: the first seeds it)
++    int64_t  ema_wall_ms = -1; // the spec step's wall, per-mille ms (the same seed rule)
++    int64_t  reach[5]   = {0, -1, -1, -1, -1}; // per-mille EMA of (accepted >= j), j 1..4 (-1: never measured)
++    int32_t  cool_left  = 0;  // observed spec steps until the next allowed change
++    int32_t  seen       = 0;  // observations so far (the warmup: no change before one time constant - the
++                              // first sample seeds the EMA, so an early change would chase one step's luck)
++    int64_t  changes    = 0;  // policy changes this controller made
++    int64_t  d_used[5]  = {}; // spec steps seen per depth in use, 1..4 (the request line's histogram)
++
++    // the depth the next spec step runs with; off or unstarted: the config's, exactly
++    int32_t depth_or(int32_t config_d) const {
++        return on && depth > 0 ? std::min(std::max(depth, 1), 4) : config_d;
++    }
++
++    // the wall cost of row j in per-mille tokens a step, priced from the slot's own measured economics
++    int64_t row_cost(int32_t j) const {
++        const int64_t wall = ema_wall_ms > 999 ? ema_wall_ms : 1000;
++        return k_delta_ms[j] * (1000 + (ema_acc > 0 ? ema_acc : 0)) / wall;
++    }
++
++    // observe one closed speculative step: the d rows it proposed, the a it accepted, its wall ms.
++    // Positions beyond d are not measured (a row not paid for is not sampled): their EMA keeps its
++    // value, the memory the up-rule consults. Returns 1 when the policy changed (telemetry counts it);
++    // one step-change per observation.
++    int32_t observe(int32_t config_d, int32_t d, int32_t a, double wall_ms) {
++        if (!on) {
++            return 0;
++        }
++        (void)config_d; // kept in the signature: the value the engine ran the first step with (telemetry shape)
++        const int32_t dj = std::min(std::max(d, 1), 4);
++        ++d_used[dj];
++        ++seen;
++        const int64_t x_acc = int64_t(std::min(std::max(a, 0), 4)) * 1000;
++        ema_acc     = ema_acc < 0 ? x_acc : ema_acc + (x_acc - ema_acc) / window;
++        const int64_t x_wall = wall_ms < 1.0 ? 1000 : int64_t(wall_ms * 1000.0);
++        ema_wall_ms = ema_wall_ms < 0 ? x_wall : ema_wall_ms + (x_wall - ema_wall_ms) / window;
++        for (int32_t j = 1; j <= dj; ++j) {
++            const int64_t r = a >= j ? 1000 : 0;
++            reach[j] = reach[j] < 0 ? r : reach[j] + (r - reach[j]) / window;
++        }
++        if (depth <= 0) {
++            depth = dj; // the first observation adopts the depth the engine just ran (the config's)
++            return 0;
++        }
++        if (cool_left > 0) {
++            --cool_left;
++            return 0;
++        }
++        if (seen < window) {
++            return 0; // warmup: one full time constant of observations before any change (slow start)
++        }
++        int32_t nd = depth;
++        // down first (protect the wall): the last paid row no longer earns its cost
++        if (nd > 1 && reach[nd] + margin < row_cost(nd)) {
++            --nd;
++        } else if (nd < 4 && reach[nd] >= k_full_runway &&  // the whole runway ran every recent step
++                   reach[nd] > row_cost(nd + 1) + margin &&  // and the next row could earn its cost
++                   (reach[nd + 1] < 0 || reach[nd + 1] > row_cost(nd + 1) + margin)) {  // probe once, remember
++            ++nd;
++        }
++        if (nd == depth) {
++            return 0;
++        }
++        depth   = nd;
++        ++changes;
++        cool_left = cooldown;
++        return 1;
++    }
++};
++
++// one slot's substitution gate coupling (phase-B lite, --fnfl-cascade-adaptive): the EMA of the hit
++// quality (committed hits / substituted steps, the counters step_leave already keeps) and of the fired
++// rate (substituted steps / spec steps). Coarse bands by the anti-overfit law: a strong hit AND a
++// strong fired rate loosen the gate min-order one notch toward 2; a weak hit tightens it one notch
++// toward 4; else hold the config. Integer compares, cooldown shared with the change rule.
++struct adaptive_cascade {
++    static constexpr int64_t k_strong_hit  = 850; // per-mille committed (prod R2 measure: 0.921)
++    static constexpr int64_t k_strong_fire = 400; // fired fraction a step (prod measures: 0.395 .. 0.560)
++    static constexpr int64_t k_weak_hit    = 650;
++
++    bool     on       = false;
++    int32_t  window   = 64;   // the same window/cooldown knobs as the depth controller
++    int32_t  cooldown = 64;
++
++    int64_t  ema_hit  = -1;   // committed / fired (sampled on fired steps only)
++    int64_t  ema_fire = -1;   // fired / spec step
++    int32_t  order    = 0;    // the effective min-order (0: the config's)
++    int32_t  cool_left = 0;
++    int32_t  fires     = 0;   // fired steps observed (the hit-quality EMA is sampled only on them, so the
++                              // warmup counts fires, not steps: 3 time constants of hit samples before a change)
++    int64_t  changes  = 0;    // gate changes this controller made (counted as policy changes)
++
++    int32_t order_or(int32_t config_min_order) const {
++        if (!on || order <= 0) {
++            return config_min_order;
++        }
++        return std::min(std::max(order, 2), 4);
++    }
++
++    // observe one closed spec step: did a substitution fire, did the candidate commit (its definition is
++    // step_leave's casc_sub_hit rule). Returns 1 when the effective gate order changed.
++    int32_t observe(int32_t config_min_order, bool fired, bool committed) {
++        if (!on) {
++            return 0;
++        }
++        const int64_t xf = fired ? 1000 : 0;
++        ema_fire = ema_fire < 0 ? xf : ema_fire + (xf - ema_fire) / window;
++        if (fired) {
++            ++fires;
++            const int64_t xh = committed ? 1000 : 0;
++            ema_hit = ema_hit < 0 ? xh : ema_hit + (xh - ema_hit) / window;
++        }
++        if (order <= 0) {
++            order = config_min_order; // the first observation adopts the config's gate
++            return 0;
++        }
++        if (cool_left > 0) {
++            --cool_left;
++            return 0;
++        }
++        if (fires < 3 * window) {
++            return 0; // warmup: three time constants of hit samples before any gate change (the hit EMA
++                      // is sampled on fired steps only; sparse firing needs more of them)
++        }
++        int32_t want = config_min_order;
++        if (ema_hit >= 0 && ema_hit < k_weak_hit) {
++            want = std::min(config_min_order + 1, 4);            // weak: tighten
++        } else if (ema_hit >= k_strong_hit && ema_fire >= k_strong_fire) {
++            want = std::max(config_min_order - 1, 2);            // strong: loosen
++        }
++        if (want == order) {
++            return 0;
++        }
++        order     = want;
++        ++changes;
++        cool_left = cooldown;
++        return 1;
++    }
++};
++
++} // namespace fn::runtime
+diff --git a/fn/runtime/adaptive_depth_test.cpp b/fn/runtime/adaptive_depth_test.cpp
+new file mode 100644
+index 0000000..b7b0b52
+--- /dev/null
++++ b/fn/runtime/adaptive_depth_test.cpp
+@@ -0,0 +1,176 @@
++// fnfl-adaptive-test: the J12 adaptive-depth controller's CPU-only unit tests (STATUS §14; no GPU, no
++// model, no llama libs: the policy core is header-only pure integer logic, fn/runtime/adaptive_depth.h).
++// Stream profiles calibrated from the live soak quartiles by tools/adaptive-sim/gen_test.py - re-run that
++// generator to rebase the calibration; do not hand-tune the table. Coverage: (1) off == baseline exactly;
++// (2) hold d3 on the real bands (census economics); (3) one probe to d4 then settle d3 on the max band;
++// (4) drop d on the pathological stream; (5) cooldown respected, single-row changes only (no flapping);
++// (6) cascade gate coupling hold/loosen/tighten, anchored on the config (no oscillation).
++
++#include "fn/runtime/adaptive_depth.h"
++
++#include <algorithm>
++#include <cstdint>
++#include <cstdio>
++#include <string_view>
++
++using fn::runtime::adaptive_cascade;
++using fn::runtime::adaptive_depth;
++
++static int n_pass = 0, n_fail = 0;
++static void expect(bool ok, const char * what) {
++    if (ok) { ++n_pass; } else { ++n_fail; printf("fnfl-adaptive-test: %s: FAIL\n", what); }
++}
++
++// deterministic xorshift64 (no rand() variance between runs)
++struct rng {
++    uint64_t s;
++    explicit rng(uint64_t seed) : s(seed ? seed : 1) {}
++    uint32_t next() {
++        s ^= s << 13; s ^= s >> 7; s ^= s << 17;
++        return uint32_t(s >> 32);
++    }
++    bool under(int32_t permille) { return int32_t(next() % 1000) < permille; }
++};
++
++struct profile {
++    const char * name;
++    int32_t q[4];     // per-mille chain continuation at position j given the chain reached j (census §6 tail)
++    double wall_ms;   // band wall from the soak rows
++};
++static const profile k_profiles[] = {
++    {"soak_low", {758, 815, 667, 640}, 14.15},  // soak acc quartile 1 (1.788)
++    {"soak_prod", {896, 815, 667, 640}, 14.64},  // soak acc mean (2.113)
++    {"soak_high", {996, 815, 667, 640}, 14.25},  // soak acc quartile 3 (2.349)
++    {"soak_max", {1000, 1000, 1000, 450}, 14.20},  // soak acc max (2.969): runway fully used, census-pessimistic row 4
++    {"stress_flat", {80, 815, 667, 640}, 14.15},  // synthetic stress below any soaked band (E[a|d=3] ~ 0.19)
++};
++
++// a closed-loop MTP chain step at depth d: accepted = the run of continuing positions, capped at d
++static int32_t chain_accept(const profile & p, int32_t d, rng & r) {
++    int32_t a = 0;
++    for (int32_t j = 1; j <= d; ++j) {
++        if (!r.under(p.q[j - 1])) {
++            break;
++        }
++        ++a;
++    }
++    return a;
++}
++
++int main() {
++    const int32_t config_d = 3;         // the prod launch depth (w201/w203: d3)
++    const int32_t config_min_order = 3; // the prod substitute gate (R2, cutover 2026-12-03)
++
++    // ---- 1. off is the behaviour without the switch exactly ----
++    for (int cfg = 1; cfg <= 4; ++cfg) {
++        adaptive_depth off;  // default-constructed: on = false
++        for (int i = 0; i < 64; ++i) {
++            expect(off.observe(cfg, cfg, 2, 14.15) == 0, "depth off: observe changes nothing");
++            expect(off.depth_or(cfg) == cfg, "depth off: the config depth passes through");
++        }
++        expect(off.depth == 0 && off.changes == 0 && off.ema_acc == -1, "depth off: state untouched");
++    }
++    for (int cfg = 2; cfg <= 4; ++cfg) {
++        adaptive_cascade off;
++        for (int i = 0; i < 64; ++i) {
++            expect(off.observe(cfg, i % 2 == 0, i % 4 != 0) == 0, "gate off: observe changes nothing");
++            expect(off.order_or(cfg) == cfg, "gate off: the config order passes through");
++        }
++        expect(off.order == 0 && off.changes == 0 && off.ema_hit == -1, "gate off: state untouched");
++    }
++
++    // ---- 2/3. the real bands: hold d3 (census §6 economics: row3 reach ~0.50 beats its ~0.25 wall cost) ----
++    for (const profile & p : k_profiles) {
++        const std::string_view name(p.name);
++        if (name != "soak_low" && name != "soak_prod" && name != "soak_high") {
++            continue;
++        }
++        adaptive_depth c;
++        c.on = true; c.window = 64; c.cooldown = 64; c.margin = 50;
++        rng r(12345);
++        for (int i = 0; i < 400; ++i) {
++            const int32_t d_eff = c.depth_or(config_d);
++            c.observe(config_d, d_eff, chain_accept(p, d_eff, r), p.wall_ms);
++        }
++        expect(c.changes == 0, "real band: zero policy changes (no flapping)");
++        expect(c.depth_or(config_d) == 3, "real band: holds the launch depth d3");
++        expect(c.d_used[3] == 400 && c.d_used[1] + c.d_used[2] + c.d_used[4] == 0, "real band: only d3 ran");
++    }
++
++    // ---- 4. soak max band: probe d4 once, remember, settle d3 (AIMD, no flapping) ----
++    {
++        adaptive_depth c;
++        c.on = true; c.window = 64; c.cooldown = 64; c.margin = 50;
++        rng r(99);
++        for (int i = 0; i < 400; ++i) {
++            const int32_t d_eff = c.depth_or(config_d);
++            c.observe(config_d, d_eff, chain_accept(k_profiles[3], d_eff, r), k_profiles[3].wall_ms);
++        }
++        expect(c.changes == 2, "max band: exactly one probe up and one drop back (changes == 2)");
++        expect(c.depth_or(config_d) == 3, "max band: settled back on d3 (row4 memory: its reach is under its cost)");
++        expect(c.d_used[4] > 0 && c.d_used[4] <= 128, "max band: the d4 probe is short (bounded by cooldown)");
++    }
++
++    // ---- 5. pathological stream: drop d (economics: the rows stopped earning) ----
++    {
++        adaptive_depth c;
++        c.on = true; c.window = 64; c.cooldown = 64; c.margin = 50;
++        rng r(555);
++        for (int i = 0; i < 400; ++i) {
++            const int32_t d_eff = c.depth_or(config_d);
++            c.observe(config_d, d_eff, chain_accept(k_profiles[4], d_eff, r), k_profiles[4].wall_ms);
++        }
++        expect(c.depth_or(config_d) < config_d, "pathological stream: policy drops the depth");
++        expect(c.changes >= 1 && c.changes <= 3, "pathological stream: bounded changes (settles, no flapping)");
++        expect(c.d_used[4] == 0, "pathological stream: never widens");
++    }
++
++    // ---- 5b. cooldown + single-row rule on every band ----
++    for (const profile & p : k_profiles) {
++        adaptive_depth c;
++        c.on = true; c.window = 64; c.cooldown = 64; c.margin = 50;
++        rng r(4242);
++        int32_t last_step = -1000, last_d = c.depth_or(config_d);
++        bool gap_ok = true, one_row_ok = true;
++        for (int i = 0; i < 400; ++i) {
++            const int32_t d_eff = c.depth_or(config_d);
++            const int32_t changed = c.observe(config_d, d_eff, chain_accept(p, d_eff, r), p.wall_ms);
++            if (changed) {
++                const int32_t now = c.depth_or(config_d);
++                if (i - last_step < c.cooldown) gap_ok = false;  // observe() runs once a spec step
++                if (std::abs(now - last_d) != 1) one_row_ok = false;
++                last_step = i;
++                last_d = now;
++            }
++        }
++        expect(gap_ok, "cooldown: no two changes closer than the cooldown");
++        expect(one_row_ok, "step-change only: never jumps more than one row");
++    }
++
++    // ---- 6. cascade gate coupling (prod R2 measures: fired 0.395..0.560, hit 0.921) ----
++    {
++        auto run_gate = [](double fired_p, double committed_p, uint64_t seed) {
++            adaptive_cascade c;
++            c.on = true; c.window = 64; c.cooldown = 64;
++            rng r(seed);
++            for (int i = 0; i < 400; ++i) {
++                const bool fired = r.under(int32_t(fired_p * 1000));
++                const bool committed = fired && r.under(int32_t(committed_p * 1000));
++                c.observe(3 /* config_min_order */, fired, committed);
++            }
++            return c;
++        };
++        const adaptive_cascade strong = run_gate(0.55, 0.92, 11);   // the prod R2 shape
++        expect(strong.order_or(config_min_order) == 2, "gate: strong hit+fire loosens the min-order 3->2");
++        expect(strong.changes == 1, "gate: config-anchored, no oscillation (one change)");
++        const adaptive_cascade weak = run_gate(0.55, 0.60, 12);     // soak xdeep-ish quality
++        expect(weak.order_or(config_min_order) == 4, "gate: weak hit tightens the min-order 3->4");
++        expect(weak.changes == 1, "gate: tightens once, then holds (one change)");
++        const adaptive_cascade middling = run_gate(0.55, 0.75, 13);
++        expect(middling.order_or(config_min_order) == 3, "gate: middling quality holds the config gate");
++        expect(middling.changes == 0, "gate: middling quality: zero changes");
++    }
++
++    printf("fnfl-adaptive-test: %d pass, %d fail\n", n_pass, n_fail);
++    return n_fail == 0 ? 0 : 1;
++}
+diff --git a/fn/runtime/runtime.cpp b/fn/runtime/runtime.cpp
+index e51ffa1..cb5ec38 100644
+--- a/fn/runtime/runtime.cpp
++++ b/fn/runtime/runtime.cpp
+@@ -477,7 +477,8 @@ std::string engine::settings() const {
+              "fnfl_set_sampling); decision variants captured: 2 (the second: %d graphs, %.3f s, %.1f / %.1f MiB on "
+              "cards 0 / 1); test-fail-step %d (SV1 test switch, 0 off); step log %s (SV1 test switch); executor %s "
+              "(ME3; graphs %.1f / %.1f MiB on cards 0 / 1); cascade lookup %s (J10-T5b: order %d, cap %d a order; "
+-             "mode %s, substitute gate order >= %d, lead >= %d)",
++             "mode %s, substitute gate order >= %d, lead >= %d); adaptive depth %s (J12: window %d, cooldown "
++             "%d, margin %d per-mille), gate coupling %s",
+              n_slots(), c_.n_ctx_slot, c_.draft.attention.c_str(), c_.spec_d, c_.draft.subset.c_str(), eog.c_str(),
+              s_.empty() ? 0.0 : double(s_[0].req.sampling.temp), s_.empty() ? 0 : s_[0].req.sampling.top_k,
+              s_.empty() ? 0.0 : double(s_[0].req.sampling.top_p), s_.empty() ? 0.0 : double(s_[0].req.sampling.min_p),
+@@ -487,7 +488,8 @@ std::string engine::settings() const {
+              t ? double(t->graph_bytes(0)) / 1048576.0 : 0.0, t ? double(t->graph_bytes(1)) / 1048576.0 : 0.0,
+              c_.cascade_ngram > 0 ? "on" : "off", c_.cascade_ngram, c_.cascade_cap,
+              c_.cascade_mode == 2 ? "substitute" : c_.cascade_mode == 1 ? "append" : "off", c_.cascade_min_order,
+-             c_.cascade_lead);
++             c_.cascade_lead, c_.adaptive_d ? "on" : "off", c_.adaptive_window, c_.adaptive_cooldown,
++             c_.adaptive_margin, c_.cascade_adaptive ? "on" : "off");
+     std::string out = buf;
+     if (n_slots() > 1) {
+         // MU1: each slot's graphs (captured against its own frame)
+@@ -577,6 +579,9 @@ void engine::cascade_subst(slot_rt & x, target & t, step_info & s) {
+     if (s.d < 2 || x.casc.order <= 0) {
+         return;
+     }
++    // J12 (cascade coupling): the effective substitute gate order for this step. Off (the default):
++    // order_or returns c_.cascade_min_order, the value the shape init already assigned - unchanged.
++    x.casc.subst_min_order = x.adapt_c.order_or(c_.cascade_min_order);
+     cascade_sync(x);
+     const ledger & l = t.slot();
+     if (l.pending < 0 || l.tok.empty()) {
+@@ -654,6 +659,29 @@ void engine::finish(slot_rt & x, const char * ended) {
+     x.casc_hit     = 0;
+     x.casc_sub     = 0;
+     x.casc_sub_hit = 0;
++    // J12: the adaptive controller's per-request line (its own line, so every existing FNFL parser is
++    // untouched, the J10 cascade line's precedent): the depth histogram the request ran + the policy changes
++    if (c_.adaptive_d) {
++        int32_t adapt_spec = 0;
++        for (const step_info & st : x.steps) {
++            adapt_spec += st.kind == 2 ? 1 : 0;
++        }
++        if (adapt_spec > 0) {
++            fprintf(stderr,
++                    "FNFL adaptive: policy window %d, cooldown %d, margin %d per-mille; d used, speculative "
++                    "steps 1:%lld 2:%lld 3:%lld 4:%lld; policy changes: spec_d %lld, cascade gate %lld\n",
++                    c_.adaptive_window, c_.adaptive_cooldown, c_.adaptive_margin,
++                    static_cast<long long>(x.adapt_d.d_used[1]), static_cast<long long>(x.adapt_d.d_used[2]),
++                    static_cast<long long>(x.adapt_d.d_used[3]), static_cast<long long>(x.adapt_d.d_used[4]),
++                    static_cast<long long>(x.adapt_d.changes), static_cast<long long>(x.adapt_c.changes));
++            fflush(stderr);
++        }
++    }
++    x.adapt_d.changes = 0; // J12: per-request telemetry counters; the controllers' memory (EMAs, reach,
++    x.adapt_c.changes = 0; // cooldowns) is deliberately kept across requests - it is the lagging estimate
++    for (int32_t j = 1; j <= 4; ++j) {
++        x.adapt_d.d_used[j] = 0;
++    }
+     request_summary s;
+     s.ended = ended;
+     std::vector<double> wall, ph[4];
+@@ -1105,6 +1133,8 @@ run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end
+     // substitute (mode 2, J10-C): no candidate is looked up here (its key needs the draft's own prefix): the step
+     // carries the slot's substitution hook, run once the draft filled the chain (cascade_subst).
+     slot_rt & x = s_[size_t(slot)];
++    // J12: the depth this step runs with (adaptive off: c_.spec_d exactly, unchanged behaviour)
++    const int32_t spec_d = x.adapt_d.depth_or(c_.spec_d);
+     int32_t cascade_token = -1;
+     if (c_.cascade_ngram > 0 && c_.cascade_mode != 0) {
+         if (x.casc.order != c_.cascade_ngram) {
+@@ -1116,7 +1146,7 @@ run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end
+             x.casc_cursor = 0;
+         }
+         cascade_sync(x);
+-        if (c_.cascade_mode == 1 && std::min(max_spec_d, b - 1) > std::min(c_.spec_d, b - 1)) {
++        if (c_.cascade_mode == 1 && std::min(max_spec_d, b - 1) > std::min(spec_d, b - 1)) {
+             const ledger & l = x.t->slot();
+             if (l.pending >= 0 && !l.tok.empty()) {
+                 const int32_t k = std::min(c_.cascade_ngram, int32_t(l.tok.size()));
+@@ -1128,7 +1158,7 @@ run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end
+     if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
+         subst = [this, &x](target & t, step_info & st) { cascade_subst(x, t, st); };
+     }
+-    const bool ran = runtime::step(*s_[size_t(slot)].t, b, c_.spec_d, eog(slot), s, err_, nullptr, cascade_token,
++    const bool ran = runtime::step(*s_[size_t(slot)].t, b, spec_d, eog(slot), s, err_, nullptr, cascade_token,
+                                    subst ? &subst : nullptr);
+     const run_status st   = step_leave(slot, ran, s, out, n_out, end, d_out, a_out);
+     const bool       left = st != run_status::ok || end;
+@@ -1222,6 +1252,16 @@ run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32
+             }
+         }
+     }
++    // J12: the slot's controllers ride on the closed step's d/a ledger (the lagging indicator; off:
++    // observe returns 0 without touching state). The cascade commit rule is step_leave's own casc_sub_hit
++    // definition, the same quantity the request line counts.
++    if (s.kind == 2 && c_.adaptive_d) {
++        x.adapt_d.observe(c_.spec_d, s.d, s.a, s.wall_s * 1e3);
++    }
++    if (s.kind == 2 && c_.cascade_adaptive) {
++        const bool committed = s.cascade && s.a >= s.d && (!s.cut || s.n_out > s.d);
++        x.adapt_c.observe(c_.cascade_min_order, s.cascade, committed);
++    }
+     if (c_.record_hash && !x.t->stage_front()) {
+         // TTTS1: the step's decision hash (spec run's records; a front stage's comes from the back)
+         uint64_t    h = 0;
+@@ -1289,9 +1329,10 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out *
+             continue;
+         }
+         const target & t = *s_[size_t(slots[k])].t;
++        const int32_t  dk = s_[size_t(slots[k])].adapt_d.depth_or(c_.spec_d);  // J12 (off: c_.spec_d exactly)
+         const bool     lane = joint_ != nullptr && !joint_off_ && t.graph_executor() != joint_->eager() &&
+                               t.slot().u != 0 && b[k] >= 2 &&
+-                              std::min(c_.spec_d, b[k] - 1) == c_.spec_d;  // FMS13: the round's full d, any d in 1 .. 4
++                              std::min(dk, b[k] - 1) == dk;  // FMS13: the round's full d, any d in 1 .. 4
+         (lane ? mem : alone).push_back(k);
+     }
+     if (mem.size() < 2) {
+@@ -1316,7 +1357,12 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out *
+         const int32_t nm = static_cast<int32_t>(mem.size());
+         bool drafted = false;
+         if (joint_frame::draft_fits(dt, nm)) {
+-            const int32_t dd = c_.spec_d;  // every member's min(spec_d, budget - 1) (FMS13: any d)
++            int32_t dd = 4;  // J12: the shared round's depth: the shallowest member's policy depth
++                             // (off: every member is c_.spec_d, so dd == c_.spec_d: unchanged).
++                             // every member's min(d, budget - 1) (FMS13: any d)
++            for (int32_t i = 0; i < nm; ++i) {
++                dd = std::min(dd, s_[size_t(slots[mem[i]])].adapt_d.depth_or(c_.spec_d));
++            }
+             round_result rr[fn::xchg::max_lanes];
+             bool dok[fn::xchg::max_lanes] = {};
+             std::string dwhy[fn::xchg::max_lanes], derr;
+@@ -1354,7 +1400,8 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out *
+             if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
+                 subst = [this, k, slots](target & t, step_info & st) { cascade_subst(s_[size_t(slots[k])], t, st); };
+             }
+-            if (!step_propose(*dt[i], b[k], c_.spec_d, t0, s[k], err_, nullptr, -1, subst ? &subst : nullptr)) {
++            const int32_t dk = s_[size_t(slots[k])].adapt_d.depth_or(c_.spec_d);  // J12 (off: c_.spec_d)
++            if (!step_propose(*dt[i], b[k], dk, t0, s[k], err_, nullptr, -1, subst ? &subst : nullptr)) {
+                 leave(k, false, s[k]);
+                 continue;
+             }
+@@ -1452,7 +1499,8 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out *
+         if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
+             subst = [this, k, slots](target & t, step_info & st) { cascade_subst(s_[size_t(slots[k])], t, st); };
+         }
+-        const bool ran = runtime::step(*s_[size_t(slots[k])].t, b[k], c_.spec_d, eog(slots[k]), s, err_, nullptr, -1,
++        const int32_t dk = s_[size_t(slots[k])].adapt_d.depth_or(c_.spec_d);  // J12 (off: c_.spec_d)
++        const bool ran = runtime::step(*s_[size_t(slots[k])].t, b[k], dk, eog(slots[k]), s, err_, nullptr, -1,
+                                        subst ? &subst : nullptr);
+         leave(k, ran, s);
+     }
+diff --git a/fn/runtime/runtime.h b/fn/runtime/runtime.h
+index 4f6b6ed..db7ab75 100644
+--- a/fn/runtime/runtime.h
++++ b/fn/runtime/runtime.h
+@@ -20,6 +20,7 @@
+ // with its message and forgets the checkpoints; the next prefill resets the slot (target::reset) and re-prefills.
+ 
+ #include "fn/kernels/samp/samp.h"
++#include "fn/runtime/adaptive_depth.h" // J12
+ #include "fn/runtime/cascade_ngram.h"
+ #include "fn/runtime/joint.h"
+ #include "fn/runtime/pace.h"
+@@ -144,6 +145,16 @@ struct engine_config {
+     int32_t cascade_mode      = 1;
+     int32_t cascade_lead      = 2;
+     int32_t cascade_min_order = 2;
++    // J12 (--fnfl-adaptive-d 0|1 default 0, --fnfl-adaptive-window N spec steps, --fnfl-adaptive-cooldown M,
++    // --fnfl-adaptive-margin per-mille EV band, --fnfl-cascade-adaptive 0|1 default 0): the lagging
++    // accept-rate controller for spec_d and the substitution gate coupling (fn/runtime/adaptive_depth.h).
++    // Off is the behaviour without the switches exactly: depth_or / order_or return the config values
++    // above and the controllers are never observed.
++    bool     adaptive_d       = false;
++    int32_t  adaptive_window   = 64;  // 8..512, the EMA time constant in spec steps
++    int32_t  adaptive_cooldown = 64;  // 4..512, spec steps between allowed changes
++    int32_t  adaptive_margin   = 50; // 0..400, per-mille
++    bool     cascade_adaptive  = false;
+     // ME3 (--ex-executor, --fnfl-expert-executor): false, the graph executor (the default, cached or not, one device
+     // or two); true, the eager paired enqueue (the explicit diagnostic and ME3's base arm). experts, when set, makes
+     // the routed experts' service (fn/runtime/expert_cache.h) after every other allocation of the engine, which then
+@@ -532,6 +543,9 @@ class engine {
+         int64_t casc_cursor = 0; // ledger tokens whose transitions are already in casc
+         int32_t casc_widened = 0, casc_hit = 0;
+         int32_t casc_sub = 0, casc_sub_hit = 0; // J10-C substitute mode: fired steps, fired-and-committed ones
++        // J12: the slot's adaptive controllers (both off: never observed, the config values pass through)
++        adaptive_depth   adapt_d;
++        adaptive_cascade adapt_c;
+         pf_run_stats pf_stats;
+         std::string phase_line;
+         // ME4: the target's submissions at the request's prefill entry and at decode-ready
+diff --git a/tools/adaptive-sim/gen_test.py b/tools/adaptive-sim/gen_test.py
+new file mode 100644
+index 0000000..c67fe29
+--- /dev/null
++++ b/tools/adaptive-sim/gen_test.py
+@@ -0,0 +1,222 @@
++#!/usr/bin/env python3
++"""J12: generate fn/runtime/adaptive_depth_test.cpp (template below filled with the calibration table).
++
++The stream profiles are calibrated from the REAL post-cutover soak (out/20261203-live-soak/soak.json)
++quartiles of accepted drafts per spec step, mapped through the census §6 position profile (STATUS §6:
++chain reach 1:0.92 2:0.75 3:0.50 4:0.32, i.e. conditional continuation probabilities
++q2=0.815 q3=0.667 q4=0.640; E[a|d=3] = q1 * 2.354). The band streams therefore reproduce the soak's
++measured accept levels; the pathological row is synthetic stress below any soaked band, and the max row
++reproduces the soak's max accept (runway fully used) with a census-pessimistic 4th row.
++
++Run: python3 tools/adaptive-sim/gen_test.py
++"""
++import json, pathlib
++
++HERE = pathlib.Path(__file__).resolve()
++ROOT = HERE.parents[2]  # worktree root (tools/adaptive-sim/gen_test.py)
++SOAK = ROOT.parent / "out" / "20261203-live-soak" / "soak.json"
++OUT = ROOT / "fn" / "runtime" / "adaptive_depth_test.cpp"
++
++FACTOR = 1 + 0.815 + 0.815 * 0.667  # E[a|d=3] given the head continuation q1 (census §6 tail)
++
++TEMPLATE = r"""// fnfl-adaptive-test: the J12 adaptive-depth controller's CPU-only unit tests (STATUS §14; no GPU, no
++// model, no llama libs: the policy core is header-only pure integer logic, fn/runtime/adaptive_depth.h).
++// Stream profiles calibrated from the live soak quartiles by tools/adaptive-sim/gen_test.py - re-run that
++// generator to rebase the calibration; do not hand-tune the table. Coverage: (1) off == baseline exactly;
++// (2) hold d3 on the real bands (census economics); (3) one probe to d4 then settle d3 on the max band;
++// (4) drop d on the pathological stream; (5) cooldown respected, single-row changes only (no flapping);
++// (6) cascade gate coupling hold/loosen/tighten, anchored on the config (no oscillation).
++
++#include "fn/runtime/adaptive_depth.h"
++
++#include <algorithm>
++#include <cstdint>
++#include <cstdio>
++#include <string_view>
++
++using fn::runtime::adaptive_cascade;
++using fn::runtime::adaptive_depth;
++
++static int n_pass = 0, n_fail = 0;
++static void expect(bool ok, const char * what) {
++    if (ok) { ++n_pass; } else { ++n_fail; printf("fnfl-adaptive-test: %s: FAIL\n", what); }
++}
++
++// deterministic xorshift64 (no rand() variance between runs)
++struct rng {
++    uint64_t s;
++    explicit rng(uint64_t seed) : s(seed ? seed : 1) {}
++    uint32_t next() {
++        s ^= s << 13; s ^= s >> 7; s ^= s << 17;
++        return uint32_t(s >> 32);
++    }
++    bool under(int32_t permille) { return int32_t(next() % 1000) < permille; }
++};
++
++struct profile {
++    const char * name;
++    int32_t q[4];     // per-mille chain continuation at position j given the chain reached j (census §6 tail)
++    double wall_ms;   // band wall from the soak rows
++};
++static const profile k_profiles[] = {
++@PROFILES@
++};
++
++// a closed-loop MTP chain step at depth d: accepted = the run of continuing positions, capped at d
++static int32_t chain_accept(const profile & p, int32_t d, rng & r) {
++    int32_t a = 0;
++    for (int32_t j = 1; j <= d; ++j) {
++        if (!r.under(p.q[j - 1])) {
++            break;
++        }
++        ++a;
++    }
++    return a;
++}
++
++int main() {
++    const int32_t config_d = 3;         // the prod launch depth (w201/w203: d3)
++    const int32_t config_min_order = 3; // the prod substitute gate (R2, cutover 2026-12-03)
++
++    // ---- 1. off is the behaviour without the switch exactly ----
++    for (int cfg = 1; cfg <= 4; ++cfg) {
++        adaptive_depth off;  // default-constructed: on = false
++        for (int i = 0; i < 64; ++i) {
++            expect(off.observe(cfg, cfg, 2, 14.15) == 0, "depth off: observe changes nothing");
++            expect(off.depth_or(cfg) == cfg, "depth off: the config depth passes through");
++        }
++        expect(off.depth == 0 && off.changes == 0 && off.ema_acc == -1, "depth off: state untouched");
++    }
++    for (int cfg = 2; cfg <= 4; ++cfg) {
++        adaptive_cascade off;
++        for (int i = 0; i < 64; ++i) {
++            expect(off.observe(cfg, i % 2 == 0, i % 4 != 0) == 0, "gate off: observe changes nothing");
++            expect(off.order_or(cfg) == cfg, "gate off: the config order passes through");
++        }
++        expect(off.order == 0 && off.changes == 0 && off.ema_hit == -1, "gate off: state untouched");
++    }
++
++    // ---- 2/3. the real bands: hold d3 (census §6 economics: row3 reach ~0.50 beats its ~0.25 wall cost) ----
++    for (const profile & p : k_profiles) {
++        const std::string_view name(p.name);
++        if (name != "soak_low" && name != "soak_prod" && name != "soak_high") {
++            continue;
++        }
++        adaptive_depth c;
++        c.on = true; c.window = 64; c.cooldown = 64; c.margin = 50;
++        rng r(12345);
++        for (int i = 0; i < 400; ++i) {
++            const int32_t d_eff = c.depth_or(config_d);
++            c.observe(config_d, d_eff, chain_accept(p, d_eff, r), p.wall_ms);
++        }
++        expect(c.changes == 0, "real band: zero policy changes (no flapping)");
++        expect(c.depth_or(config_d) == 3, "real band: holds the launch depth d3");
++        expect(c.d_used[3] == 400 && c.d_used[1] + c.d_used[2] + c.d_used[4] == 0, "real band: only d3 ran");
++    }
++
++    // ---- 4. soak max band: probe d4 once, remember, settle d3 (AIMD, no flapping) ----
++    {
++        adaptive_depth c;
++        c.on = true; c.window = 64; c.cooldown = 64; c.margin = 50;
++        rng r(99);
++        for (int i = 0; i < 400; ++i) {
++            const int32_t d_eff = c.depth_or(config_d);
++            c.observe(config_d, d_eff, chain_accept(k_profiles[3], d_eff, r), k_profiles[3].wall_ms);
++        }
++        expect(c.changes == 2, "max band: exactly one probe up and one drop back (changes == 2)");
++        expect(c.depth_or(config_d) == 3, "max band: settled back on d3 (row4 memory: its reach is under its cost)");
++        expect(c.d_used[4] > 0 && c.d_used[4] <= 128, "max band: the d4 probe is short (bounded by cooldown)");
++    }
++
++    // ---- 5. pathological stream: drop d (economics: the rows stopped earning) ----
++    {
++        adaptive_depth c;
++        c.on = true; c.window = 64; c.cooldown = 64; c.margin = 50;
++        rng r(555);
++        for (int i = 0; i < 400; ++i) {
++            const int32_t d_eff = c.depth_or(config_d);
++            c.observe(config_d, d_eff, chain_accept(k_profiles[4], d_eff, r), k_profiles[4].wall_ms);
++        }
++        expect(c.depth_or(config_d) < config_d, "pathological stream: policy drops the depth");
++        expect(c.changes >= 1 && c.changes <= 3, "pathological stream: bounded changes (settles, no flapping)");
++        expect(c.d_used[4] == 0, "pathological stream: never widens");
++    }
++
++    // ---- 5b. cooldown + single-row rule on every band ----
++    for (const profile & p : k_profiles) {
++        adaptive_depth c;
++        c.on = true; c.window = 64; c.cooldown = 64; c.margin = 50;
++        rng r(4242);
++        int32_t last_step = -1000, last_d = c.depth_or(config_d);
++        bool gap_ok = true, one_row_ok = true;
++        for (int i = 0; i < 400; ++i) {
++            const int32_t d_eff = c.depth_or(config_d);
++            const int32_t changed = c.observe(config_d, d_eff, chain_accept(p, d_eff, r), p.wall_ms);
++            if (changed) {
++                const int32_t now = c.depth_or(config_d);
++                if (i - last_step < c.cooldown) gap_ok = false;  // observe() runs once a spec step
++                if (std::abs(now - last_d) != 1) one_row_ok = false;
++                last_step = i;
++                last_d = now;
++            }
++        }
++        expect(gap_ok, "cooldown: no two changes closer than the cooldown");
++        expect(one_row_ok, "step-change only: never jumps more than one row");
++    }
++
++    // ---- 6. cascade gate coupling (prod R2 measures: fired 0.395..0.560, hit 0.921) ----
++    {
++        auto run_gate = [](double fired_p, double committed_p, uint64_t seed) {
++            adaptive_cascade c;
++            c.on = true; c.window = 64; c.cooldown = 64;
++            rng r(seed);
++            for (int i = 0; i < 400; ++i) {
++                const bool fired = r.under(int32_t(fired_p * 1000));
++                const bool committed = fired && r.under(int32_t(committed_p * 1000));
++                c.observe(3 /* config_min_order */, fired, committed);
++            }
++            return c;
++        };
++        const adaptive_cascade strong = run_gate(0.55, 0.92, 11);   // the prod R2 shape
++        expect(strong.order_or(config_min_order) == 2, "gate: strong hit+fire loosens the min-order 3->2");
++        expect(strong.changes == 1, "gate: config-anchored, no oscillation (one change)");
++        const adaptive_cascade weak = run_gate(0.55, 0.60, 12);     // soak xdeep-ish quality
++        expect(weak.order_or(config_min_order) == 4, "gate: weak hit tightens the min-order 3->4");
++        expect(weak.changes == 1, "gate: tightens once, then holds (one change)");
++        const adaptive_cascade middling = run_gate(0.55, 0.75, 13);
++        expect(middling.order_or(config_min_order) == 3, "gate: middling quality holds the config gate");
++        expect(middling.changes == 0, "gate: middling quality: zero changes");
++    }
++
++    printf("fnfl-adaptive-test: %d pass, %d fail\n", n_pass, n_fail);
++    return n_fail == 0 ? 0 : 1;
++}
++"""
++
++def main():
++    rows = [r for r in json.load(open(SOAK))["requests"] if r.get("steps", 0) >= 8]
++    acc = sorted(r["acc_step"] for r in rows)
++    n = len(acc)
++    q1, qmed, q3 = acc[n // 4], acc[n // 2], acc[3 * n // 4]
++    amean = sum(acc) / n
++    wall_mean = sum(r["wall_ms"] for r in rows) / n
++    def q1_of(level, cap=1.0):
++        return min(cap, level / FACTOR)
++    profiles = [
++        ("soak_low",    q1_of(q1),    0.815, 0.667, 0.640, 14.15,    f"soak acc quartile 1 ({q1:.3f})"),
++        ("soak_prod",   q1_of(amean), 0.815, 0.667, 0.640, wall_mean, f"soak acc mean ({amean:.3f})"),
++        ("soak_high",   q1_of(q3),    0.815, 0.667, 0.640, 14.25,    f"soak acc quartile 3 ({q3:.3f})"),
++        ("soak_max",    1.000,        1.000, 1.000, 0.450, 14.20,    f"soak acc max ({acc[-1]:.3f}): runway fully used, census-pessimistic row 4"),
++        ("stress_flat", 0.080,        0.815, 0.667, 0.640, 14.15,    "synthetic stress below any soaked band (E[a|d=3] ~ 0.19)"),
++    ]
++    prof_rows = "\n".join(
++        '    {"%s", {%d, %d, %d, %d}, %.2f},  // %s' % (
++            name, round(q1 * 1000), round(q2 * 1000), round(q3 * 1000), round(q4 * 1000), wall, note)
++        for name, q1, q2, q3, q4, wall, note in profiles)
++    OUT.write_text(TEMPLATE.replace("@PROFILES@", prof_rows))
++    print("wrote", OUT)
++    for p in profiles:
++        print("  profile", p[0], "q1", round(p[1], 4), "-", p[6])
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/adaptive-sim/sim.py b/tools/adaptive-sim/sim.py
+new file mode 100644
+index 0000000..1163ed5
+--- /dev/null
++++ b/tools/adaptive-sim/sim.py
+@@ -0,0 +1,248 @@
++#!/usr/bin/env python3
++"""J12: adaptive-depth controller calibration simulator (STATUS §14 anti-overfit law).
++
++A faithful Python port of fn/runtime/adaptive_depth.h (per-mille integer arithmetic, same rules) run
++closed-loop over stream profiles calibrated from the REAL post-cutover soak
++(<internal-notes>/out/20261203-live-soak/soak.json), over a coarse knob grid
++(margin x window x cooldown). Output: a policy table + plateau report - settings are chosen for the
++PLATEAU (behaviour stable across bands, seeds and neighbouring grid points), never a point peak.
++
++Run: python3 tools/adaptive-sim/sim.py  (writes out/20261203-adaptive-d/sim_results.json relative
++to the fnfl-speculative project dir)
++"""
++import json, pathlib, random, statistics
++
++HERE = pathlib.Path(__file__).resolve()
++ROOT = HERE.parents[2]                    # worktree-adaptive/
++OUT = ROOT.parent / "out" / "20261203-adaptive-d" / "sim_results.json"
++SOAK = ROOT.parent / "out" / "20261203-live-soak" / "soak.json"
++
++K_DELTA_MS = [0, 0, 1794, 1130, 2460]    # w201 row prices (STATUS §6/§10)
++FULL_RUNWAY = 950
++STRONG_HIT, STRONG_FIRE, WEAK_HIT = 850, 400, 650
++FACTOR = 1 + 0.815 + 0.815 * 0.667       # E[a|d=3] given head continuation q1 (census §6 tail)
++
++
++class AdaptiveDepth:  # exact port of fn/runtime/adaptive_depth.h::adaptive_depth
++    def __init__(self, window, cooldown, margin):
++        self.window, self.cooldown, self.margin = window, cooldown, margin
++        self.depth, self.ema_acc, self.ema_wall = 0, -1, -1
++        self.reach = [0, -1, -1, -1, -1]
++        self.cool, self.seen, self.changes = 0, 0, 0
++        self.d_used = [0] * 5
++
++    def depth_or(self, cfg):
++        return min(max(self.depth, 1), 4) if self.depth > 0 else cfg
++
++    def row_cost(self, j):
++        wall = self.ema_wall if self.ema_wall > 999 else 1000
++        return K_DELTA_MS[j] * (1000 + max(self.ema_acc, 0)) // wall
++
++    def observe(self, d, a, wall_ms):
++        dj = min(max(d, 1), 4)
++        self.d_used[dj] += 1
++        self.seen += 1
++        x_acc = min(max(a, 0), 4) * 1000
++        self.ema_acc = x_acc if self.ema_acc < 0 else self.ema_acc + (x_acc - self.ema_acc) // self.window
++        x_wall = 1000 if wall_ms < 1.0 else int(wall_ms * 1000)
++        self.ema_wall = x_wall if self.ema_wall < 0 else self.ema_wall + (x_wall - self.ema_wall) // self.window
++        for j in range(1, dj + 1):
++            r = 1000 if a >= j else 0
++            self.reach[j] = r if self.reach[j] < 0 else self.reach[j] + (r - self.reach[j]) // self.window
++        if self.depth <= 0:
++            self.depth = dj
++            return 0
++        if self.cool > 0:
++            self.cool -= 1
++            return 0
++        if self.seen < self.window:
++            return 0
++        nd = self.depth
++        if nd > 1 and self.reach[nd] + self.margin < self.row_cost(nd):
++            nd -= 1
++        elif (nd < 4 and self.reach[nd] >= FULL_RUNWAY
++              and self.reach[nd] > self.row_cost(nd + 1) + self.margin
++              and (self.reach[nd + 1] < 0 or self.reach[nd + 1] > self.row_cost(nd + 1) + self.margin)):
++            nd += 1
++        if nd == self.depth:
++            return 0
++        self.depth, changed, self.cool = nd, 1, self.cooldown
++        self.changes += changed
++        return changed
++
++
++class AdaptiveGate:  # port of adaptive_cascade
++    def __init__(self, window, cooldown, cfg_order=3):
++        self.window, self.cooldown, self.cfg = window, cooldown, cfg_order
++        self.ema_hit, self.ema_fire, self.order = -1, -1, 0
++        self.cool, self.fires, self.changes = 0, 0, 0
++
++    def observe(self, fired, committed):
++        xf = 1000 if fired else 0
++        self.ema_fire = xf if self.ema_fire < 0 else self.ema_fire + (xf - self.ema_fire) // self.window
++        if fired:
++            self.fires += 1
++            xh = 1000 if committed else 0
++            self.ema_hit = xh if self.ema_hit < 0 else self.ema_hit + (xh - self.ema_hit) // self.window
++        if self.order <= 0:
++            self.order = self.cfg
++            return 0
++        if self.cool > 0:
++            self.cool -= 1
++            return 0
++        if self.fires < 3 * self.window:
++            return 0
++        want = self.cfg
++        if 0 <= self.ema_hit < WEAK_HIT:
++            want = min(self.cfg + 1, 4)
++        elif self.ema_hit >= STRONG_HIT and self.ema_fire >= STRONG_FIRE:
++            want = max(self.cfg - 1, 2)
++        if want == self.order:
++            return 0
++        self.order, self.changes, self.cool = want, self.changes + 1, self.cooldown
++        return 1
++
++
++def load_profiles():
++    rows = [r for r in json.load(open(SOAK))["requests"] if r.get("steps", 0) >= 8]
++    acc = sorted(r["acc_step"] for r in rows)
++    n = len(acc)
++    mean_acc = sum(acc) / n
++    mean_wall = sum(r["wall_ms"] for r in rows) / n
++    def q1(level):
++        return min(1.0, level / FACTOR)
++    def pm(x):
++        return round(x * 1000)
++    bands = {
++        "soak_low":   (pm(q1(acc[n // 4])), 815, 667, 640, 14.15),
++        "soak_prod":  (pm(q1(mean_acc)), 815, 667, 640, round(mean_wall * 1000) / 1000),
++        "soak_high":  (pm(q1(acc[3 * n // 4])), 815, 667, 640, 14.25),
++        "soak_max":   (1000, 1000, 1000, 450, 14.20),   # soak max acc (2.969): runway full; census-pessimistic row 4
++        "stress_flat": (80, 815, 667, 640, 14.15),      # synthetic stress below any soaked band
++    }
++    soak_summary = {"requests_multi_step": n, "acc_mean": round(mean_acc, 3),
++                    "acc_q1": acc[n // 4], "acc_med": acc[n // 2], "acc_q3": acc[3 * n // 4],
++                    "acc_max": acc[-1], "wall_mean_ms": round(mean_wall, 3)}
++    return bands, soak_summary
++
++
++def run_band(q, wall, steps, window, cooldown, margin, seed, cfg_d=3):
++    rnd = random.Random(seed)
++    c = AdaptiveDepth(window, cooldown, margin)
++    last_step, gap_ok = -10**9, True
++    for i in range(steps):
++        d = c.depth_or(cfg_d)
++        a = 0
++        for j in range(1, d + 1):
++            if rnd.randint(0, 999) >= q[j - 1]:
++                break
++            a += 1
++        if c.observe(d, a, wall):
++            if i - last_step < cooldown:
++                gap_ok = False
++            last_step = i
++    return {"final_d": c.depth_or(cfg_d), "changes": c.changes,
++            "d_used": c.d_used[1:], "mean_d": sum(dd * n for dd, n in zip(range(1, 5), c.d_used[1:])) / steps,
++            "gap_ok": gap_ok}
++
++
++def run_gate(fired_p, committed_p, window, cooldown, seed, steps=600, cfg=3):
++    rnd = random.Random(seed)
++    g = AdaptiveGate(window, cooldown, cfg)
++    for _ in range(steps):
++        fired = rnd.randint(0, 999) < int(fired_p * 1000)
++        g.observe(fired, fired and rnd.randint(0, 999) < int(committed_p * 1000))
++    return {"final_order": g.order, "changes": g.changes}
++
++
++def main():
++    bands, soak_summary = load_profiles()
++    grid_margin = [25, 50, 100, 150, 200]
++    grid_window = [32, 64, 128]
++    grid_cooldown = [32, 64, 128]
++    seeds = [11, 77, 2024]
++    STEPS = 500
++
++    table = []
++    for margin in grid_margin:
++        for window in grid_window:
++            for cooldown in grid_cooldown:
++                per_band = {}
++                for name, (q1, q2, q3, q4, wall) in bands.items():
++                    runs = [run_band((q1, q2, q3, q4), wall, STEPS, window, cooldown, margin, s)
++                            for s in seeds]
++                    per_band[name] = {
++                        "final_d": [r["final_d"] for r in runs],
++                        "changes": [r["changes"] for r in runs],
++                        "mean_d": round(statistics.mean(r["mean_d"] for r in runs), 3),
++                        "gap_ok": all(r["gap_ok"] for r in runs),
++                    }
++                # plateau criteria (coarse, band-robust - anti-overfit law):
++                #  - every real band (low/prod/high) holds d3, zero changes
++                #  - max band probes 4 but settles back: 0 < changes <= 3, final 3
++                #  - pathological band drops: final < 3, changes <= 4
++                #  - cooldown gap never violated
++                ok_real = all(per_band[b]["final_d"] == [3, 3, 3] and per_band[b]["changes"] == [0, 0, 0]
++                              for b in ("soak_low", "soak_prod", "soak_high"))
++                ok_max = all(0 < c <= 3 for c in per_band["soak_max"]["changes"]) and \
++                    all(f == 3 for f in per_band["soak_max"]["final_d"])
++                ok_stress = all(f < 3 for f in per_band["stress_flat"]["final_d"]) and \
++                    all(c <= 4 for c in per_band["stress_flat"]["changes"])
++                ok_gap = all(per_band[b]["gap_ok"] for b in bands)
++                plateau = ok_real and ok_max and ok_stress and ok_gap
++                row = {"margin": margin, "window": window, "cooldown": cooldown,
++                       "plateau": plateau, "bands": per_band}
++                # neighbour stability: plateau must extend to all grid neighbours that exist
++                table.append(row)
++    # plateau regions: settings where plateau=True and >= half of existing neighbours are also plateau
++    idx = {(r["margin"], r["window"], r["cooldown"]): r["plateau"] for r in table}
++    def neigh(base, grid, mult):
++        return base * mult if base * mult in grid else None  # grid steps are x2 on window/cooldown, +25 on margin
++    def neigh_m(base, dm):
++        cand = base + 25 * dm if dm else base
++        return cand if cand in grid_margin else None
++    for r in table:
++        nb = 0
++        tot = 0
++        for dm in (-1, 0, 1):
++            for dw in (-1, 0, 1):
++                for dc in (-1, 0, 1):
++                    if dm == dw == dc == 0:
++                        continue
++                    m = neigh_m(r["margin"], dm)
++                    w = neigh(r["window"], grid_window, {0: 1, -1: 0.5, 1: 2}[dw])
++                    c = neigh(r["cooldown"], grid_cooldown, {0: 1, -1: 0.5, 1: 2}[dc])
++                    if m is None or w is None or c is None:
++                        continue
++                    key = (m, w, c)
++                    if key == (r["margin"], r["window"], r["cooldown"]):
++                        continue  # out-of-grid neighbour collapsed onto the point itself
++                    tot += 1
++                    nb += 1 if idx.get(key, False) else 0
++        r["plateau_neighbors"] = f"{nb}/{tot}"
++        r["plateau_robust"] = r["plateau"] and nb >= max(1, tot // 2)
++    gate_runs = {}
++    for name, fp, cp in (("prod_R2_shape", 0.55, 0.92), ("soak_xdeep_shape", 0.40, 0.80), ("weak_shape", 0.55, 0.60)):
++        gate_runs[name] = [run_gate(fp, cp, w, c, s) for w in (64, 128) for c in (64,) for s in (11, 77)]
++    results = {"soak_summary": soak_summary, "profiles_pm": {k: list(v) for k, v in bands.items()},
++               "grid": {"margin": grid_margin, "window": grid_window, "cooldown": grid_cooldown,
++                        "steps": STEPS, "seeds": seeds},
++               "table": table, "gate": gate_runs,
++               "robust_settings": [r for r in table if r["plateau_robust"]],
++               "recommended_default": {"margin": 50, "window": 64, "cooldown": 64}}
++    OUT.parent.mkdir(parents=True, exist_ok=True)
++    OUT.write_text(json.dumps(results, indent=1))
++    rob = results["robust_settings"]
++    print(f"plateau-robust settings: {len(rob)} / {len(table)}")
++    for r in rob[:12]:
++        print("  margin", r["margin"], "window", r["window"], "cooldown", r["cooldown"], "neighbors", r["plateau_neighbors"])
++    dflt = next((r for r in table if (r["margin"], r["window"], r["cooldown"]) == (50, 64, 64)), None)
++    if dflt is not None:
++        print("default (50,64,64): plateau =", dflt["plateau"], "neighbors", dflt["plateau_neighbors"])
++        for b, v in dflt["bands"].items():
++            print(f"  {b:12s} final_d {v['final_d']} changes {v['changes']} mean_d {v['mean_d']}")
++    print("wrote", OUT)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/server/server-common.cpp b/tools/server/server-common.cpp
+index 63489aa..1b8441c 100644
+--- a/tools/server/server-common.cpp
++++ b/tools/server/server-common.cpp
+@@ -99,6 +99,16 @@ json server_slot_stats::to_json() const {
+         base["draft_n_accepted"] = n_draft_accepted;
+     }
+ 
++    // J12 (adaptive depth, fnfl-speculative §14): emitted only once the controller has actually run
++    // (off: the keys never appear, /metrics stays byte-identical to the cascade-subst baseline)
++    if (fnfl_adaptive_d_hist[1] + fnfl_adaptive_d_hist[2] + fnfl_adaptive_d_hist[3] + fnfl_adaptive_d_hist[4] > 0) {
++        base["fnfl_adaptive_d_hist1"]       = fnfl_adaptive_d_hist[1];
++        base["fnfl_adaptive_d_hist2"]       = fnfl_adaptive_d_hist[2];
++        base["fnfl_adaptive_d_hist3"]       = fnfl_adaptive_d_hist[3];
++        base["fnfl_adaptive_d_hist4"]       = fnfl_adaptive_d_hist[4];
++        base["fnfl_adaptive_changes_total"] = fnfl_adaptive_changes;
++    }
++
+     return base;
+ }
+ 
+diff --git a/tools/server/server-common.h b/tools/server/server-common.h
+index 7cb8c93..fe7742f 100644
+--- a/tools/server/server-common.h
++++ b/tools/server/server-common.h
+@@ -384,6 +384,10 @@ struct server_metrics {
+     uint64_t n_draft_accepted    = 0; // Draft tokens actually accepted
+     uint64_t n_draft_verif_steps = 0; // Total draft token verification steps by the target model
+     std::vector<uint64_t> n_accepted_per_pos; // Accepted tokens per draft position
++    // J12 (adaptive depth): the engine's spec_d actually used per speculative step, and the depth policy
++    // changes seen from the step ledger (host-side telemetry; zero while --fnfl-adaptive-d 0)
++    uint64_t fnfl_adaptive_d_hist[5] = {0, 0, 0, 0, 0};
++    uint64_t fnfl_adaptive_changes   = 0;
+ 
+     void init() {
+         t_start = ggml_time_us();
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 6f65d6b..2e23880 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -116,6 +116,13 @@ struct server_slot {
+     // from the engine's step record; merged into metrics.n_accepted_per_pos on reset)
+     std::vector<uint64_t> n_accepted_per_pos;
+ 
++    // J12 (adaptive depth): this slot's adaptive telemetry for the request (the depth a speculative step
++    // actually ran + spec_d transitions seen in the step ledger == the policy's changes; zero while
++    // --fnfl-adaptive-d 0). Merged into metrics.fnfl_adaptive_* on reset, the J11-M per-pos precedent
++    uint64_t adaptive_d_hist[5] = {0, 0, 0, 0, 0};
++    uint64_t adaptive_changes   = 0;
++    int32_t  adaptive_prev_d    = 0;
++
+     std::function<void(int /* id_slot */)>   callback_on_release;
+     std::function<void(const server_slot &)> callback_on_reset; // called before reset()
+     // PC1: server_context installs this to snapshot the slot's engine state before a release resets it
+@@ -146,6 +153,11 @@ struct server_slot {
+         // note: callback_on_reset() must have run before this, see release()
+         stats = {};
+         n_accepted_per_pos.clear(); // J11-M: flushed with stats by callback_on_reset
++        for (auto & v : adaptive_d_hist) {
++            v = 0; // J12: flushed with stats by callback_on_reset
++        }
++        adaptive_changes = 0;
++        adaptive_prev_d  = 0;
+ 
+         n_predict_max = -1;
+     }
+@@ -692,6 +704,11 @@ private:
+         lp.config.cascade_mode   = params_base.fnfl.cascade_mode;      // J10-C
+         lp.config.cascade_lead   = params_base.fnfl.cascade_lead;
+         lp.config.cascade_min_order = params_base.fnfl.cascade_min_order;
++        lp.config.adaptive_d        = params_base.fnfl.adaptive_d;        // J12 (adaptive depth, §14)
++        lp.config.adaptive_window   = params_base.fnfl.adaptive_window;
++        lp.config.adaptive_cooldown = params_base.fnfl.adaptive_cooldown;
++        lp.config.adaptive_margin   = params_base.fnfl.adaptive_margin;
++        lp.config.cascade_adaptive  = params_base.fnfl.cascade_adaptive;
+         lp.config.small_read_rows     = params_base.fnfl.small_read_rows;  // MUP1
+         lp.config.draft_attention = params_base.fnfl.draft_attention;
+         lp.config.check_state    = params_base.fnfl.check_state;
+@@ -1955,6 +1972,16 @@ private:
+             for (int32_t j = 0; j < r.d; ++j) {
+                 slot.n_accepted_per_pos[j] += r.a > j ? 1 : 0;
+             }
++            // J12: the adaptive controller's telemetry, filled only while it is armed (off: these counters
++            // stay zero and the fnfl_adaptive_* /metrics lines never appear). Used depth per speculative
++            // step + spec_d transitions in the step ledger (the policy changes, host-side observable)
++            if (params_base.fnfl.adaptive_d) {
++                slot.adaptive_d_hist[(size_t) r.d]++;
++                if (slot.adaptive_prev_d != 0 && r.d != slot.adaptive_prev_d) {
++                    slot.adaptive_changes++;
++                }
++                slot.adaptive_prev_d = r.d;
++            }
+         }
+ 
+         // the engine state now holds every token but the last of this step, which the next step feeds
+@@ -2902,6 +2929,11 @@ private:
+                 metrics.n_accepted_per_pos[i] += slot.n_accepted_per_pos[i];
+             }
+         }
++        // J12: the adaptive depth histogram + policy changes of the finished request (host-side only)
++        for (int i = 1; i <= 4; ++i) {
++            metrics.fnfl_adaptive_d_hist[i] += slot.adaptive_d_hist[i];
++        }
++        metrics.fnfl_adaptive_changes += slot.adaptive_changes;
+     }
+ };
+ 
+diff --git a/tools/server/server-task.cpp b/tools/server/server-task.cpp
+index ff83781..293b9df 100644
+--- a/tools/server/server-task.cpp
++++ b/tools/server/server-task.cpp
+@@ -1657,6 +1657,21 @@ std::string server_task_result_metrics::to_metrics() {
+         }
+     }
+ 
++    // J12 (adaptive depth): the controller's telemetry, emitted once adaptive depth actually ran
++    if (metrics.fnfl_adaptive_d_hist[1] + metrics.fnfl_adaptive_d_hist[2] + metrics.fnfl_adaptive_d_hist[3] +
++        metrics.fnfl_adaptive_d_hist[4] > 0) {
++        prometheus << "# HELP llamacpp:fnfl_adaptive_d_hist FNFL speculative steps run per spec_d actually used\n"
++                   << "# TYPE llamacpp:fnfl_adaptive_d_hist counter\n";
++        for (int d = 1; d <= 4; d++) {
++            prometheus << "llamacpp:fnfl_adaptive_d_hist{d=\"" << d << "\"} "
++                       << metrics.fnfl_adaptive_d_hist[d] << "\n";
++        }
++        prometheus << "# HELP llamacpp:fnfl_adaptive_changes_total FNFL adaptive policy changes "
++                      "(spec_d and cascade gate)\n"
++                   << "# TYPE llamacpp:fnfl_adaptive_changes_total counter\n"
++                   << "llamacpp:fnfl_adaptive_changes_total " << metrics.fnfl_adaptive_changes << "\n";
++    }
++
+     return prometheus.str();
+ }
+ 
+-- 
+2.53.0
+

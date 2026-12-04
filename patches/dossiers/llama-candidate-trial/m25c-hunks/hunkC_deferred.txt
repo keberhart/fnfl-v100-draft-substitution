@@ -1,0 +1,100 @@
+    return false;
+}
+
+// try and fuse nodes and return the number of nodes to skip
+// Deferred recurrent-state gathers: a GET_ROWS that only feeds the state input of a GATED_DELTA_NET a
+// few nodes later (possibly through a reshape) is not computed; the GDN kernel reads the selected cache
+// rows itself (3 MB per layer that would otherwise be copied first). Tensors are tracked per thread for
+// the graph being evaluated.
+static thread_local std::unordered_map<const ggml_tensor *, const int32_t *> ggml_cuda_gdn_deferred_gathers;
+
+const int32_t * ggml_cuda_gdn_state_gather_rows(const ggml_tensor * get_rows) {
+    const auto it = ggml_cuda_gdn_deferred_gathers.find(get_rows);
+    return it == ggml_cuda_gdn_deferred_gathers.end() ? nullptr : it->second;
+}
+
+// persistent per-device slots for deferred row ids; each deferral takes the next slot, so a captured
+// CUDA graph keeps its own addresses
+static int32_t * ggml_cuda_gdn_rows_slot(const int n, cudaStream_t stream) {
+    constexpr int n_slots = 1 << 16;
+    static int32_t * buf[GGML_CUDA_MAX_DEVICES] = {};
+    static int next[GGML_CUDA_MAX_DEVICES] = {};
+    const int dev = ggml_cuda_get_device();
+    if (buf[dev] == nullptr) {
+        CUDA_CHECK(cudaMalloc(&buf[dev], n_slots*sizeof(int32_t)));
+        CUDA_CHECK(cudaMemsetAsync(buf[dev], 0, n_slots*sizeof(int32_t), stream));
+    }
+    if (next[dev] + n > n_slots) {
+        next[dev] = 0;
+    }
+    int32_t * p = buf[dev] + next[dev];
+    next[dev] += n;
+    return p;
+}
+
+static bool ggml_cuda_gdn_state_gather_deferred(ggml_backend_cuda_context * cuda_ctx, const ggml_cgraph * cgraph, int i) {
+    static const bool disabled = getenv("GGML_CUDA_NO_GDN_DEFER_GATHER") != nullptr;
+    const ggml_tensor * gr = cgraph->nodes[i];
+    if (disabled || gr->op != GGML_OP_GET_ROWS || gr->type != GGML_TYPE_F32 || gr->src[0]->type != GGML_TYPE_F32 ||
+            gr->src[1]->type != GGML_TYPE_I32 || gr->src[1]->ne[1] != 1 || gr->src[1]->ne[2] != 1 ||
+            gr->src[0]->nb[0] != sizeof(float) || gr->src[0]->nb[1] % sizeof(float) != 0 || !ggml_is_contiguous(gr) ||
+            gr->ne[0] != gr->src[0]->ne[0] || gr->src[0]->ne[2] != 1 || gr->src[0]->ne[3] != 1 ||
+            !ggml_node_has_n_uses(cgraph, i, 1)) {
+        return false;
+    }
+    // the GDN kernel dereferences the rows and the ids itself: both must be device memory
+    if (!gr->src[0]->buffer || !gr->src[1]->buffer || ggml_backend_buffer_is_host(gr->src[0]->buffer) ||
+            ggml_backend_buffer_is_host(gr->src[1]->buffer)) {
+        return false;
+    }
+    const ggml_tensor * via = nullptr; // a reshape between the gather and the GDN
+    for (int j = i + 1; j < cgraph->n_nodes && j <= i + 1024; ++j) {
+        const ggml_tensor * node = cgraph->nodes[j];
+        if (node->op == GGML_OP_RESHAPE && node->src[0] == gr && node->view_offs == 0) {
+            // use counts are not reliable for views inside a split graph: count the readers directly
+            int readers = 0;
+            const ggml_tensor * reader = nullptr;
+            for (int u = j + 1; u < cgraph->n_nodes && u <= i + 1024; ++u) {
+                for (int q = 0; q < GGML_MAX_SRC; ++q) {
+                    if (cgraph->nodes[u]->src[q] == node) {
+                        ++readers;
+                        reader = cgraph->nodes[u];
+                    }
+                }
+            }
+            if (readers != 1 || reader->op != GGML_OP_GATED_DELTA_NET || reader->src[5] != node) {
+                return false;
+            }
+            via = node;
+            continue;
+        }
+        if (node->op == GGML_OP_GATED_DELTA_NET) {
+            const ggml_tensor * st = node->src[5];
+            // the reshape in between may not be a node of this (split) graph: match through view_src
+            const bool through_view = st->view_src == gr && st->view_offs == 0 && ggml_is_contiguous(st);
+            if (st == gr || (via != nullptr && st == via) || through_view) {
+                // the GDN kernel indexes sequences by row: one gathered row per sequence
+                if (st->ne[3] != gr->ne[1] || ggml_nelements(st) != ggml_nelements(gr)) {
+                    return false;
+                }
+                const int n = (int) gr->src[1]->ne[0];
+                int32_t * rows = ggml_cuda_gdn_rows_slot(n, cuda_ctx->stream());
+                CUDA_CHECK(cudaMemcpyAsync(rows, gr->src[1]->data, n*sizeof(int32_t), cudaMemcpyDeviceToDevice, cuda_ctx->stream()));
+                ggml_cuda_gdn_deferred_gathers[gr] = rows;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// the activation chain that follows a small f32/bf16 GEMV at node j (see the mmvf epilogue): 0 none, 1 sigmoid
+// (not for a one-row gate, left to the sigmoid-mul-add elem chain), 2 softplus(x + pre[row]) * mul[row]. last is the
+// index of the chain's last node (j without a chain); chain holds the chain's nodes.
+struct ggml_cuda_gemv_chain {
+    int post_op = 0;
+    const ggml_tensor * pre = nullptr;
+    const ggml_tensor * mul = nullptr;
+    int last = -1;
+    int n = 0;
+    int idx[3];

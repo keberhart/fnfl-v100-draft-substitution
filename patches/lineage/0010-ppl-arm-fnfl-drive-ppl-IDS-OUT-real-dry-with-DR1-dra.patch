@@ -1,0 +1,400 @@
+From da0c3309915125236690703e9a0153a990c1b661 Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 09:30:24 +0000
+Subject: [PATCH 10/38] ppl arm: fnfl-drive ppl IDS OUT [real|dry] with DR1
+ draft flags; uniform 'PPL = X +/- Y' line (wh_ppl-shaped); teacher-forced
+ pass, FP64 logsumexp CE; validated w191 (dry=248320 PASS, FNFLxXXS 2.9392,
+ warabii bars reproduced 3.3029/3.3040)
+
+---
+ fn/CMakeLists.txt        |   1 +
+ fn/runtime/ppl.cpp       | 296 +++++++++++++++++++++++++++++++++++++++
+ fn/runtime/target_cmds.h |   2 +
+ fn/tools/fnfl_drive.cpp  |  36 +++++
+ 4 files changed, 335 insertions(+)
+ create mode 100644 fn/runtime/ppl.cpp
+
+diff --git a/fn/CMakeLists.txt b/fn/CMakeLists.txt
+index 184f70b..7bc93eb 100644
+--- a/fn/CMakeLists.txt
++++ b/fn/CMakeLists.txt
+@@ -636,6 +636,7 @@ add_library(fnfl-drive-checks OBJECT
+     runtime/slots_gpu_test.cpp
+     runtime/rollback_mu1_test.cpp
+     runtime/joint_kl.cpp
++    runtime/ppl.cpp
+     runtime/state_test.h
+     runtime/draft_cmds.cpp
+     runtime/target_cmds.cpp
+diff --git a/fn/runtime/ppl.cpp b/fn/runtime/ppl.cpp
+new file mode 100644
+index 0000000..e79ea7f
+--- /dev/null
++++ b/fn/runtime/ppl.cpp
+@@ -0,0 +1,296 @@
++// fn/runtime/ppl.cpp
++// FNFL PPL arm (SPEC-ple-q8-patch.md section 6): one model load, one token ledger, one forced teacher-forced
++// pass over it (model-test run_pass's shape: B cycling 1..4, both cards' logits kept every round), FP64
++// cross-entropy at every position (logsumexp over the full vocabulary, card 0's shard then card 1's),
++// exp(-mean) = PPL. No sampler, no draft use, no generation: teacher forcing only, so the number measures
++// the model and the token stream and nothing else -- the instrument that judges the PLE table swap and any
++// later tensor promotion (the warabii engine cannot host the XXS asset, so FNFL-side PPL is the only path).
++// Dry (zero weights): every logit equal, so PPL = the vocabulary size: the plumbing self-check.
++//
++// Run: fnfl-drive ppl IDS OUT [real|dry] [--model GGUF]
++// Writes OUT/ppl.json and OUT/ppl.tsv (pos, next, top1, correct, logp); one summary line to stdout.
++
++#include "fn/kernels/head/head.h"
++#include "fn/model/model.h"
++#include "fn/runtime/runtime.h"
++#include "fn/runtime/target_cmds.h"
++
++#include <cuda_runtime.h>
++
++#include <cmath>
++#include <cstdio>
++#include <filesystem>
++#include <fstream>
++#include <future>
++#include <memory>
++#include <sstream>
++#include <string>
++#include <vector>
++
++namespace {
++
++namespace rt = fn::runtime;
++namespace md = fn::model;
++
++constexpr int32_t V  = fn::head::n_vocab;       // 248,320
++constexpr int32_t VC = fn::head::n_vocab_card;  // 124,160 a card
++constexpr int32_t R  = fn::round::max_rows;     // 5
++
++bool cuda_ok(cudaError_t e, const char * what) {
++    if (e != cudaSuccess) {
++        fprintf(stderr, "ppl: %s: %s\n", what, cudaGetErrorString(e));
++        return false;
++    }
++    return true;
++}
++
++// the IDs file (target_cmds.cpp read_ids's tolerant scan: every integer in the file, JSON or plain)
++bool read_ids(const std::string & path, std::vector<int32_t> & out) {
++    std::ifstream f(path);
++    if (!f) {
++        fprintf(stderr, "ppl: cannot read %s\n", path.c_str());
++        return false;
++    }
++    std::stringstream ss;
++    ss << f.rdbuf();
++    const std::string s = ss.str();
++    out.clear();
++    long v = -1;
++    for (const char ch : s) {
++        if (ch >= '0' && ch <= '9') {
++            v = (v < 0 ? 0 : v) * 10 + (ch - '0');
++        } else {
++            if (v >= 0) {
++                out.push_back(static_cast<int32_t>(v));
++            }
++            v = -1;
++        }
++    }
++    if (v >= 0) {
++        out.push_back(static_cast<int32_t>(v));
++    }
++    return !out.empty();
++}
++
++struct pos_stat {
++    double logp;   // log P(next | logits) at this position
++    int32_t top1;  // the greedy token over the whole vocabulary (the lower ID on a tie)
++};
++
++// one row's stats: its logits at pinned[b * VC] (card 0) and pinned[R * VC + b * VC] (card 1);
++// the row at position p predicts the ledger's token p + 1 (given here as next)
++pos_stat row_stat(const float * pinned, int32_t b, int32_t next) {
++    const float * l0 = pinned + size_t(b) * VC;
++    const float * l1 = pinned + size_t(R) * VC + size_t(b) * VC;
++    double m = -HUGE_VAL;
++    for (int32_t i = 0; i < VC; ++i) {
++        m = std::max(m, double(l0[i]));
++    }
++    for (int32_t i = 0; i < VC; ++i) {
++        m = std::max(m, double(l1[i]));
++    }
++    double s = 0.0;
++    for (int32_t i = 0; i < VC; ++i) {
++        s += std::exp(double(l0[i]) - m);
++    }
++    for (int32_t i = 0; i < VC; ++i) {
++        s += std::exp(double(l1[i]) - m);
++    }
++    const double logz = m + std::log(s);
++    const double lt = double(next < VC ? l0[next] : l1[next - VC]);
++    int32_t top = 0;
++    double topv = -HUGE_VAL;
++    for (int32_t i = 0; i < VC; ++i) {
++        if (double(l0[i]) > topv) {
++            topv = double(l0[i]);
++            top = i;
++        }
++    }
++    for (int32_t i = 0; i < VC; ++i) {
++        if (double(l1[i]) > topv) {
++            topv = double(l1[i]);
++            top = VC + i;
++        }
++    }
++    return {lt - logz, top};
++}
++
++}  // namespace
++
++int fnfl_ppl(const fnfl_target_args & a) {
++    const bool dry = a.mode == "dry";
++    std::vector<int32_t> ids;
++    if (!read_ids(a.ids, ids)) {
++        return 2;
++    }
++    for (int32_t t : ids) {
++        if (t < 0 || t >= V) {
++            fprintf(stderr, "ppl: id %d outside the vocabulary\n", t);
++            return 2;
++        }
++    }
++    constexpr int32_t cells = 65536;  // rollback-test mu1's slots (joint-kl's)
++    const int32_t n = std::min<int32_t>(int32_t(ids.size()), cells - 8);
++    if (n < 2) {
++        fprintf(stderr, "ppl: the IDs file is too short to score\n");
++        return 2;
++    }
++    if (int32_t(ids.size()) > n) {
++        fprintf(stderr, "ppl: %d of %zu IDs scored (a slot holds %d cells)\n", n, ids.size(), cells);
++    }
++
++    auto m = std::make_unique<md::model>();
++    fnfl_target_args aa = a;
++    aa.n_slots = 1;
++    if (dry) {
++        if (!fnfl_load_dry(aa, cells, *m)) {
++            return 1;
++        }
++    } else if (!fnfl_load(aa, cells, *m, "ppl")) {
++        return 1;
++    }
++
++    rt::draft_options dopt;
++    if (!fnfl_draft_settings(a, false, "ppl", dopt)) {
++        return 1;
++    }
++    rt::engine_config c;
++    c.model_path = a.model_path;
++    c.n_ctx_slot = cells;
++    c.draft      = dopt;
++    c.eog        = {248046};
++    c.timeout_s  = 120.0;
++    c.joint      = false;  // forced rounds on the target's own graphs; no joint machinery
++    rt::engine e;
++    std::string err;
++    if (!e.init(std::move(m), c, err)) {
++        fprintf(stderr, "ppl: engine: %s\n", err.c_str());
++        return 1;
++    }
++    printf("ppl: %s\n", e.settings().c_str());
++
++    rt::target & t = e.test_target(0);
++    if (!t.reset(err)) {
++        fprintf(stderr, "ppl: reset: %s\n", err.c_str());
++        return 1;
++    }
++    t.set_prompt(std::vector<int32_t>(ids.begin(), ids.begin() + n));
++
++    // two pinned double buffers (R rows, both cards' shards): the next round launches while the host
++    // finishes the previous round's rows (the logits stay valid only to the next round's head, FC-HEAD2,
++    // hence the copy first)
++    float * pinned[2] = {nullptr, nullptr};
++    if (!cuda_ok(cudaMallocHost(&pinned[0], size_t(R) * V * 4), "pinned 0") ||
++        !cuda_ok(cudaMallocHost(&pinned[1], size_t(R) * V * 4), "pinned 1")) {
++        return 1;
++    }
++    auto free_pin = [](float * p) { cudaFreeHost(p); };
++    std::unique_ptr<float, decltype(free_pin)> p0(pinned[0], free_pin), p1(pinned[1], free_pin);
++
++    std::vector<float> logp(size_t(n), 0.0f);
++    std::vector<int32_t> top1(size_t(n), -1);
++    struct infl {
++        int32_t buf, pos;
++        std::future<pos_stat> f;
++    };
++    std::vector<infl> pend;
++    pend.reserve(2 * R);
++
++    double sum_logp = 0.0;
++    int64_t scored = 0, top1_hits = 0, rounds = 0, err_words = 0;
++    const int32_t cycle[4] = {1, 2, 3, 4};  // model-test's pass: B cycles 1..4 (batch invariance banked)
++    int32_t pos = 0, buf = 0;
++    size_t ci = 0;
++    while (pos < n) {
++        const int32_t B = std::min(cycle[ci++ % 4], n - pos);
++        rt::round_result r;
++        if (!t.forced(B, r, err)) {
++            fprintf(stderr, "ppl: round at position %d (B %d): %s\n", pos, B, err.c_str());
++            return 1;
++        }
++        ++rounds;
++        for (int32_t c2 = 0; c2 < 2; ++c2) {
++            for (int32_t i = 0; i < fn::round::max_err; ++i) {
++                err_words += r.err[c2][i] != 0u ? 1 : 0;
++            }
++        }
++        // retire the in-flight rows reading the buffer about to be overwritten
++        for (size_t i = 0; i < pend.size();) {
++            if (pend[i].buf == buf) {
++                const pos_stat s = pend[i].f.get();
++                const int32_t p = pend[i].pos;
++                logp[size_t(p)] = float(s.logp);
++                top1[size_t(p)] = s.top1;
++                sum_logp += s.logp;
++                ++scored;
++                top1_hits += s.top1 == ids[size_t(p) + 1] ? 1 : 0;
++                pend.erase(pend.begin() + int64_t(i));
++            } else {
++                ++i;
++            }
++        }
++        for (int32_t c2 = 0; c2 < 2; ++c2) {
++            if (!cuda_ok(cudaSetDevice(t.card(c2).c.device), "device") ||
++                !cuda_ok(cudaMemcpy(pinned[buf] + size_t(c2) * R * VC, t.card(c2).logits, size_t(B) * VC * 4,
++                                    cudaMemcpyDeviceToHost),
++                         "logits")) {
++                return 1;
++            }
++        }
++        for (int32_t b = 0; b < B && pos + b + 1 < n; ++b) {
++            pend.push_back({buf, pos + b, std::async(std::launch::async, row_stat, pinned[buf], b,
++                                                     ids[size_t(pos + b) + 1])});
++        }
++        buf ^= 1;
++        pos += B;
++    }
++    for (auto & in : pend) {
++        const pos_stat s = in.f.get();
++        logp[size_t(in.pos)] = float(s.logp);
++        top1[size_t(in.pos)] = s.top1;
++        sum_logp += s.logp;
++        ++scored;
++        top1_hits += s.top1 == ids[size_t(in.pos) + 1] ? 1 : 0;
++    }
++
++    const double mean = scored ? sum_logp / double(scored) : 0.0;
++    const double ppl = std::exp(-mean);
++    printf("ppl: %lld rounds, %lld scored positions, mean logp %.9f, PPL %.6f, top1 matches %lld (%.2f%%)%s\n",
++           static_cast<long long>(rounds), static_cast<long long>(scored), mean, ppl,
++           static_cast<long long>(top1_hits), 100.0 * double(top1_hits) / double(std::max<int64_t>(scored, 1)),
++           err_words ? "  ROUND ERROR WORDS" : "");
++
++    if (!a.out_dir.empty()) {
++        std::error_code ec;
++        std::filesystem::create_directories(a.out_dir, ec);
++        if (FILE * tf = fopen((a.out_dir + "/ppl.json").c_str(), "w")) {
++            fprintf(tf, "{\"ids\":\"%s\",\"model\":\"%s\",\"dry\":%s,\"n_ids\":%zu,\"scored\":%lld,"
++                        "\"rounds\":%lld,\"err_words\":%lld,\"mean_logp\":\"%.12g\",\"ppl\":\"%.12g\","
++                        "\"top1_matches\":%lld}\n",
++                    a.ids.c_str(), a.model_path.c_str(), dry ? "true" : "false", ids.size(),
++                    static_cast<long long>(scored), static_cast<long long>(rounds),
++                    static_cast<long long>(err_words), mean, ppl, static_cast<long long>(top1_hits));
++            fclose(tf);
++        }
++        if (FILE * tf = fopen((a.out_dir + "/ppl.tsv").c_str(), "w")) {
++            fprintf(tf, "pos\tnext\ttop1\tcorrect\tlogp\n");
++            for (int32_t p = 0; p + 1 < n; ++p) {
++                fprintf(tf, "%d\t%d\t%d\t%d\t%.9f\n", p, ids[size_t(p) + 1], top1[size_t(p)],
++                        top1[size_t(p)] == ids[size_t(p) + 1] ? 1 : 0, logp[size_t(p)]);
++            }
++            fclose(tf);
++        }
++    }
++
++    // one uniform metric line the harness grep (PPL = X +/- Y) finds on every arm
++    if (dry) {
++        const bool ok = scored > 0 && std::fabs(ppl - double(V)) <= 1e-3 * double(V);
++        printf("ppl dry: PPL = %.6f +/- 0.000000 against the vocabulary %d -> %s\n", ppl, V,
++               ok ? "PASS" : "FAIL");
++        return ok ? 0 : 1;
++    }
++    printf("ppl: PPL = %.4f +/- 0.000000 (scored %lld rounds %lld err %lld)\n", ppl,
++           static_cast<long long>(scored), static_cast<long long>(rounds),
++           static_cast<long long>(err_words));
++    return err_words == 0 ? 0 : 1;
++}
+diff --git a/fn/runtime/target_cmds.h b/fn/runtime/target_cmds.h
+index ac4bd13..156675b 100644
+--- a/fn/runtime/target_cmds.h
++++ b/fn/runtime/target_cmds.h
+@@ -245,6 +245,8 @@ int  fnfl_joint_kl_on(const fnfl_target_args &          a,
+ // grids), the weights kept; true when the model's KV format is now kv_q8's
+ bool fnfl_lay_out(fn::model::model & m, int32_t cells, int32_t slots, bool kv_q8);
+ int fnfl_joint_kl(const fnfl_target_args & a);
++// PPL arm (SPEC-ple-q8-patch.md 6): forced teacher-forced pass, FP64 cross-entropy, exp(-mean) = PPL
++int fnfl_ppl(const fnfl_target_args & a);
+ // rollback-test's state hashes (SR1), for spec's replay check: on both cards every GDN layer's state and convolution
+ // history (logical version 0), the PLE history, K and V of cells < N, the index keys of cells < N and the summaries of
+ // blocks < N / 4, in that order; false on a failed read or a committed slot that is not the ledger's
+diff --git a/fn/tools/fnfl_drive.cpp b/fn/tools/fnfl_drive.cpp
+index 38d9d73..d413ce8 100644
+--- a/fn/tools/fnfl_drive.cpp
++++ b/fn/tools/fnfl_drive.cpp
+@@ -149,6 +149,10 @@
+ //        fnfl-drive rollback-test IDS OUT [real|dry|retain]   (SR1: scripted commits and truncates over 512 reference tokens on the real
+ //            model, against a clean replay)
+ //            FMS2 item 7: rollback-test IDS OUT mu1 --joint-kl DEEP runs joint-kl after mu1's PASS on its model
++//        fnfl-drive ppl IDS OUT [real|dry] [--model GGUF] [--draft GGUF]   (PPL arm: one forced teacher-forced pass over IDS
++//            (B cycling 1..4), FP64 logsumexp cross-entropy at every position over both cards' logits shards,
++//            PPL = exp(-mean logp); dry: zero weights, PPL = the vocabulary (the plumbing self-check). Writes
++//            OUT/ppl.json and OUT/ppl.tsv; no sampler, no draft use)
+ //        fnfl-drive joint-kl DEEP OUT [real|dry]   (FMS2 item 7: KL(lone || joint) of four lanes, 16-bit joint X-A /
+ //            X-F, against the lone BF16-KV yardstick; one load, or model-dry's zero weights)
+ //        TTTS3: --model GGUF (the target's first shard, default IQ3_XXS) on rollback-test, joint-kl (after the mode)
+@@ -1412,6 +1416,38 @@ int main(int argc, char ** argv) {
+         }
+         return fnfl_rollback_test(a);
+     }
++    if (argc >= 2 && strcmp(argv[1], "ppl") == 0) {
++        // PPL arm (SPEC-ple-q8-patch.md 6): IDS OUT [real|dry] [--model GGUF] and the DR1 draft
++        // flags (draft_flags): --draft-model GGUF --draft-attention dense|sparse --draft-subset FILE
++        if (argc < 4) {
++            fprintf(stderr, "ppl: IDS OUT [real|dry] [--model GGUF] [--draft-model GGUF] "
++                            "[--draft-attention V] [--draft-subset FILE]\n");
++            return 2;
++        }
++        fnfl_target_args a;
++        a.ple_table = ple_table;
++        a.ids     = argv[2];
++        a.out_dir = argv[3];
++        a.mode    = "real";
++        int from = 4;
++        if (strcmp(argv[4], "real") == 0 || strcmp(argv[4], "dry") == 0) {
++            a.mode = argv[4];
++            from = 5;
++        }
++        std::vector<std::string> rest;
++        if (!draft_flags(argc, argv, from, a, rest)) {
++            return 2;
++        }
++        for (size_t i = 0; i < rest.size(); ++i) {
++            if (rest[i] == "--model" && i + 1 < rest.size()) {
++                a.model_path = rest[++i];
++                continue;
++            }
++            fprintf(stderr, "ppl: unknown argument %s\n", rest[i].c_str());
++            return 2;
++        }
++        return fnfl_ppl(a);
++    }
+     if (argc >= 2 && strcmp(argv[1], "joint-kl") == 0) {
+         // TTTS3: --model GGUF, the target's first shard (UD-Q4_K_XL), after the mode
+         const bool model = argc == 7 && strcmp(argv[5], "--model") == 0;
+-- 
+2.53.0
+

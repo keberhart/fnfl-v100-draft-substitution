@@ -1,0 +1,124 @@
+commit d5b6aa827a9cd488d116d3e5be6a68eadc10cc3c
+Author: operator <operator@lab>
+Date:   Mon Nov 2 04:51:55 2026 +0000
+
+    c1: fork CUDA backend swap point
+
+commit 725d232ddef0e3c17713e73f407b1057aa72f4a7
+Author: operator <operator@lab>
+Date:   Mon Nov 2 04:51:55 2026 +0000
+
+    c1-step0: adopt fork ggml-cuda backend wholesale (fusion dispatch + kernels + freetoken/mm vf-multi)
+
+ ggml/src/ggml-cuda/CMakeLists.txt                  |   29 +-
+ ggml/src/ggml-cuda/argsort.cu                      |   85 +-
+ ggml/src/ggml-cuda/argsort.cuh                     |    5 +-
+ ggml/src/ggml-cuda/binbcast.cu                     |   38 +-
+ ggml/src/ggml-cuda/clamp.cu                        |   38 +-
+ ggml/src/ggml-cuda/common.cuh                      |  124 +-
+ ggml/src/ggml-cuda/concat.cu                       |  131 ++
+ ggml/src/ggml-cuda/concat.cuh                      |    4 +
+ ggml/src/ggml-cuda/conv2d-dw.cu                    |   40 +-
+ ggml/src/ggml-cuda/conv2d.cu                       |    7 +-
+ ggml/src/ggml-cuda/conv3d.cu                       |  362 ---
+ ggml/src/ggml-cuda/conv3d.cuh                      |    8 -
+ ggml/src/ggml-cuda/convert.cu                      |   10 +-
+ ggml/src/ggml-cuda/convert.cuh                     |    4 +-
+ ggml/src/ggml-cuda/count-equal.cu                  |    1 +
+ ggml/src/ggml-cuda/cpy.cu                          |    9 +-
+ ggml/src/ggml-cuda/dsv4-hc.cu                      |   31 +-
+ ggml/src/ggml-cuda/dsv4-hc.cuh                     |    4 +-
+ ggml/src/ggml-cuda/fattn-common.cuh                |   22 +-
+ ggml/src/ggml-cuda/fattn-mma-f16.cuh               |  112 +-
+ ggml/src/ggml-cuda/fattn-tile.cu                   |    3 +-
+ ggml/src/ggml-cuda/fattn-tile.cuh                  |   28 +-
+ ggml/src/ggml-cuda/fattn-vec.cuh                   |    4 +-
+ ggml/src/ggml-cuda/fattn.cu                        |   90 +-
+ ggml/src/ggml-cuda/freetoken-cache.cu              |  276 +++
+ ggml/src/ggml-cuda/freetoken-cache.cuh             |   58 +
+ ggml/src/ggml-cuda/freetoken-cpu.cpp               |  473 ++++
+ ggml/src/ggml-cuda/freetoken-cpu.h                 |   37 +
+ ggml/src/ggml-cuda/freetoken-dense.cu              |  521 +++++
+ ggml/src/ggml-cuda/freetoken-dense.cuh             |    6 +
+ ggml/src/ggml-cuda/freetoken-dispatch.cu           |  403 ++++
+ ggml/src/ggml-cuda/freetoken-dispatch.cuh          |   30 +
+ ggml/src/ggml-cuda/freetoken-ggml.cu               |  353 +++
+ ggml/src/ggml-cuda/freetoken-ggml.cuh              |    6 +
+ ggml/src/ggml-cuda/freetoken-moe.cu                |  188 ++
+ ggml/src/ggml-cuda/freetoken-moe.cuh               |   17 +
+ ggml/src/ggml-cuda/fwht.cu                         |  165 +-
+ ggml/src/ggml-cuda/fwht.cuh                        |    2 -
+ ggml/src/ggml-cuda/gated-delta-net-mma.cu          |  443 ----
+ ggml/src/ggml-cuda/gated-delta-net-mma.cuh         |   35 -
+ ggml/src/ggml-cuda/gated_delta_net.cu              |  148 +-
+ ggml/src/ggml-cuda/gated_delta_net.cuh             |    4 +
+ ggml/src/ggml-cuda/getrows.cu                      |   39 +
+ ggml/src/ggml-cuda/ggml-cuda.cu                    | 2376 ++++++++++++--------
+ ggml/src/ggml-cuda/lightning-indexer.cu            |  209 +-
+ ggml/src/ggml-cuda/mma.cuh                         |  250 +-
+ ggml/src/ggml-cuda/mmf.cuh                         |    6 +-
+ ggml/src/ggml-cuda/mmid.cu                         |    4 +-
+ ggml/src/ggml-cuda/mmq-config-rdna3-5.cuh          |   60 +-
+ ggml/src/ggml-cuda/mmq-load-tiles.cuh              |  322 ++-
+ ggml/src/ggml-cuda/mmq-vec-dot.cuh                 |   93 +-
+ ggml/src/ggml-cuda/mmq.cu                          |  301 +--
+ ggml/src/ggml-cuda/mmq.cuh                         |  600 +++--
+ ggml/src/ggml-cuda/mmvf-multi.cu                   |  204 ++
+ ggml/src/ggml-cuda/mmvf-multi.cuh                  |   20 +
+ ggml/src/ggml-cuda/mmvf.cu                         |  274 ++-
+ ggml/src/ggml-cuda/mmvf.cuh                        |    2 +-
+ ggml/src/ggml-cuda/mmvq.cu                         |  292 +--
+ ggml/src/ggml-cuda/moe-weighted-reduction.cu       |   41 +
+ ggml/src/ggml-cuda/moe-weighted-reduction.cuh      |    4 +
+ ggml/src/ggml-cuda/norm.cu                         |  623 ++---
+ ggml/src/ggml-cuda/norm.cuh                        |    8 +-
+ ggml/src/ggml-cuda/pad.cu                          |   79 +-
+ ggml/src/ggml-cuda/pool2d.cu                       |   66 -
+ ggml/src/ggml-cuda/pool2d.cuh                      |    1 -
+ ggml/src/ggml-cuda/quantize.cu                     |    7 +-
+ ggml/src/ggml-cuda/roll.cu                         |    8 +-
+ ggml/src/ggml-cuda/rope.cu                         |  328 ++-
+ ggml/src/ggml-cuda/rope.cuh                        |    5 +
+ ggml/src/ggml-cuda/scale.cu                        |   54 +-
+ ggml/src/ggml-cuda/ssm-conv.cu                     |  150 +-
+ ggml/src/ggml-cuda/ssm-conv.cuh                    |    5 +
+ ggml/src/ggml-cuda/ssm-scan.cu                     |   71 +-
+ ggml/src/ggml-cuda/ssm-scan.cuh                    |   10 -
+ ggml/src/ggml-cuda/strided-sum.cu                  |   12 -
+ .../template-instances/generate_cu_files.py        |    8 -
+ .../template-instances/mmq-instance-mxfp4.cu       |    2 -
+ .../template-instances/mmq-instance-nvfp4.cu       |    2 -
+ ggml/src/ggml-cuda/top-k-mask.cu                   |  141 --
+ ggml/src/ggml-cuda/top-k-mask.cuh                  |    3 -
+ ggml/src/ggml-cuda/top-k.cu                        |  298 ++-
+ ggml/src/ggml-cuda/topk-moe.cu                     |   80 +-
+ ggml/src/ggml-cuda/topk-moe.cuh                    |    2 -
+ ggml/src/ggml-cuda/unary.cu                        |  347 ++-
+ ggml/src/ggml-cuda/unary.cuh                       |   19 +-
+ ggml/src/ggml-cuda/vecdotq.cuh                     |  185 +-
+ ggml/src/ggml-cuda/vendors/hip.h                   |   39 +-
+ ggml/src/ggml-cuda/vendors/musa.h                  |   10 -
+ ggml/src/ggml-cuda/wkv.cu                          |    2 +
+ 89 files changed, 6943 insertions(+), 5073 deletions(-)
+
+commit 16c6e95dd6c41cb946d158b68024d15dad7644d5
+Author: operator <operator@lab>
+Date:   Mon Nov 2 04:59:52 2026 +0000
+
+    c1: adapt ggml-cuda buft literals to trial vtable (alloc_buffer_n/get_alloc_size_n)
+
+ ggml/src/ggml-cuda/ggml-cuda.cu | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+commit 0b65d6d6b7954fe8c4b291c5e49242b3ea668e12
+Author: operator <operator@lab>
+Date:   Mon Nov 2 06:13:18 2026 +0000
+
+    c1-fix: restore TOP_K_MASK + CONV_3D CUDA support lost in backend swap (top-k-mask/conv3d kernels + dispatch + support preds)
+
+ ggml/src/ggml-cuda/conv3d.cu      | 362 ++++++++++++++++++++++++++++++++++++++
+ ggml/src/ggml-cuda/conv3d.cuh     |   8 +
+ ggml/src/ggml-cuda/ggml-cuda.cu   |  19 +-
+ ggml/src/ggml-cuda/top-k-mask.cu  | 141 +++++++++++++++
+ ggml/src/ggml-cuda/top-k-mask.cuh |   3 +
+ 5 files changed, 531 insertions(+), 2 deletions(-)

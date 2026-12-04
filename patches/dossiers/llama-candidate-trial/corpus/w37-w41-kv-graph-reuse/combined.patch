@@ -1,0 +1,589 @@
+commit 6fd1f4902f4cbb0e9b6a288ea5c08b869cf71295
+Author: operator <operator@lab>
+Date:   Tue Nov 3 04:35:32 2026 +0000
+
+    W40: capacity-based graph reuse for draft/QSA path
+    
+    get_n_kv: +256 padding margin over used_max_p1 so the spec rollback dip does not
+    oscillate n_kv across the 256 pad boundary (equality reuse failed ~every draft pass).
+    llama_graph_input_mem_hybrid can_reuse_kq_mask: mask ne[0] >= n_kv (fill covers full
+    width; padded rows are -inf every ubatch). qwen4exp kpool input: pool tensors built
+    with capacity headroom (get_n_kpool_capacity), can_reuse accepts capacity >= current.
+    Relaxes the set_input_kpool exact-size assert to >= (sentinel/masked tails verified).
+    
+    Median-of-3 vs fork, NPRED=1024: pp32 decode +31.8% (77.6->102.2 t/s), pp16 parity,
+    accept parity-or-better, prompt +3-4% bimodal (layout-update churn remains).
+    Rebuilds/window 444->266.
+    
+    Also carries env-gated diagnostics (inert unless set): LLAMA_CR cr-dbg/cr-why/cr-kpool/
+    cr-mh/cr-nkv tallies, mu-nuke probe, W34 NVTX ranges in the draft loop.
+
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index 1cf8f3c3b..3c25cae13 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -5,6 +5,7 @@
+ #include "ggml-cpp.h"
+ #include "llama.h"
+ #include "log.h"
++#include <nvtx3/nvToolsExt.h>
+ #include "ngram-cache.h"
+ #include "ngram-map.h"
+ #include "ngram-mod.h"
+@@ -1827,7 +1828,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                     llama_set_nextn_layer_offset(ctx_dft, head);
+                 }
+ 
++                nvtxRangePushA("mtp_draft_decode"); // W34 pass-structure probe
+                 const int32_t rc = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get());
++                nvtxRangePop();
+                 if (rc != 0) {
+                     SPC_ERR("llama_process(ctx_dft) head=%d failed rc=%d (pos=%d)\n",
+                             head, (int) rc, (int) batch_in.tokens[0].pos[0]);
+@@ -1949,7 +1952,9 @@ after_catch_up:
+             const llama_pos   pos_real = pad_batch();
+             const llama_seq_id seq_pad = batch.tokens.empty() ? -1 : batch.tokens[0].seq_id;
+ 
++            nvtxRangePushA("mtp_draft_decode2"); // W34 pass-structure probe
+             int ret = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get());
++            nvtxRangePop();
+             if (ret != 0) {
+                 SPC_ERR("llama_process[%d] returned %d\n", i, ret);
+                 break;
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 3b06825c1..2b2d59435 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -4,6 +4,25 @@
+ #include "llama-arch.h"
+ #include "llama-graph.h"
+ #include "llama-impl.h"
++#include <nvtx3/nvToolsExt.h>
++#include <map>
++
++// LLAMA_STEP_TIMING=1 (fork port, W35 diag): per-ubatch host stage timing
++struct llama_step_timing {
++    int64_t n = 0, n_build = 0, t_apply = 0, t_build = 0, t_alloc = 0, t_inputs = 0, t_compute = 0, t_total = 0, t_compute_rebuilt = 0;
++    int64_t n_enc = 0, n_dec_big = 0, n_dec_small = 0, n_rebuild_enc = 0, n_rebuild_dec_big = 0; // W37: shape-mix probe
++    int64_t last_gtype = -1, last_ntok = 0;
++};
++
++static bool llama_step_timing_enabled() {
++    static const bool enabled = [] { const char * e = getenv("LLAMA_STEP_TIMING"); return e && atoi(e) != 0; }();
++    return enabled;
++}
++static int64_t llama_step_timing_every() {
++    static const int64_t every = [] { const char * e = getenv("LLAMA_STEP_TIMING"); const int64_t v = e ? atoi(e) : 0; return v > 1 ? v : 200; }(); // W35: value doubles as block size
++    return every;
++}
++
+ #include "llama-batch.h"
+ #include "llama-io.h"
+ #include "llama-memory.h"
+@@ -1004,6 +1023,8 @@ bool llama_context::memory_update(bool optimize) {
+         if (!mctx->apply()) {
+             LLAMA_LOG_ERROR("%s: failed to apply memory update\n", __func__);
+         }
++        static const bool dbg_nuke = getenv("LLAMA_CR") != nullptr;
++        if (dbg_nuke) { fprintf(stderr, "mu-nuke ctx=%p\n", (void *) this); fflush(stderr); } // W37: memory_update graph-cache nuke probe
+     }
+ 
+     // if the memory module did any computation, we have to reserve a new worst-case graph
+@@ -1540,6 +1561,13 @@ bool llama_context::set_adapter_cvec(
+ }
+ 
+ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype, llama_memory_context_i * mctx, ggml_status & ret) {
++    static thread_local std::map<const void *, llama_step_timing> step_stats;  // W35: fork LLAMA_STEP_TIMING port (diag)
++    const bool timing = llama_step_timing_enabled();
++    auto & st = step_stats[this];
++    const int64_t t0 = timing ? ggml_time_us() : 0;
++    int64_t t_mark = t0;
++    auto lap = [&](int64_t & acc) { if (timing) { const int64_t t = ggml_time_us(); acc += t - t_mark; t_mark = t; } };
++
+     if (mctx && !mctx->apply()) {
+         LLAMA_LOG_ERROR("%s: failed to apply memory context\n", __func__);
+         ret = GGML_STATUS_FAILED;
+@@ -1548,11 +1576,16 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+ 
+     auto * res = get_gf_res_prev();
+     auto * gf  = res->get_gf();
++    bool rebuilt_now = false;
+ 
+     // the new graph parameters
+     // in order to correctly reuse a graph, it's full topology has to be uniquely determined by these parameters
+     const auto gparams = graph_params(res, ubatch, mctx, gtype);
++    lap(st.t_apply);
+ 
++    const bool dbg_cr = llama_step_timing_enabled() && getenv("LLAMA_CR") != nullptr; // W37: reuse-verdict probe
++    const bool dbg_cr_same = gf_res_prev_active == res;
++    const bool dbg_cr_canres = dbg_cr_same ? res->can_reuse(gparams) : false;
+     if (!graph_reuse_disable && gf_res_prev_active == res && res->can_reuse(gparams)) {
+         //LLAMA_LOG_DEBUG("%s: reusing previous graph\n", __func__);
+ 
+@@ -1573,7 +1606,16 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+ 
+         //const auto t_start_us = ggml_time_us();
+ 
++        if (dbg_cr) { // W37: rebuild-reason probe (reuse_ok = same && canres; graph_reuse_disable excluded)
++            fprintf(stderr, "cr-dbg ctx=%p ntok=%d nout=%d gtype=%d same_res=%d canres=%d nseq=%d nseqtok=%d grd=%d\n",
++                (void *) this, (int) ubatch.n_tokens, (int) gparams.n_outputs, (int) gtype,
++                dbg_cr_same, dbg_cr_canres, (int) ubatch.n_seqs, (int) ubatch.n_seq_tokens,
++                (int) graph_reuse_disable);
++            fflush(stderr);
++        }
+         gf = model.build_graph(gparams);
++        st.n_build++; rebuilt_now = true;
++        lap(st.t_build);
+ 
+         //LLAMA_LOG_INFO("graph build time: %.3f ms\n", (ggml_time_us() - t_start_us)/1000.0);
+ 
+@@ -1588,6 +1630,7 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+             ret = GGML_STATUS_ALLOC_FAILED;
+             return nullptr;
+         }
++        lap(st.t_alloc);
+ 
+         gf_res_prev_active = res;
+     }
+@@ -1598,11 +1641,46 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+ 
+         // FIXME this call causes a crash if any model inputs were not used in the graph and were therefore not allocated
+         res->set_inputs(&ubatch);
++        lap(st.t_inputs);
+ 
+         //LLAMA_LOG_INFO("graph set inputs time: %.3f ms\n", (ggml_time_us() - t_start_us)/1000.0);
+     }
+ 
++    const bool dbg_nvtx = getenv("LLAMA_NVTX") != nullptr; // W34: pass-structure ranges (draft vs target)
++    char nvtx_lbl[96];
++    if (dbg_nvtx) {
++        snprintf(nvtx_lbl, sizeof(nvtx_lbl), "ubatch gtype=%d ntok=%d ctx=%p", (int) gtype, (int) ubatch.n_tokens, (void *) this);
++        nvtxRangePushA(nvtx_lbl);
++    }
++    const int64_t t_before_compute = t_mark;
+     const auto status = graph_compute(res->get_gf(), ubatch.n_tokens > 1);
++    lap(st.t_compute);
++    if (timing && rebuilt_now) { st.t_compute_rebuilt += t_mark - t_before_compute; }
++    if (timing) { // W37 shape-mix probe: encoder pass vs big/small decode pass, rebuild attribution
++        st.last_gtype = (int64_t) gtype; st.last_ntok = ubatch.n_tokens;
++        const bool enc = gtype == LLM_GRAPH_TYPE_ENCODER;
++        if (enc) { ++st.n_enc; } else if (ubatch.n_tokens > 64) { ++st.n_dec_big; } else { ++st.n_dec_small; }
++        if (rebuilt_now) { st.n_rebuild_enc += enc; st.n_rebuild_dec_big += !enc && ubatch.n_tokens > 64; }
++    }
++    if (timing) {
++        st.t_total += t_mark - t0;
++        if (++st.n % llama_step_timing_every() == 0) {
++            extern void llama_kpool_cr_dump(); llama_kpool_cr_dump(); // W37
++            fprintf(stderr, "step-timing ctx=%p n=%" PRId64 " rebuilt=%" PRId64 " avg_us: apply=%.0f build=%.0f alloc=%.0f inputs=%.0f compute=%.0f total=%.0f | compute per rebuilt=%.0f per reused=%.0f | enc=%" PRId64 " decbig=%" PRId64 " decsmall=%" PRId64 " rb_enc=%" PRId64 " rb_decbig=%" PRId64 " last_g=%" PRId64 " last_n=%" PRId64 "\n",
++                (const void *) this, st.n, st.n_build, st.t_apply/(double) llama_step_timing_every(), st.t_build/(double) llama_step_timing_every(), st.t_alloc/(double) llama_step_timing_every(),
++                st.t_inputs/(double) llama_step_timing_every(), st.t_compute/(double) llama_step_timing_every(), st.t_total/(double) llama_step_timing_every(),
++                st.n_build ? st.t_compute_rebuilt/(double) st.n_build : 0.0,
++                st.n_build < llama_step_timing_every() ? (st.t_compute - st.t_compute_rebuilt)/(double) (llama_step_timing_every() - st.n_build) : 0.0,
++                st.n_enc, st.n_dec_big, st.n_dec_small, st.n_rebuild_enc, st.n_rebuild_dec_big, st.last_gtype, st.last_ntok);
++            fflush(stderr);  // W35: block-buffered stderr swallowed the fork-format lines on SIGTERM
++            const int64_t n_keep = st.n;
++            st = llama_step_timing();
++            st.n = n_keep;
++        }
++    }
++    if (dbg_nvtx) {
++        nvtxRangePop();
++    }
+     if (status != GGML_STATUS_SUCCESS) {
+         LLAMA_LOG_ERROR("%s: failed to compute graph, compute status: %d\n", __func__, status);
+         ret = status;
+@@ -2917,6 +2995,19 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
+ 
+     auto & st = lctx->copy_experts;
+ 
++    if (getenv("LLAMA_MOE_DEBUG")) { // W33: reveal the meta/TP copy_cb shapes for the MoE cache port
++        static long dbg_n = 0;
++        if (dbg_n++ % 997 == 0) {
++            const ggml_tensor * n0 = ggml_graph_n_nodes(graph) > 0 ? ggml_graph_node(graph, 0) : nullptr;
++            LLAMA_LOG_WARN("%s: dbg[%ld] backend=%s src=%s type=%s ne=[%ld,%ld,%ld,%ld] dst_buft=%s dst_ne=[%ld,%ld,%ld] node0=%s n_nodes=%d\n",
++                __func__, dbg_n-1, ggml_backend_name(backend), src->name, ggml_type_name(src->type),
++                src->ne[0], src->ne[1], src->ne[2], src->ne[3],
++                dst->buffer ? ggml_backend_buft_name(ggml_backend_buffer_get_type(dst->buffer)) : "unalloc",
++                dst->ne[0], dst->ne[1], dst->ne[2],
++                n0 ? ggml_op_desc(n0) : "-", (int) ggml_graph_n_nodes(graph));
++        }
++    }
++
+     // the ids must be computed before the split starts, so only the first node of the split is considered
+     if (ggml_graph_n_nodes(graph) == 0) {
+         return false;
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 9dff0a6de..24d5eb0ca 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -1,4 +1,6 @@
+ #include "llama-graph.h"
++#include <inttypes.h>
++#include <typeinfo>
+ 
+ #include "llama-impl.h"
+ #include "llama-model.h"
+@@ -57,7 +59,10 @@ static bool can_reuse_kq_mask(
+ 
+     bool res = true;
+ 
+-    res &= (kq_mask->ne[0] == n_kv);
++    // W37: the mask may be sized above the current n_kv (see the padding margin in
++    // llama_kv_cache::get_n_kv); set_input_kq_mask fills the full width every ubatch, so a
++    // wider stored mask is still valid for reuse.
++    res &= (kq_mask->ne[0] >= (int64_t) n_kv);
+     res &= (kq_mask->ne[1] == n_tokens/n_stream);
+     res &= (kq_mask->ne[2] == 1);
+     res &= (kq_mask->ne[3] == n_stream);
+@@ -1145,10 +1150,21 @@ bool llm_graph_input_mem_hybrid::can_reuse(const llm_graph_params & params) {
+ 
+     bool res = true;
+ 
+-    res &= inp_attn->self_k_idxs->ne[0] == params.ubatch.n_tokens;
++    const bool d1 = inp_attn->self_k_idxs->ne[0] == params.ubatch.n_tokens;
+   //res &= inp_attn->self_v_idxs->ne[0] == params.ubatch.n_tokens; // TODO: need to move this to the unified cache and check there
+ 
+-    res &= can_reuse_kq_mask(inp_attn->self_kq_mask, mctx->get_attn(), params.ubatch, params.cparams);
++    const bool d2 = can_reuse_kq_mask(inp_attn->self_kq_mask, mctx->get_attn(), params.ubatch, params.cparams);
++
++    res &= d1; res &= d2;
++    if (!res) { // W37: subcheck tally
++        static uint64_t g[4] = {};
++        g[0] += !d1; g[1] += !d2; ++g[2];
++        static uint32_t last[4] = {};
++        last[0] = inp_attn->self_k_idxs->ne[0]; last[1] = params.ubatch.n_tokens;
++        last[2] = inp_attn->self_kq_mask->ne[0]; last[3] = mctx->get_attn()->get_n_kv();
++        fprintf(stderr, "cr-mh fails kidx=%" PRIu64 " kqmask=%" PRIu64 " total=%" PRIu64 " last: ne0 %u ntok %u mask %u/%u uses_recr %d\n",
++            g[0], g[1], g[2], last[0], last[1], last[2], last[3], (int) uses_recr);
++    }
+ 
+     if (uses_recr) {
+         res &= inp_rs->s_copy->ne[0] == mctx->get_recr()->get_n_rs();
+@@ -1431,8 +1447,12 @@ bool llm_graph_result::can_reuse(const llm_graph_params & params) {
+ 
+     bool res = true;
+ 
++    static const bool dbg_cr = getenv("LLAMA_CR") != nullptr; // W37: failing-input probe
+     for (auto & input : inputs) {
+         const bool cur = input->can_reuse(params);
++        if (dbg_cr && !cur) {
++            fprintf(stderr, "cr-why %s\n", typeid(*input).name());
++        }
+ 
+         if (debug > 1) {
+             LLAMA_LOG_DEBUG("%s: can_reuse = %d\n", "placeholder", cur);
+@@ -4344,3 +4364,18 @@ void llm_graph_context::build_argmax() const {
+     ggml_build_forward_expand(gf, am);
+     res->t_argmax = am;
+ }
++
++// W37: kpool can_reuse tally sink (qwen4exp.cpp publishes; step-timing dumps)
++static uint64_t g_kpool_cr_tally[7] = {};
++static uint32_t g_kpool_cr_last[6] = {};
++void qwen4exp_kpool_cr_tally(const uint64_t * f, uint32_t n_kv_g, uint32_t n_kv_c, uint32_t n_new_g, uint32_t n_new_c, uint32_t npc_g, uint32_t npc_c) {
++    for (int i = 0; i < 7; ++i) { g_kpool_cr_tally[i] = f[i]; }
++    g_kpool_cr_last[0]=n_kv_g; g_kpool_cr_last[1]=n_kv_c; g_kpool_cr_last[2]=n_new_g; g_kpool_cr_last[3]=n_new_c; g_kpool_cr_last[4]=npc_g; g_kpool_cr_last[5]=npc_c;
++}
++void llama_kpool_cr_dump() {
++    if (!g_kpool_cr_tally[6]) { return; }
++    fprintf(stderr, "cr-kpool fails c_ntok=%" PRIu64 " c_npool=%" PRIu64 " c_mask=%" PRIu64 " c_tail=%" PRIu64 " c_nkv=%" PRIu64 " c_nnew=%" PRIu64 " total=%" PRIu64
++                    " last: nkv %u/%u nnew %u/%u npool %u/%u\n",
++        g_kpool_cr_tally[0], g_kpool_cr_tally[1], g_kpool_cr_tally[2], g_kpool_cr_tally[3], g_kpool_cr_tally[4], g_kpool_cr_tally[5], g_kpool_cr_tally[6],
++        g_kpool_cr_last[0], g_kpool_cr_last[1], g_kpool_cr_last[2], g_kpool_cr_last[3], g_kpool_cr_last[4], g_kpool_cr_last[5]);
++}
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index e60bc9aec..892ead273 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -1315,10 +1315,19 @@ uint32_t llama_kv_cache::get_n_kv(const slot_info & sinfo) const {
+     // note: this also helps some backends with performance (f.ex https://github.com/ggml-org/llama.cpp/pull/16812#issuecomment-3455112220)
+     const uint32_t n_pad = 256;
+ 
++    // W37: speculative decoding appends a lookahead window and rolls it back every step, which makes
++    // used_max_p1 oscillate across the pad boundary and rejects the graph on nearly every ubatch.
++    // Padding past the lookahead keeps n_kv stable across the rollback dip (masked rows only).
++    const uint32_t n_look = 256;
++
+     for (uint32_t s = 0; s < sinfo.n_stream(); ++s) {
+         const auto & cells = v_cells[sinfo.strm[s]];
+ 
+-        result = std::max(std::min(cells.size(), std::max(n_pad, GGML_PAD(cells.used_max_p1(), n_pad))), result);
++        const uint32_t dbg_sz = cells.size();
++        const uint32_t dbg_um = cells.used_max_p1();
++        static const bool dbg_nkv = getenv("LLAMA_CR") != nullptr;
++        if (dbg_nkv) { fprintf(stderr, "cr-nkv sz=%u used_max_p1=%u\n", dbg_sz, dbg_um); }
++        result = std::max(std::min(cells.size(), std::max(2*n_pad, GGML_PAD(cells.used_max_p1() + n_look, n_pad))), result);
+     }
+ 
+     return result;
+diff --git a/src/llama-memory-hybrid-idx.cpp b/src/llama-memory-hybrid-idx.cpp
+index 519079ced..762373c1b 100644
+--- a/src/llama-memory-hybrid-idx.cpp
++++ b/src/llama-memory-hybrid-idx.cpp
+@@ -450,6 +450,16 @@ const llama_memory_hybrid_idx::kpool_layout & llama_memory_hybrid_idx::kpool_lay
+ 
+ // Pools are fixed by the positions relative to the sequence's first one, so the layout survives a plain
+ // append. A sequence edit can regroup them, and mem_idx_stale tells us it happened.
++static bool kpool_tailcut_enabled() { // W37: LLAMA_KPOOL_TAILCUT=0 disables the fast path (A/B gate)
++    static const bool on = [] { const char * e = getenv("LLAMA_KPOOL_TAILCUT"); return !e || atoi(e) != 0; }();
++    return on;
++}
++
++static bool kpool_verify() { // W36 debug: LLAMA_KPOOL_VERIFY=1 checks tail-cut against the source map
++    static const bool on = [] { const char * e = getenv("LLAMA_KPOOL_VERIFY"); return e && atoi(e) != 0; }();
++    return on;
++}
++
+ const llama_memory_hybrid_idx::kpool_layout & llama_memory_hybrid_idx::kpool_layout_update() {
+     GGML_ASSERT(mem_idx != nullptr);
+ 
+@@ -486,9 +496,58 @@ const llama_memory_hybrid_idx::kpool_layout & llama_memory_hybrid_idx::kpool_lay
+             }
+         }
+ 
++        // W36 tail-cut fast path: MTP accept/rollback only ever removes cells at or above the recorded
++        // stale position, and any re-append lands after that boundary (positions are reused, map order is
++        // preserved). When that shape holds, cut the mirror at the boundary and re-copy only the new
++        // suffix: O(removed + appended) instead of walking every cell. Anything else (mid-sequence
++        // regroups, size-preserving edits, rolls from pos 0) falls through to the full rebuild.
++        const llama_pos p0 = mem_idx_stale[s];
++        bool            tailed = false;
++        if (kpool_tailcut_enabled() && p0 != POS_CLEAN && p0 > 0 && !sq.cells.empty() && !sp.empty() &&
++                sp.begin()->first == sq.cells.front().first && sp.size() >= 1) {
++            const size_t k = std::lower_bound(sq.cells.begin(), sq.cells.end(), std::make_pair(p0, (uint32_t) 0))
++                           - sq.cells.begin();
++            const size_t n_old = sq.cells.size(), n_pools_old = sq.pools.size(); // W36 debug
++            if (k > 0 && k <= sp.size()) {
++                auto rb = sp.rbegin();
++                for (size_t m = sp.size() - k; m > 0 && rb != sp.rend(); --m) { ++rb; } // land on index k-1
++                tailed = rb != sp.rend() && rb->first == sq.cells[k - 1].first && rb->second == sq.cells[k - 1].second;
++                if (tailed) {
++                    std::vector<decltype(sq.cells)::value_type> tail;
++                    tail.reserve(sp.size() - k);
++                    for (auto it = sp.rbegin(); it != sp.rend() && tail.size() < sp.size() - k; ++it) { tail.push_back(*it); }
++                    sq.cells.resize(k);
++                    sq.cells.insert(sq.cells.end(), tail.rbegin(), tail.rend());
++                    while (!sq.pools.empty() && (size_t) sq.pools.back() + kpool > k) {
++                        sq.pools.pop_back(); // a pool straddling or past the boundary lost members
++                    }
++                    sq.j_next  = sq.pools.empty() ? 0 : sq.pools.back() + kpool;
++                    sq.pos_min = sp.begin()->first;
++                    if (kpool_verify()) { // W36 debug: full mirror check after a tail-cut
++                        bool ok = sq.cells.size() == sp.size();
++                        if (ok) {
++                            auto vit = sp.begin();
++                            for (const auto & c : sq.cells) { if (!(c.first == vit->first && c.second == vit->second)) { ok = false; break; } ++vit; }
++                        }
++                        if (ok && hparams_idx.indexer_kpool_by_order) {
++                            ok = sq.pools.size() == (k / kpool); // W36: pools extend past the cut only in the loop below
++                            for (size_t j = 0; ok && j < sq.pools.size(); ++j) { ok = sq.pools[j] == (uint32_t) (j * kpool); }
++                        }
++                        if (!ok) {
++                            size_t mis = 0; { auto mit = sp.begin(); for (size_t q2 = 0; q2 < sq.cells.size() && mit != sp.end(); ++q2, ++mit) { if (!(sq.cells[q2].first == mit->first && sq.cells[q2].second == mit->second)) { mis = q2; break; } } }
++                            LLAMA_LOG_WARN("%s: kpool tail-cut mismatch chk=%d seq=%d p0=%d k=%zu n=%zu/%zu nold=%zu pools=%zu/%zu j_next=%u mis=%zu\n",
++                                __func__, (int) (sq.cells.size() != sp.size()), (int) s, (int) p0, k, sq.cells.size(), sp.size(), n_old, sq.pools.size(), n_pools_old, sq.j_next, mis);
++                            tailed = false;
++                            fflush(stderr);
++                        }
++                    }
++                }
++            }
++        }
++
+         // the appended tail accounts for every cell only if nothing before it was dropped, but an edit can
+         // regroup a sequence without changing its cell count, so a stale sequence must rebuild regardless
+-        if (sq.cells.size() != sp.size() || mem_idx_stale[s] != POS_CLEAN) {
++        if (!tailed && (sq.cells.size() != sp.size() || mem_idx_stale[s] != POS_CLEAN)) {
+             sq.cells.assign(sp.begin(), sp.end());
+             sq.pools.clear();
+             sq.j_next  = 0;
+@@ -815,6 +874,20 @@ uint32_t llama_memory_hybrid_idx_context::get_n_kpool() const {
+     return kpool_pad(kpool_cur().n_pool_real);
+ }
+ 
++// W37: pool count capacity for graph reuse. Decode-size ubatches get headroom so span growth
++// between rebuilds does not reject the graph; big (prompt-phase) ubatches keep the exact size
++// to avoid paying mask memory over the whole capacity.
++uint32_t llama_memory_hybrid_idx_context::get_n_kpool_capacity(uint32_t n_tokens) const {
++    const uint32_t n_pool = get_n_kpool();
++    if (n_tokens > 64) {
++        return n_pool;
++    }
++    const uint32_t slack = 1024; // matches the n_kv lookahead on the pool-addressed tensors
++    return kpool_pad(kpool_cur().n_pool_real + slack);
++}
++
++
++
+ uint32_t llama_memory_hybrid_idx_context::get_n_kpool_new() const {
+     return kpool_cur().n_new_g;
+ }
+@@ -842,7 +915,9 @@ void llama_memory_hybrid_idx_context::set_input_kpool(ggml_tensor * pool_cells,
+ 
+     const bool by_order = mem->get_kpool_by_order();
+ 
+-    GGML_ASSERT(n_pool == kpool_pad(st.n_pool_real));
++    // W37: capacity reuse - the graph may size the pool tensors above the current padded
++    // count; the fill below sentinels / masks the unused tail.
++    GGML_ASSERT(n_pool >= kpool_pad(st.n_pool_real));
+     GGML_ASSERT(st.is_new.size() == st.n_pool_real);
+     GGML_ASSERT(pool_mask->ne[0] == (int64_t) n_pool && pool_mask->ne[1] == (int64_t) n_tokens);
+     GGML_ASSERT(tail_idxs->ne[0] == (int64_t) kpool - 1 && tail_idxs->ne[1] == (int64_t) n_tokens);
+diff --git a/src/llama-memory-hybrid-idx.h b/src/llama-memory-hybrid-idx.h
+index 1dda9d6a0..a9ff0defd 100644
+--- a/src/llama-memory-hybrid-idx.h
++++ b/src/llama-memory-hybrid-idx.h
+@@ -208,6 +208,9 @@ public:
+ 
+     // glm5-next and qwen4exp, complete pools of kpool cells per sequence, scored as whole pools.
+     uint32_t get_n_kpool    () const; // Padded pool count, where the last pool is always unused.
++    // W37: capacity-aware sizing for graph reuse, see the .cpp comment
++    uint32_t get_n_kpool_capacity(uint32_t n_tokens) const;
++    uint32_t get_n_kv_capacity(uint32_t n_tokens) const;
+     uint32_t get_n_kpool_new() const; // Pools to re-pool this ubatch, padded to a stable bound, never below 1.
+     kpool_access get_kpool_access(ggml_context * ctx, int32_t il, int64_t n_embd) const;
+     // sel_mask (F32 [n_sel, 1, 1, n_tokens], can be null): 0 for the live selection slots, -inf for the dead ones
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index f87be5d25..9e2eb33f5 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -812,13 +812,22 @@ public:
+ 
+         bool res = true;
+ 
+-        res &= k_idxs->ne[0]     == params.ubatch.n_tokens;
+-        res &= pool_cells->ne[0] == mctx->get_n_kpool();
+-        res &= pool_mask->ne[1]  == params.ubatch.n_tokens;
+-        res &= tail_idxs->ne[1]  == params.ubatch.n_tokens;
++        const bool c1 = k_idxs->ne[0]     == params.ubatch.n_tokens;
++        // W37: capacity reuse - the build-time sizes are upper bounds, see get_n_kpool_capacity
++        const bool c2 = pool_cells->ne[0] >= (int64_t) mctx->get_n_kpool();
++        const bool c3 = pool_mask->ne[1]  == params.ubatch.n_tokens;
++        const bool c4 = tail_idxs->ne[1]  == params.ubatch.n_tokens;
+         // the scatter mask shape follows n_kv
+-        res &= n_kv              == idx->get_n_kv();
+-        res &= n_new             == mctx->get_n_kpool_new();
++        const bool c5 = n_kv              >= (uint32_t) idx->get_n_kv();
++        const bool c6 = n_new             == mctx->get_n_kpool_new();
++        res &= c1; res &= c2; res &= c3; res &= c4; res &= c5; res &= c6;
++        if (!res) { // W37: per-subcheck fail tally (LLAMA_CR), dumped via step-timing
++            static uint64_t f[7] = {};
++            f[0] += !c1; f[1] += !c2; f[2] += !c3; f[3] += !c4; f[4] += !c5; f[5] += !c6; ++f[6];
++            if (f[6] % 200 == 0 || !getenv("LLAMA_CR_ONESHOT")) { static volatile bool hooked=false; (void)hooked; }
++            extern void qwen4exp_kpool_cr_tally(const uint64_t * f, uint32_t n_kv_g, uint32_t n_kv_c, uint32_t n_new_g, uint32_t n_new_c, uint32_t npc_g, uint32_t npc_c);
++            qwen4exp_kpool_cr_tally(f, n_kv, idx->get_n_kv(), n_new, mctx->get_n_kpool_new(), pool_cells->ne[0], mctx->get_n_kpool());
++        }
+ 
+         return res;
+     }
+@@ -1059,7 +1068,8 @@ llama_model_qwen4exp::llm_graph_input_kpool * llama_model_qwen4exp::graph::build
+     GGML_ASSERT(mctx_idx != nullptr);
+ 
+     const uint32_t kpool  = hparams.indexer_kpool;
+-    const uint32_t n_pool = mctx_hyb->get_n_kpool();
++    // W37: size at capacity so span growth does not reject the graph every step
++    const uint32_t n_pool = mctx_hyb->get_n_kpool_capacity(n_tokens);
+ 
+     auto inp = std::make_unique<llm_graph_input_kpool>(mctx_hyb, kpool);
+ 
+
+commit fba32a0c2a2aace4ab25c56fe7e72aa6e5d193ef
+Author: operator <operator@lab>
+Date:   Tue Nov 3 05:08:52 2026 +0000
+
+    W41: honest timing probes (layout_update 4.6us, build_state 13us per call - not the lag); n_look experiments (4096/16384) measured no better than 256 - residual rejects are inherent mask-growth pad-crossings during pp ramps; ratchet experiment reverted (used_max_p1 jitter is 0-5/pass, not the problem)
+
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 1898951b5..d4166521f 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -4388,6 +4388,6 @@ void llama_kpool_cr_dump() {
+                     " last: nkv %u/%u nnew %u/%u npool %u/%u\n",
+         g_kpool_cr_tally[0], g_kpool_cr_tally[1], g_kpool_cr_tally[2], g_kpool_cr_tally[3], g_kpool_cr_tally[4], g_kpool_cr_tally[5], g_kpool_cr_tally[6],
+         g_kpool_cr_last[0], g_kpool_cr_last[1], g_kpool_cr_last[2], g_kpool_cr_last[3], g_kpool_cr_last[4], g_kpool_cr_last[5]);
+-    fprintf(stderr, "cr-time layout_update us=%" PRIu64 " calls=%" PRIu64 " | build_state us=%" PRIu64 " calls=%" PRIu64 "\n",
+-        g_kpool_t_us[0], g_kpool_t_n[0], g_kpool_t_us[1], g_kpool_t_n[1]);
++    fprintf(stderr, "cr-time layout_update us=%" PRIu64 " calls=%" PRIu64 " | build_state us=%" PRIu64 " calls=%" PRIu64 " | fullrebuild cells=%" PRIu64 " calls=%" PRIu64 "\n",
++        g_kpool_t_us[0], g_kpool_t_n[0], g_kpool_t_us[1], g_kpool_t_n[1], g_kpool_t_us[2], g_kpool_t_n[2]);
+ }
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index 8c3699e03..459af684d 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -1318,7 +1318,7 @@ uint32_t llama_kv_cache::get_n_kv(const slot_info & sinfo) const {
+     // W37: speculative decoding appends a lookahead window and rolls it back every step, which makes
+     // used_max_p1 oscillate across the pad boundary and rejects the graph on nearly every ubatch.
+     // Padding past the lookahead keeps n_kv stable across the rollback dip (masked rows only).
+-    const uint32_t n_look = 4096; // W41: mask-only cost (rows x ntok x 2B); must outpace draft used_max_p1 growth (~576/pass near the cap)
++    const uint32_t n_look = 256; // W41: larger margins measured no better (residual rejects are mask-growth crossings, see W40 doc)
+ 
+     for (uint32_t s = 0; s < sinfo.n_stream(); ++s) {
+         const auto & cells = v_cells[sinfo.strm[s]];
+diff --git a/src/llama-memory-hybrid-idx.cpp b/src/llama-memory-hybrid-idx.cpp
+index 21f8953e1..45bfb51c4 100644
+--- a/src/llama-memory-hybrid-idx.cpp
++++ b/src/llama-memory-hybrid-idx.cpp
+@@ -463,17 +463,9 @@ static bool kpool_verify() { // W36 debug: LLAMA_KPOOL_VERIFY=1 checks tail-cut
+ 
+ const llama_memory_hybrid_idx::kpool_layout & llama_memory_hybrid_idx::kpool_layout_update() {
+     GGML_ASSERT(mem_idx != nullptr);
+-    // W41 timing probe: accumulate time spent here and in kpool_build_state, printed every 256 calls
+-    {
+-        extern void llama_kpool_timing_in(int which);
+-        extern void llama_kpool_timing_add(int which, double us, uint64_t t_us, uint64_t n_calls);
+-        struct kpool_timing_guard {
+-            int which; std::chrono::steady_clock::time_point t0;
+-            ~kpool_timing_guard() { llama_kpool_timing_add(which, 0.0, std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count(), 1); }
+-        };
+-        static const bool dbg_t = getenv("LLAMA_CR") != nullptr;
+-        if (dbg_t) { llama_kpool_timing_in(0); kpool_timing_guard g{ 0, std::chrono::steady_clock::now() }; }
+-    }
++    // W41 timing probe: unconditional timing, dump-side stays env-gated
++    extern void llama_kpool_timing_add(int which, double us, uint64_t t_us, uint64_t n_calls);
++    const auto t_probe0 = std::chrono::steady_clock::now();
+ 
+     if (!kpool_lay) {
+         kpool_lay = std::make_unique<kpool_layout>();
+@@ -560,6 +552,8 @@ const llama_memory_hybrid_idx::kpool_layout & llama_memory_hybrid_idx::kpool_lay
+         // the appended tail accounts for every cell only if nothing before it was dropped, but an edit can
+         // regroup a sequence without changing its cell count, so a stale sequence must rebuild regardless
+         if (!tailed && (sq.cells.size() != sp.size() || mem_idx_stale[s] != POS_CLEAN)) {
++            extern void llama_kpool_timing_add(int which, double us, uint64_t t_us, uint64_t n_calls);
++            llama_kpool_timing_add(2, 0.0, sp.size(), 1); // W41: which=2 counts full-rebuild branches, t_us = cells recopied
+             sq.cells.assign(sp.begin(), sp.end());
+             sq.pools.clear();
+             sq.j_next  = 0;
+@@ -600,6 +594,7 @@ const llama_memory_hybrid_idx::kpool_layout & llama_memory_hybrid_idx::kpool_lay
+         lay.n_pool_real += (uint32_t) sq.pools.size();
+     }
+ 
++    llama_kpool_timing_add(0, 0.0, std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t_probe0).count(), 1);
+     return lay;
+ }
+ 
+@@ -787,15 +782,8 @@ llama_memory_hybrid_idx_context::kpool_state llama_memory_hybrid_idx_context::kp
+ // rebuilds them from the still-valid key | gate rows, rewriting the (possibly different) rep rows.
+ // Orphaned pooled slots are never cleared, a slot is only ever read through pool_cells, which follows the current grouping.
+ void llama_memory_hybrid_idx_context::kpool_build_state(const llama_ubatch & ubatch) {
+-    {
+-        extern void llama_kpool_timing_add(int which, double us, uint64_t t_us, uint64_t n_calls);
+-        struct kpool_timing_guard2 {
+-            std::chrono::steady_clock::time_point t0;
+-            ~kpool_timing_guard2() { llama_kpool_timing_add(1, 0.0, std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count(), 1); }
+-        };
+-        static const bool dbg_t = getenv("LLAMA_CR") != nullptr;
+-        if (dbg_t) { kpool_timing_guard2 g{ std::chrono::steady_clock::now() }; }
+-    }
++    extern void llama_kpool_timing_add(int which, double us, uint64_t t_us, uint64_t n_calls);
++    const auto t_probe1 = std::chrono::steady_clock::now();
+     const auto & lay = mem->kpool_layout_get();
+     auto & st = *kpool_st;
+ 
+@@ -883,6 +871,7 @@ void llama_memory_hybrid_idx_context::kpool_build_state(const llama_ubatch & uba
+     const uint32_t n_pool_max = kv_size / kpool * idx->get_n_seq_max();
+     const uint32_t bound = ubatch.n_tokens/kpool + ubatch.n_seqs_unq;
+     st.n_new_g = std::max({st.n_new, 1u, std::min({bound, kpool_pad(st.n_pool_real) - 1, n_pool_max})});
++    llama_kpool_timing_add(1, 0.0, std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t_probe1).count(), 1);
+ }
+ 
+ const llama_memory_hybrid_idx_context::kpool_state & llama_memory_hybrid_idx_context::kpool_cur() const {

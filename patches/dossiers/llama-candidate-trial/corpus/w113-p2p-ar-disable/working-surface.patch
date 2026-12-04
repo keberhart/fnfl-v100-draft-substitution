@@ -1,0 +1,15 @@
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index 86a3f53d3..03f0ce4dc 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -1455,6 +1455,10 @@ static bool ggml_backend_cuda_comm_try_allreduce_butterfly(
+ static void * ggml_backend_cuda_p2p_ar_init(ggml_backend_t * backends, size_t n_backends) {
+     std::vector<int> devices;
+     for (size_t i = 0; i < n_backends; ++i) {
++    // [W113] opt out of in-graph P2P AllReduce (fall back to NCCL reductions, keep op merges)
++    static const bool ar_disabled = getenv("GGML_CUDA_P2P_AR_DISABLE") != nullptr;
++    if (ar_disabled) { return nullptr; }
++
+         if (!ggml_backend_is_cuda(backends[i])) {
+             return nullptr;
+         }

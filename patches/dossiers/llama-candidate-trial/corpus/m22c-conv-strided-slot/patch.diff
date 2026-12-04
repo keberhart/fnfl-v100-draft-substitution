@@ -1,0 +1,20 @@
+commit a2b196d600691cad5a777dbb0fcf1acb95c15ab0
+Author: operator <operator@lab>
+Date:   Mon Nov 2 03:49:02 2026 +0000
+
+    M22c: build_conv_state_at strided slot copy (drop ggml_cont) - exact fork parity, n_slots untouched
+
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index 58530ce0e..f87be5d25 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -2143,7 +2143,8 @@ ggml_tensor * llama_model_qwen4exp::graph::build_conv_state_at(
+                 conv_states_all->nb[1],
+                 (slot * mem_size + kv_head) * row_size);
+ 
+-        ggml_build_forward_expand(gf, ggml_cpy(ctx0, ggml_cont(ctx0, tail), dst));
++        // M22c fork-parity: one strided copy per slot; a ggml_cont first would add a second full copy
++        ggml_build_forward_expand(gf, ggml_cpy(ctx0, tail, dst));
+     }
+ 
+     return conv_input;

@@ -1,0 +1,717 @@
+From 0b25f00148bb2c8baded12bdafecfff6a71e8f3e Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 05:47:03 +0000
+Subject: [PATCH] IQ3E (w168c+w170): the file triples on their kernels + the
+ dispatch fix
+
+w168c (in-tree, this commit lands it): profiles map hint, pair-list extension,
+guards, iq3e instance lists, harness iq3e cases + meta diagnostics.
+
+w170 fix: gate_up_deployed map-0/1 block took the file triple at every B but its
+macro only instantiated B 4/5, so B 1-3 launched the B=5 kernel with a 1-row
+case: build_meta read 40 ids from a 10-entry buffer (phantom unit 10, mask 30,
+n_u 11), down read the corrupt meta, outputs diverged - the engines no-token /
+all_nan cascade. The macro now calls gate_up_rows (per-instance statics at every
+B, pair as template argument; resident kernels shared_unit gained the pair in
+w168c). Harness: sp4_runs gates the map-3 walks off the (Q8_0,Q8_0) triples
+(refused by design); the pair and lanes walks skip them too.
+
+Status: ex-test 1,3,5 iq3e gate_up/turn/meta numerics green on the prod V100
+(cuda 0); cached-path tests (me1/me8/me10/fmu2) hit cudaMalloc OOM - the full
+suite needs ~3-4 GB and only the prod Teslas can host sm_70. Next: window for
+the full suite + engine ladder.
+---
+ fn/kernels/experts/experts.cu       | 87 +++++++++++++++++++++++++++++
+ fn/kernels/experts/experts.h        |  4 ++
+ fn/kernels/experts/experts_gu.cuh   | 72 ++++++++++++++++--------
+ fn/kernels/experts/experts_inst.h   | 14 +++++
+ fn/kernels/experts/experts_test.cpp | 75 ++++++++++++++++++++++---
+ fn/kernels/experts/profiles.h       | 26 ++++++++-
+ fn/model/layer.cpp                  | 30 +++++++++-
+ fn/model/layer.h                    |  3 +-
+ fn/model/model.h                    |  4 ++
+ fn/model/pass.cpp                   |  4 ++
+ 10 files changed, 284 insertions(+), 35 deletions(-)
+
+diff --git a/fn/kernels/experts/experts.cu b/fn/kernels/experts/experts.cu
+index b0ae2dc..6aa1c48 100644
+--- a/fn/kernels/experts/experts.cu
++++ b/fn/kernels/experts/experts.cu
+@@ -12,6 +12,8 @@
+ 
+ #include <algorithm>
+ #include <atomic>
++#include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <type_traits>
+ 
+@@ -819,6 +821,19 @@ constexpr dn_entry q4_dn_table[] = {
+ };
+ static_assert(sizeof(q4_dn_table) / sizeof(q4_dn_table[0]) == n_q4_down_inst, "the Q4 down instance count");
+ // ME7: the Q2 draft's lists
++// IQ3E (w168c): the warabii-line file's lists
++constexpr gu_entry iq3e_gu_table[] = {
++#define FN_EXPERTS_GU_ENTRY(rf, sgf, suf, layer) {fmt::rf, fn::dense::fmt::sgf, fn::dense::fmt::suf, layer},
++    FN_EXPERTS_IQ3E_GATE_UP_INSTANCES(FN_EXPERTS_GU_ENTRY)
++#undef FN_EXPERTS_GU_ENTRY
++};
++static_assert(sizeof(iq3e_gu_table) / sizeof(iq3e_gu_table[0]) == n_iq3e_gate_up_inst, "the IQ3E gate/up count");
++constexpr dn_entry iq3e_dn_table[] = {
++#define FN_EXPERTS_DN_ENTRY(rf, sf, layer) {fmt::rf, fmt::sf, layer},
++    FN_EXPERTS_IQ3E_DOWN_INSTANCES(FN_EXPERTS_DN_ENTRY)
++#undef FN_EXPERTS_DN_ENTRY
++};
++static_assert(sizeof(iq3e_dn_table) / sizeof(iq3e_dn_table[0]) == n_iq3e_down_inst, "the IQ3E down count");
+ constexpr gu_entry q2d_gu_table[] = {
+ #define FN_EXPERTS_GU_ENTRY(rf, sgf, suf, layer) {fmt::rf, fn::dense::fmt::sgf, fn::dense::fmt::suf, layer},
+     FN_EXPERTS_DRAFT_Q2_GATE_UP_INSTANCES(FN_EXPERTS_GU_ENTRY)
+@@ -1144,6 +1159,21 @@ bool smem_attr_once(std::atomic<uint32_t> & done, const void * kernel, int32_t s
+ namespace {
+ 
+ // a gate/up launch's arguments checked, X-HMIX's regions taken as x (xchg.h hmix_layout) into a
++bool gate_up_debug() {
++    static const bool on = std::getenv("FNFL_EX_DEBUG") != nullptr; // w168c: the gate/up dispatch's launch/refusal note
++    return on;
++}
++
++std::FILE * gate_up_ex_file() {
++    static std::FILE * f = std::getenv("FNFL_EX_FILE") != nullptr
++                               ? std::fopen(std::getenv("FNFL_EX_FILE"), "a")
++                               : nullptr; // w168c: the diagnostics land in a file when the boot log is too small
++    if (f != nullptr) {
++        std::setvbuf(f, nullptr, _IONBF, 0); // w168c: unbuffered - a killed process must not eat the trail
++    }
++    return f;
++}
++
+ bool gate_up_prepared(const gate_up_args & in, int32_t rows, gate_up_args & a) {
+     a = in;
+     if (in.hmix != nullptr) { // X-HMIX: the slot's codes and scales regions (xchg.h hmix_layout)
+@@ -1168,6 +1198,13 @@ bool gate_up_pair_supported(fmt f, fn::dense::fmt fg, fn::dense::fmt fu, int32_t
+     if (!iq || (rows != 4 && rows != 5) || !compiled_gu(f, fg, fu)) {
+         return false;
+     }
++    // IQ3E (w168c): the pair bodies take no (Q8_0, Q8_0) pair in any form: the IQ2 bodies' switches are written out
++    // with the deployed model's ten pairs (TTTS3's SASS note), the IQ3 body's direct B = 4/5 switch with the
++    // deployed eight, and the family lists (pairs_are's contract) stay those literals. gate_up_pair callers run the
++    // file's shards per gate_up launch (experts_cache.h's unsupported-form fallback).
++    if (fg == fn::dense::fmt::q8_0 && fu == fn::dense::fmt::q8_0) {
++        return false;
++    }
+     gate_up_args p[2];
+     for (int32_t k = 0; k < 2; ++k) {
+         if (!gate_up_prepared(a.s[k], rows, p[k]) || p[k].map != 3 || p[k].wt == nullptr) {
+@@ -1209,6 +1246,11 @@ bool gate_up_lanes_supported(fmt                        f,
+         !compiled_gu(f, fg, fu)) {
+         return false;
+     }
++    // IQ3E (w168c): the lanes body's pair switch (experts_gu_u_body.inc) stays the deployed list: the file's
++    // (Q8_0, Q8_0) pair keeps its per-lane gate_up launches (joint rounds run gate_up_lanes only for deployed pairs).
++    if (fg == fn::dense::fmt::q8_0 && fu == fn::dense::fmt::q8_0) {
++        return false;
++    }
+     for (int32_t k = 0; k < lanes; ++k) {
+         gate_up_args p;
+         const gate_up_args & y = a.s[k];
+@@ -1261,9 +1303,31 @@ bool gate_up_lanes(fmt                        f,
+ 
+ bool gate_up(fmt f, fn::dense::fmt fg, fn::dense::fmt fu, int32_t rows, const gate_up_args & in, void * stream) {
+     gate_up_args a;
++    const bool iq3e_tracked = fg == fn::dense::fmt::q8_0 && fu == fn::dense::fmt::q8_0; // w168c: only the new pair
+     if (!gate_up_prepared(in, rows, a) || stream == nullptr) {
++        if (gate_up_debug()) {
++            std::FILE * const fx = gate_up_ex_file();
++            if (fx != nullptr) {
++                std::fprintf(fx, "gate_up refused at the prep: fmt %d shared (%d, %d) rows %d\n", int32_t(f),
++                             int32_t(fg), int32_t(fu), rows);
++                std::fflush(fx);
++            } else {
++                std::fprintf(stderr, "FNFL-EX: gate_up refused at the prep: fmt %d shared (%d, %d) rows %d\n",
++                             int32_t(f), int32_t(fg), int32_t(fu), rows);
++            }
++        }
+         return false;
+     }
++    if (gate_up_debug() && iq3e_tracked) {
++        std::FILE * const fx = gate_up_ex_file();
++        if (fx != nullptr) {
++            std::fprintf(fx, "gate_up fmt %d shared (%d, %d) rows %d map %d wt %d\n", int32_t(f), int32_t(fg),
++                         int32_t(fu), rows, a.map, a.wt != nullptr);
++        } else {
++            std::fprintf(stderr, "FNFL-EX: gate_up fmt %d shared (%d, %d) rows %d map %d wt %d\n", int32_t(f),
++                         int32_t(fg), int32_t(fu), rows, a.map, a.wt != nullptr);
++        }
++    }
+     const cudaStream_t st = static_cast<cudaStream_t>(stream);
+     switch (f) {
+         case fmt::iq2_xxs:
+@@ -1383,6 +1447,7 @@ bool down(fmt f, fmt fs, int32_t rows, const down_args & a, void * stream) {
+     FN_EXPERTS_DOWN_INSTANCES(FN_EXPERTS_DN_CASE)
+     FN_EXPERTS_Q4_DOWN_INSTANCES(FN_EXPERTS_DN_CASE) // ME1: the Q4 candidate's (Q8_0's entry is the deployed one's)
+     FN_EXPERTS_DRAFT_Q2_DOWN_INSTANCES(FN_EXPERTS_DN_CASE) // ME7: the Q2 draft's
++    FN_EXPERTS_IQ3E_DOWN_INSTANCES(FN_EXPERTS_DN_CASE)     // IQ3E (w168c): IQ4_NL routed, Q8_0 shared
+ #undef FN_EXPERTS_DN_CASE
+     return false;
+ }
+@@ -1499,6 +1564,7 @@ bool down_lanes_send(fmt                     f,
+     }
+     FN_EXPERTS_DOWN_INSTANCES(FN_EXPERTS_DN_CASE)
+     FN_EXPERTS_Q4_DOWN_INSTANCES(FN_EXPERTS_DN_CASE)  // TTTS3 item 4: Q5_1 (Q8_0's entry is the deployed one's)
++    FN_EXPERTS_IQ3E_DOWN_INSTANCES(FN_EXPERTS_DN_CASE) // IQ3E (w168c): IQ4_NL routed, Q8_0 shared
+ #undef FN_EXPERTS_DN_CASE
+     return false;
+ }
+@@ -1554,6 +1620,27 @@ bool q4_down_inst(int32_t i, fmt & f, fmt & fs, int32_t & first_layer) {
+     return true;
+ }
+ 
++bool iq3e_gate_up_inst(int32_t i, fmt & f, fn::dense::fmt & fg, fn::dense::fmt & fu, int32_t & first_layer) {
++    if (i < 0 || i >= n_iq3e_gate_up_inst) {
++        return false;
++    }
++    f  = iq3e_gu_table[i].f;
++    fg = iq3e_gu_table[i].fg;
++    fu = iq3e_gu_table[i].fu;
++    first_layer = iq3e_gu_table[i].layer;
++    return true;
++}
++
++bool iq3e_down_inst(int32_t i, fmt & f, fmt & fs, int32_t & first_layer) {
++    if (i < 0 || i >= n_iq3e_down_inst) {
++        return false;
++    }
++    f  = iq3e_dn_table[i].f;
++    fs = iq3e_dn_table[i].fs;
++    first_layer = iq3e_dn_table[i].layer;
++    return true;
++}
++
+ bool draft_q2_gate_up_inst(int32_t i, fmt & f, fn::dense::fmt & fg, fn::dense::fmt & fu, int32_t & first_layer) {
+     if (i < 0 || i >= n_draft_q2_gate_up_inst) {
+         return false;
+diff --git a/fn/kernels/experts/experts.h b/fn/kernels/experts/experts.h
+index aaccd1d..fc9a05c 100644
+--- a/fn/kernels/experts/experts.h
++++ b/fn/kernels/experts/experts.h
+@@ -352,8 +352,12 @@ constexpr int32_t n_q4_down_inst = 2;
+ bool q4_gate_up_inst(int32_t i, fmt & f, fn::dense::fmt & fg, fn::dense::fmt & fu, int32_t & first_layer);
+ bool q4_down_inst(int32_t i, fmt & f, fmt & fs, int32_t & first_layer);
+ // ME7: the Q2 draft's instantiations (experts_inst.h FN_EXPERTS_DRAFT_Q2_*), opt-in: the tests' list
++constexpr int32_t n_iq3e_gate_up_inst     = 2;   // IQ3E (w168c): the warabii-line file's triples
++constexpr int32_t n_iq3e_down_inst        = 1;   // IQ3E: its one down pair
+ constexpr int32_t n_draft_q2_gate_up_inst = 1;
+ constexpr int32_t n_draft_q2_down_inst = 1;
++bool iq3e_gate_up_inst(int32_t i, fmt & f, fn::dense::fmt & fg, fn::dense::fmt & fu, int32_t & first_layer);
++bool iq3e_down_inst(int32_t i, fmt & f, fmt & fs, int32_t & first_layer);
+ bool draft_q2_gate_up_inst(int32_t i, fmt & f, fn::dense::fmt & fg, fn::dense::fmt & fu, int32_t & first_layer);
+ bool draft_q2_down_inst(int32_t i, fmt & f, fmt & fs, int32_t & first_layer);
+ 
+diff --git a/fn/kernels/experts/experts_gu.cuh b/fn/kernels/experts/experts_gu.cuh
+index fcb4624..daa8020 100644
+--- a/fn/kernels/experts/experts_gu.cuh
++++ b/fn/kernels/experts/experts_gu.cuh
+@@ -503,14 +503,20 @@ static_assert(pairs_are(gu_iq2::pairs,
+                           pair_key(dfmt::iq4_xs, dfmt::q6_k), pair_key(dfmt::iq3_s, dfmt::iq4_xs),
+                           pair_key(dfmt::iq3_s, dfmt::iq3_s), pair_key(dfmt::q4_k, dfmt::iq3_s),
+                           pair_key(dfmt::q4_k, dfmt::q5_k), pair_key(dfmt::q5_k, dfmt::q4_k),
+-                          pair_key(dfmt::iq4_xs, dfmt::q4_k), pair_key(dfmt::iq4_xs, dfmt::iq4_xs) }),
+-              "the IQ2 body's pairs");
++                          pair_key(dfmt::iq4_xs, dfmt::q4_k), pair_key(dfmt::iq4_xs, dfmt::iq4_xs),
++                          pair_key(dfmt::q8_0, dfmt::q8_0) }),
++              "the IQ2 body's pairs");                          // IQ3E (w168c): the file's (Q8_0, Q8_0) pair joins
++                                                              // both families last (profile order); the bodies'
++                                                              // written-out lists carry it too
+ static_assert(pairs_are(gu_iq3::pairs,
+                         { pair_key(dfmt::iq4_xs, dfmt::q6_k), pair_key(dfmt::iq3_s, dfmt::iq3_s),
+                           pair_key(dfmt::q4_k, dfmt::iq3_s), pair_key(dfmt::iq3_s, dfmt::q4_k),
+                           pair_key(dfmt::q6_k, dfmt::iq3_s), pair_key(dfmt::iq4_xs, dfmt::iq4_xs),
+-                          pair_key(dfmt::iq4_xs, dfmt::q4_k), pair_key(dfmt::q4_k, dfmt::iq4_xs) }),
+-              "the IQ3 body's pairs");
++                          pair_key(dfmt::iq4_xs, dfmt::q4_k), pair_key(dfmt::q4_k, dfmt::iq4_xs),
++                          pair_key(dfmt::q8_0, dfmt::q8_0) }),
++              "the IQ3 body's pairs");                          // IQ3E (w168c): the file's pair joins the family
++                                                              // (with_pair's generated switch carries it; the direct
++                                                              // B = 4/5 lists gained it)
+ 
+ // the family's shared pair for key (gate x 16 + up): body(gate, up) as integral constants, one block-uniform switch
+ // whose cases are the family's pairs (its slots past pairs.n are no key's)
+@@ -1520,6 +1526,8 @@ __global__ void __launch_bounds__(gp_threads, 1) gate_up_kernel_p(gate_up_args a
+                     FN_GU_PAIR(q5_k, q4_k)
+                     FN_GU_PAIR(iq4_xs, q4_k)
+                     FN_GU_PAIR(iq4_xs, iq4_xs)
++                    FN_GU_PAIR(q8_0, q8_0) // IQ3E (w168c): the file's pair (map 1's U form, its runtime triple; the
++                                            // shared unit is the Q8_0 draft's (Q8_0, Q8_0) instantiation)
+                     default:
+                         break;
+                 }
+@@ -1739,10 +1747,12 @@ template <fmt F> bool gate_up_deployed(dfmt fg, dfmt fu, int32_t rows, const gat
+ #define FN_EXPERTS_GU_CASE(rf, sgf, suf, layer)                                                                        \
+     deployed = deployed || (F == fmt::rf && fg == dfmt::sgf && fu == dfmt::suf);
+             FN_EXPERTS_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE)
+-#undef FN_EXPERTS_GU_CASE
+-            if (!deployed) {
+-                return false;
+-            }
++            FN_EXPERTS_IQ3E_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE) // IQ3E (w168c): both triples are admitted at
++#undef FN_EXPERTS_GU_CASE                                           // map 1 (the profile's hint): the IQ2 one runs
++            if (!deployed) {                                      // the is_iq2 U form below (runtime triple; its
++                return false;                                     // written-out pair switch gained the file's pair
++            }                                                     // - no static IQ2 triple instantiates there,
++                                                                  // the U || IQ3 assert), the IQ3 a static launch
+             if constexpr (is_iq2(F)) {
+                 gate_up_args u = a;
+                 u.u_f = int32_t(F);
+@@ -1761,22 +1771,35 @@ template <fmt F> bool gate_up_deployed(dfmt fg, dfmt fu, int32_t rows, const gat
+         }                                                                                                              \
+     }
+                 FN_EXPERTS_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE)
+-#undef FN_EXPERTS_GU_CASE
+-                return false;
+-            }
++                FN_EXPERTS_IQ3E_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE) // IQ3E (w168c): the file's IQ3 triple as a
++#undef FN_EXPERTS_GU_CASE                                             // static pair-argument launch (its shared
++                return false;                                         // pair is the draft's (Q8_0, Q8_0) unit; the
++            }                                                         // IQ2 triple took the U form above
+         }
+     }
+     if constexpr (is_iq2(F)) {
+-        if (rows >= 4 && a.map != 2 && a.map != 3) { // SP2: B = 5 as B = 4, the per-triple instantiations
++        // IQ3E (w168c): the file's IQ2 (Q8_0, Q8_0) pair runs the profile's map 1: B = 4 and 5 as the U form above
++        // (runtime triple, its written-out pair switch gained the file's pair) and B = 1-3 as the statics in the
++        // scan here; map 0 runs it as a static at every B (gate_up_kernel's shared pair is a template argument -
++        // the Q8_0 draft's shared_unit, no pair switch joined). Maps 2 and 3 refuse it: the IQ2 u-bodies'
++        // written-out ten-pair lists stay exactly the deployed model's (TTTS3's SASS note). The pair form and the
++        // lanes refuse it too (experts.cu's guards); their callers run gate_up per shard - the documented fallback.
++        const bool iq3e_pair = fg == dfmt::q8_0 && fu == dfmt::q8_0;
++        if (iq3e_pair && a.map != 0 && a.map != 1) {
++            return false; // maps 2 and 3: the IQ2 u-bodies' written-out pair lists stay the deployed ten
++        }
++        if ((rows >= 4 || iq3e_pair) && a.map != 2 && a.map != 3) { // SP2: B = 5 as B = 4, the per-triple instantiations;
++                                                                   // IQ3E (w168c): the file's IQ2 triple at every B
+ #define FN_EXPERTS_GU_CASE(rf, sgf, suf, layer)                                                                        \
+     if constexpr (F == fmt::rf) {                                                                                      \
+         if (fg == dfmt::sgf && fu == dfmt::suf) {                                                                      \
+-            return rows == 4 ? launch_gate_up<fmt::rf, dfmt::sgf, dfmt::suf, 4>(a, st)                                 \
+-                             : launch_gate_up<fmt::rf, dfmt::sgf, dfmt::suf, 5>(a, st);                                \
++            return gate_up_rows<fmt::rf, dfmt::sgf, dfmt::suf>(rows, a, st);                                            \
+         }                                                                                                              \
+     }
+             FN_EXPERTS_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE)
+-#undef FN_EXPERTS_GU_CASE
++            FN_EXPERTS_IQ3E_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE) // IQ3E (w168c): the file's IQ2 triple at B = 4
++#undef FN_EXPERTS_GU_CASE                                        // and 5 (1..3 reach the per-instance scan at the
++                                                                 // end): gate_up_kernel pairs as template args
+             return false;
+         }
+         bool deployed = false;
+@@ -1787,6 +1810,8 @@ template <fmt F> bool gate_up_deployed(dfmt fg, dfmt fu, int32_t rows, const gat
+         if (!deployed) {
+             return false;
+         }
++        // IQ3E (w168c): no file triple reaches this IQ2 u-form block (maps 2 and 3): the guard above refuses the
++        // file's IQ2 pair there - the IQ2 body's written-out pair lists stay exactly the deployed model's ten.
+         gate_up_args u = a;
+         u.u_f = int32_t(F);
+         u.u_fg = int32_t(fg);
+@@ -1811,10 +1836,10 @@ template <fmt F> bool gate_up_deployed(dfmt fg, dfmt fu, int32_t rows, const gat
+                 bool deployed = false;
+ #define FN_EXPERTS_GU_CASE(rf, sgf, suf, layer)                                                                        \
+     deployed = deployed || (F == fmt::rf && fg == dfmt::sgf && fu == dfmt::suf);
+-                FN_EXPERTS_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE)
+-#undef FN_EXPERTS_GU_CASE
+-                if (!deployed) {
+-                    return false;
++                FN_EXPERTS_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE) // IQ3E (w168c): no injection here - map 3's IQ3
++#undef FN_EXPERTS_GU_CASE                                         // body's written-out pair lists stay the deployed
++                if (!deployed) {                                  // eight (TTTS3's note); the file's triples run map
++                    return false;                                 // 1 (its hint, profiles.h) and refuse map 3
+                 }
+                 gate_up_args u = a;
+                 u.u_f = int32_t(F);
+@@ -1830,9 +1855,12 @@ template <fmt F> bool gate_up_deployed(dfmt fg, dfmt fu, int32_t rows, const gat
+         }                                                                                                              \
+     }
+         FN_EXPERTS_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE)
+-#undef FN_EXPERTS_GU_CASE
+-        return false;
+-    }
++        if (!(fg == dfmt::q8_0 && fu == dfmt::q8_0 && a.map == 3)) {
++            FN_EXPERTS_IQ3E_GATE_UP_INSTANCES(FN_EXPERTS_GU_CASE) // IQ3E (w168c): the per-instance statics - the
++        }                                                         // file's IQ3 triple at maps 0, 1 (rows 1..3) and
++#undef FN_EXPERTS_GU_CASE                                         // 2 (map 2 keeps SP2's kernels for the IQ3
++        return false;                                             // formats); the pairs arrive as template
++    }                                                             // arguments, no written-out switch joined)
+ }
+ 
+ // ME1: the Q4 candidate's K-quant routed formats take gate_up_kernel at every B (no paired kernel, no body) with the
+diff --git a/fn/kernels/experts/experts_inst.h b/fn/kernels/experts/experts_inst.h
+index b75c8c1..df49112 100644
+--- a/fn/kernels/experts/experts_inst.h
++++ b/fn/kernels/experts/experts_inst.h
+@@ -60,6 +60,20 @@
+     X(q5_1, q8_0, 0) /* 43 layers */                                                                                   \
+     X(q8_0, q8_0, 2) /* layers 2,4,30,46,47 (the deployed list's draft entry, at B = 5 too) */
+ 
++// IQ3E (w168c): the warabii-line prod file (models/Qwen3.8-Flash-Next/IQ3E-Q8D-MTP-no-blk48.gguf with the all-Q8_0
++// MTP companion): routed gate/up IQ2_S with down IQ4_NL (layer 2: IQ3_S), the shared expert Q8_0 (gate, up and down)
++// in every layer - the file's format census, one entry a distinct triple/pair. A per-file list like ME1's: the
++// deployed lists, the bodies' written-out pair switches and the bench's walks stay the deployed model's. The draft
++// layer 48 resolves through the Q8_0 draft's profile entries (its companion rows are all Q8_0). The IQ2 triples run
++// the per-instance kernels under map 0 only: the IQ2 body's pair switch stays the deployed model's ten pairs (a
++// refusal names the maps it defers to); the IQ3 triple takes the family's generated pair switch, as the Q4
++// candidate's do, and keeps the body maps.
++#define FN_EXPERTS_IQ3E_GATE_UP_INSTANCES(X)                                                                           \
++    X(iq2_s, q8_0, q8_0, 0) /* layers 0-47 except 2 */                                                                 \
++    X(iq3_s, q8_0, q8_0, 2) /* layer 2 */
++
++#define FN_EXPERTS_IQ3E_DOWN_INSTANCES(X) X(iq4_nl, q8_0, 0) /* layers 0-47 */
++
+ // ME7: the Q2 draft's routed pairs (work/ME7's splice of Strata-V100 69713b61's Q2_0 experts into our MTP draft): Q2_0
+ // gate/up and down with the draft's shared expert in Q8_0, as the Q8 draft's. Opt-in (the draft file's formats choose
+ // it, fn/loader); the draft runs B <= 4. First layer: the draft's
+diff --git a/fn/kernels/experts/experts_test.cpp b/fn/kernels/experts/experts_test.cpp
+index 3efc686..f034cab 100644
+--- a/fn/kernels/experts/experts_test.cpp
++++ b/fn/kernels/experts/experts_test.cpp
+@@ -694,9 +694,19 @@ bool struct_matches(const std::vector<int32_t> & w, const row_case & rc, bool &
+     bool same = w[size_t(v.n_u)] == m.n_u && w[size_t(v.n_slots)] == m.n_slots && w[size_t(v.bad)] == (bad ? 1 : 0);
+     for (int32_t u = 0; u < v.slots; ++u) {
+         const bool live = u < m.n_u;
+-        same = same && w[size_t(v.mask) + size_t(u)] == (live ? m.mask[size_t(u)] : 0);
+-        same = same && (!live || (w[size_t(v.e) + size_t(u)] == m.e[size_t(u)] &&
+-                                  w[size_t(v.slot_base) + size_t(u)] == m.slot_base[size_t(u)]));
++        const bool m_ok = w[size_t(v.mask) + size_t(u)] == (live ? m.mask[size_t(u)] : 0);
++        const bool e_ok = !live || w[size_t(v.e) + size_t(u)] == m.e[size_t(u)];
++        const bool b_ok = !live || w[size_t(v.slot_base) + size_t(u)] == m.slot_base[size_t(u)];
++        same = same && m_ok && e_ok && b_ok;
++        if (std::getenv("FNFL_EX_META_DIFF") != nullptr && (!m_ok || !e_ok || !b_ok)) {
++            static int shown = 0;
++            if (shown++ < 6) {
++                fprintf(stderr, "ex-test: meta field B %d unit %d live %d: mask dev %d host %d | e dev %d host %d | base dev %d host %d\n",
++                        rc.rows, u, int(live), w[size_t(v.mask) + size_t(u)], live ? m.mask[size_t(u)] : 0,
++                        w[size_t(v.e) + size_t(u)], live ? m.e[size_t(u)] : -1,
++                        w[size_t(v.slot_base) + size_t(u)], live ? m.slot_base[size_t(u)] : -1);
++            }
++        }
+     }
+     for (int32_t p = 0; p < rc.rows * NU; ++p) {
+         same = same && w[size_t(v.u_of) + size_t(p)] == m.u_of[size_t(p)];
+@@ -709,6 +719,21 @@ bool region_matches(const std::vector<int32_t> & w, const row_case & rc, const c
+     const meta_view v = meta_view_of(rc.rows);
+     bool bad = false;
+     bool same = struct_matches(w, rc, bad, bad_out);
++    if (std::getenv("FNFL_EX_META_DUMP") != nullptr && !same) {
++        fprintf(stderr, "ex-test: META DUMP B %d (%zu words):", rc.rows, w.size());
++        for (size_t i = 0; i < w.size() && i < 164; ++i) {
++            fprintf(stderr, " %d", w[i]);
++        }
++        fprintf(stderr, "\n");
++    }
++    if (bad && std::getenv("FNFL_EX_META_DIFF") != nullptr) {
++        const cpu_meta & hm = rc.m;
++        fprintf(stderr, "ex-test: meta struct differs B %d: host meta words:", rc.rows);
++        for (int32_t i = 0; i < 8 && i < (int32_t) w.size(); ++i) {
++            fprintf(stderr, " dev %d", w[size_t(i)]);
++        }
++        fprintf(stderr, " | host: n_u %d n_slots %d\n", hm.n_u, hm.n_slots);
++    }
+     if (!bad) {
+         std::vector<uint32_t> mask(size_t(m.n_u));
+         std::copy(m.mask.begin(), m.mask.begin() + m.n_u, mask.begin());
+@@ -1221,6 +1246,14 @@ struct dn_inst_t {
+     fmt f, fs;
+ };
+ 
++// IQ3E (w168c): the file's (Q8_0, Q8_0) pair is refused on maps 2 and 3 and by the pair and lanes bodies (the
++// bodies' written-out pair lists stay the deployed model's; experts_gu.cuh and experts.cu's guards). The candidate
++// mapping's walks run only on the instances its map launches.
++bool sp4_runs(const gu_inst_t & g) {
++    return map_covers(sp4_map, g.f) &&
++           !(g.fg == fn::dense::fmt::q8_0 && g.fu == fn::dense::fmt::q8_0); // IQ3E (w168c): refused by design
++}
++
+ // ---- ME1: the expert cache's launches (fn/runtime/expert_cache.h) against the resident bank's ----------------------
+ // Each routed expert's packed bytes copied to its own place in a scattered buffer (reverse order, a 256-byte gap
+ // between experts) and named by a device table; the CPU-served experts (every second distinct expert) named as a zero
+@@ -3406,6 +3439,10 @@ void me10_pair(test_ctx & c, const std::vector<gu_inst_t> & gus, const row_case
+             continue;
+         }
+         const gu_inst_t g = *gi;
++        if (g.fg == fn::dense::fmt::q8_0 && g.fu == fn::dense::fmt::q8_0) {
++            continue; // IQ3E (w168c): the pair and lanes bodies keep their written-out deployed pair lists; the
++                      // file's pair keeps the documented per-shard gate_up launches (experts.cu's guards)
++        }
+         ++n_formats;
+         const int64_t bytes = gate_up_bytes(f);
+         me1_bank bk[2];
+@@ -3858,6 +3895,10 @@ void fmu2_lanes(test_ctx &                     c,
+                 continue;
+             }
+             const gu_inst_t g = *gi;
++            if (g.fg == fn::dense::fmt::q8_0 && g.fu == fn::dense::fmt::q8_0) {
++                continue; // IQ3E (w168c): the pair and lanes bodies keep their written-out deployed pair lists; the
++                          // file's pair keeps the documented per-shard gate_up launches (experts.cu's guards)
++            }
+             n_formats += rr == max_rows ? 1 : 0;
+             const class_table cw = class_weights(g.f, g.fg, g.fu);
+             for (const int32_t map : { 3, 2 }) {
+@@ -4446,6 +4487,22 @@ int fnfl_ex_test(int device, uint32_t rows_mask, const char * formats, const cha
+         draft_q2_gate_up_inst(i, g.f, g.fg, g.fu, layer);
+         gus.push_back(g);
+     }
++    // IQ3E (w168c): the warabii-line file's triples (experts_inst.h FN_EXPERTS_IQ3E_*): the routed IQ2_S /
++    // IQ3_S gate/up and the IQ4_NL down, all at the (Q8_0, Q8_0) pair - the same GPU-vs-FP64 reference check
++    const bool iq3e     = sel == "iq3e" || sel == "all";
++    const bool iq3e_dn  = sel == "iq3e" || sel == "all";
++    for (int32_t i = 0; iq3e && i < n_iq3e_gate_up_inst; ++i) {
++        gu_inst_t g{};
++        int32_t layer = 0;
++        iq3e_gate_up_inst(i, g.f, g.fg, g.fu, layer);
++        gus.push_back(g);
++    }
++    for (int32_t i = 0; iq3e_dn && i < n_iq3e_down_inst; ++i) {
++        dn_inst_t d{};
++        int32_t layer = 0;
++        iq3e_down_inst(i, d.f, d.fs, layer);
++        dns.push_back(d);
++    }
+     for (int32_t i = 0; q2d && i < n_draft_q2_down_inst; ++i) {
+         dn_inst_t d{};
+         int32_t layer = 0;
+@@ -4645,7 +4702,7 @@ int fnfl_ex_test(int device, uint32_t rows_mask, const char * formats, const cha
+         }
+         // SP4: the candidate mapping at B 4 and 5 of an instance it changes, on the same cases: bitwise the 640-thread
+         // kernels' GLU (out), and its rows batch invariant against every other B's
+-        if (map_covers(sp4_map, g.f)) {
++        if (sp4_runs(g)) {
+             gu_out p[max_rows + 1];
+             bool pr[max_rows + 1] = {};
+             for (const int32_t B : Bs) {
+@@ -4684,7 +4741,7 @@ int fnfl_ex_test(int device, uint32_t rows_mask, const char * formats, const cha
+             if (check_gate_up(c, g.f, g.fg, g.fu, turns[ti], false, "turn", to) && gi == 0) {
+                 turn_glu.push_back(to);
+             }
+-            if (map_covers(sp4_map, g.f) && (turns[ti].rows >= 4 || is_kq(g.f))) {
++            if (sp4_runs(g) && (turns[ti].rows >= 4 || is_kq(g.f))) {
+                 gu_out tp;
+                 sp4_case(c, g, turns[ti], "turn", tp);
+             }
+@@ -4767,7 +4824,7 @@ int fnfl_ex_test(int device, uint32_t rows_mask, const char * formats, const cha
+                   "sp4 cases B " + std::to_string(B) + ": every nonempty row mask");
+         }
+         for (const gu_inst_t & g : gus) {
+-            if (!map_covers(sp4_map, g.f)) {
++            if (!sp4_runs(g)) {
+                 continue;
+             }
+             for (const int32_t B : Bs) {
+@@ -4779,7 +4836,7 @@ int fnfl_ex_test(int device, uint32_t rows_mask, const char * formats, const cha
+         }
+         std::set<int32_t> stale_done; // one stale instance per routed format family (IQ2 body, each IQ3 kernel)
+         for (const gu_inst_t & g : gus) {
+-            if (!map_covers(sp4_map, g.f)) {
++            if (!sp4_runs(g)) {
+                 continue;
+             }
+             for (const int32_t B : Bs) {
+@@ -4853,9 +4910,9 @@ int fnfl_ex_test(int device, uint32_t rows_mask, const char * formats, const cha
+         // SP4: the same in the candidate mapping, on the first instance it changes, at B 4 and 5; XB3 C1: and on the
+         // first IQ3 instance (the IQ3 body)
+         const auto gc_iq2 =
+-            std::find_if(gus.begin(), gus.end(), [](const gu_inst_t & g) { return map_covers(sp4_map, g.f); });
++            std::find_if(gus.begin(), gus.end(), [](const gu_inst_t & g) { return sp4_runs(g); });
+         const auto gc_iq3 = std::find_if(gus.begin(), gus.end(), [](const gu_inst_t & g) {
+-            return map_covers(sp4_map, g.f) && (g.f == fmt::iq3_xxs || g.f == fmt::iq3_s);
++            return sp4_runs(g) && (g.f == fmt::iq3_xxs || g.f == fmt::iq3_s);
+         });
+         for (const auto gc : {gc_iq2, gc_iq3}) {
+             if (wb < 4 || gc == gus.end() || (gc == gc_iq3 && gc_iq3 == gc_iq2)) {
+diff --git a/fn/kernels/experts/profiles.h b/fn/kernels/experts/profiles.h
+index dede6b7..118c455 100644
+--- a/fn/kernels/experts/profiles.h
++++ b/fn/kernels/experts/profiles.h
+@@ -47,6 +47,14 @@ struct expert_profile {
+     const char * name;
+     gu_list      gu;
+     dn_list      dn;
++    // IQ3E (w168c): the gate/up mapping the profile's files run (-1: the deployed default, map 3): the file's
++    // (Q8_0, Q8_0) shared pair joins no body pair switch (map_hint = 0: the SP2 per-instance statics at every B,
++    // each a combination of production-proven pieces; map 1's paired machinery is bench-proven only, 2 and 3 refuse).
++    // body_pairs says whether the profile's triples feed the family body switches (family_pairs): a profile whose
++    // pairs live only in the static kernels and the U form sets 0, so the IQ bodies' written-out pair lists - and
++    // pairs_are's contract with them - stay exactly the deployed model's (TTTS3's SASS note)
++    int32_t map_hint;
++    int32_t body_pairs = 1;
+ };
+ 
+ namespace profile_src {
+@@ -56,6 +64,8 @@ inline constexpr gu_inst deployed_gu[] = { FN_EXPERTS_GATE_UP_INSTANCES(FN_EXPER
+ inline constexpr dn_inst deployed_dn[] = { FN_EXPERTS_DOWN_INSTANCES(FN_EXPERTS_PROFILE_DN) };
+ inline constexpr gu_inst q4_gu[]       = { FN_EXPERTS_Q4_GATE_UP_INSTANCES(FN_EXPERTS_PROFILE_GU) };
+ inline constexpr dn_inst q4_dn[]       = { FN_EXPERTS_Q4_DOWN_INSTANCES(FN_EXPERTS_PROFILE_DN) };
++inline constexpr gu_inst iq3e_gu[]     = { FN_EXPERTS_IQ3E_GATE_UP_INSTANCES(FN_EXPERTS_PROFILE_GU) };
++inline constexpr dn_inst iq3e_dn[]     = { FN_EXPERTS_IQ3E_DOWN_INSTANCES(FN_EXPERTS_PROFILE_DN) };
+ inline constexpr gu_inst q2d_gu[]      = { FN_EXPERTS_DRAFT_Q2_GATE_UP_INSTANCES(FN_EXPERTS_PROFILE_GU) };
+ inline constexpr dn_inst q2d_dn[]      = { FN_EXPERTS_DRAFT_Q2_DOWN_INSTANCES(FN_EXPERTS_PROFILE_DN) };
+ #undef FN_EXPERTS_PROFILE_GU
+@@ -90,14 +100,25 @@ inline constexpr expert_profile expert_profiles[] = {
+     { "UD-Q4_K_XL", profile_src::gu_of(profile_src::q4_gu,       -1), profile_src::dn_of(profile_src::q4_dn,       -1) },
+     { "Q8_0 draft", profile_src::gu_of(profile_src::deployed_gu, 1),  profile_src::dn_of(profile_src::deployed_dn, 1)  },
+     { "Q2_0 draft", profile_src::gu_of(profile_src::q2d_gu,      -1), profile_src::dn_of(profile_src::q2d_dn,      -1) },
++    { "IQ3E-Q8D",   profile_src::gu_of(profile_src::iq3e_gu,     -1), profile_src::dn_of(profile_src::iq3e_dn,     -1), -1, 1 },
+ };
+ inline constexpr int32_t n_expert_profiles = int32_t(sizeof(expert_profiles) / sizeof(expert_profiles[0]));
+ static_assert(expert_profiles[0].gu.n + expert_profiles[2].gu.n == n_gate_up_inst &&
+                   expert_profiles[0].dn.n + expert_profiles[2].dn.n == n_down_inst &&
+                   expert_profiles[1].gu.n == n_q4_gate_up_inst && expert_profiles[1].dn.n == n_q4_down_inst &&
+-                  expert_profiles[3].gu.n == n_draft_q2_gate_up_inst && expert_profiles[3].dn.n == n_draft_q2_down_inst,
++                  expert_profiles[3].gu.n == n_draft_q2_gate_up_inst && expert_profiles[3].dn.n == n_draft_q2_down_inst &&
++                  expert_profiles[4].gu.n == n_iq3e_gate_up_inst && expert_profiles[4].dn.n == n_iq3e_down_inst,
+               "the profiles hold every listed instance");
+ 
++// a launch's gate/up mapping: the profile's hint when it names one (IQ3E: map 1, experts_inst.h's note), else the
++// caller's (the deployed profiles carry -1: the serving default and target::set_expert_map's choice stand)
++constexpr int32_t profile_map_hint(int32_t profile, int32_t caller_map) {
++    if (profile < 0 || profile >= n_expert_profiles) {
++        return caller_map;
++    }
++    return expert_profiles[profile].map_hint >= 0 ? expert_profiles[profile].map_hint : caller_map;
++}
++
+ constexpr bool profile_has_gu(const expert_profile & p, fmt f, fn::dense::fmt g, fn::dense::fmt u) {
+     for (int32_t i = 0; i < p.gu.n; ++i) {
+         if (p.gu.e[i].f == f && p.gu.e[i].g == g && p.gu.e[i].u == u) {
+@@ -184,6 +205,9 @@ template <fmt... Fs> constexpr gu_pairs family_pairs() {
+     gu_pairs  p;
+     const fmt fs[] = { Fs... };
+     for (int32_t i = 0; i < n_expert_profiles; ++i) {
++        if (expert_profiles[i].body_pairs == 0) {
++            continue; // IQ3E (w168c): its triples run the static kernels and map 1's U form, never a body pair switch
++        }
+         const gu_list & l = expert_profiles[i].gu;
+         for (int32_t k = 0; k < l.n; ++k) {
+             bool mine = false, seen = false;
+diff --git a/fn/model/layer.cpp b/fn/model/layer.cpp
+index d95ee7e..a344170 100644
+--- a/fn/model/layer.cpp
++++ b/fn/model/layer.cpp
+@@ -21,6 +21,7 @@
+ #include <climits>
+ #include <cstdio>
+ #include <cstring>
++#include <cstdlib>
+ #include <iterator>
+ #include <string>
+ #include <utility>
+@@ -737,7 +738,10 @@ void expert_args(const card_ctx & c, const layer_weights & w, int32_t rows, cons
+     ga.hmix = hmix_in(c, u);
+     ga.hmix_peer_half = 1 - c.card;
+     ga.err = c.rings->err(c.card);
+-    ga.map = c.ex_map; // SP4
++    // IQ3E (w168c): a file whose profile names a map (profiles.h's hint) runs its gate/up there - the serving
++    // default (card_ctx::ex_map, 3) is the deployed model's. target::set_expert_map keeps its hold: the bench's map
++    // arrives as pass_card's c.ex_map != its default only when the caller set it (set_expert_map writes every pass).
++    ga.map = fn::experts::profile_map_hint(w.ex_profile, c.ex_map); // SP4 (+ the profiles' hint, w168c)
+     da = {w.ex_down, w.ex_sh_down, c.grids, glu_in, c.ex.ids, c.ex.meta, c.ex.wts, c.ws.sg, c.ws.partial, c.ex.status};
+     if (rv != nullptr) {
+         fn::experts::use_route(*rv, ga, da);
+@@ -966,6 +970,25 @@ bool half_exchange(card_ctx & c, int32_t set, int32_t rows, int32_t slot, bool s
+ 
+ void note_piece(const card_ctx & c, const char * piece) {
+     note(c, piece);
++    // w168c diagnostic: the new triples' stage trail (draft and expert pieces only; FNFL_EX_DEBUG)
++    static const bool exd = std::getenv("FNFL_EX_DEBUG") != nullptr;
++    static std::FILE * const fx = [] {
++        if (std::getenv("FNFL_EX_FILE") == nullptr) {
++            return static_cast<std::FILE *>(nullptr);
++        }
++        std::FILE * const f = std::fopen(std::getenv("FNFL_EX_FILE"), "a");
++        if (f != nullptr) {
++            std::setvbuf(f, nullptr, _IONBF, 0); // unbuffered: a killed process must not eat the trail
++        }
++        return f;
++    }();
++    if (exd) { // w168c: the whole stage trail lands in the file (no log cap there)
++        if (fx != nullptr) {
++            std::fprintf(fx, "card %d piece %s\n", c.card, piece);
++        } else {
++            std::fprintf(stderr, "FNFL-EX: card %d piece %s\n", c.card, piece);
++        }
++    }
+ }
+ 
+ std::vector<std::string> unbuilt_pieces(int32_t layer) {
+@@ -976,7 +999,7 @@ std::vector<std::string> unbuilt_pieces(int32_t layer) {
+     return out;
+ }
+ 
+-bool resolve_weights(const model & m, int32_t layer, int32_t card, layer_weights & out, std::string & err) {
++bool resolve_weights(model & m, int32_t layer, int32_t card, layer_weights & out, std::string & err) {
+     out = layer_weights();
+     out.layer = layer;
+     out.gdn = layer % fn::full_attn_interval != fn::full_attn_interval - 1;
+@@ -1058,6 +1081,9 @@ bool resolve_weights(const model & m, int32_t layer, int32_t card, layer_weights
+     out.ex_profile =
+         fn::experts::profile_of(fmt(out.ex_gu_fmt), fn::dense::fmt(out.sh_gate.fmt), fn::dense::fmt(out.sh_up.fmt),
+                                 fmt(out.ex_down_fmt), fmt(out.ex_sh_down_fmt));
++    if (out.ex_profile >= 0 && fn::experts::expert_profiles[out.ex_profile].map_hint >= 0) {
++        m.expert_map_hint = fn::experts::expert_profiles[out.ex_profile].map_hint; // IQ3E (w168c): the file's map
++    }
+     if (out.ex_profile < 0) {
+         std::string known;
+         for (int32_t i = 0; i < fn::experts::n_expert_profiles; ++i) {
+diff --git a/fn/model/layer.h b/fn/model/layer.h
+index 7a9772b..789dfbe 100644
+--- a/fn/model/layer.h
++++ b/fn/model/layer.h
+@@ -112,7 +112,8 @@ struct layer_weights {
+ 
+ // the weights of a target layer on a card, from the loaded model; false (err set) when a tensor is missing or its
+ // format is not one the step runs
+-bool resolve_weights(const model & m, int32_t layer, int32_t card, layer_weights & out, std::string & err);
++// IQ3E (w168c): m is mutable for one field - the profiles' map hint (model::expert_map_hint), set once per layer
++bool resolve_weights(model & m, int32_t layer, int32_t card, layer_weights & out, std::string & err);
+ 
+ // Repacks a target layer's dense weights on both cards in place into DP2's layout (fn::dense::pack: the same bytes,
+ // permuted; BF16 is unchanged), and the shared expert's down into the experts' layout (fn::experts::pack_down, EX2),
+diff --git a/fn/model/model.h b/fn/model/model.h
+index 607f727..a38cb34 100644
+--- a/fn/model/model.h
++++ b/fn/model/model.h
+@@ -179,6 +179,10 @@ class model {
+     // MU1: the slots (1..4; fn/model/state.h slot_class) and, with more than one, the shared KV pool. Declared before
+     // the classes, which hold views of its ranges, so it is destroyed after them
+     int32_t n_slots = 1;
++    // IQ3E (w168c): the expert gate/up mapping a loaded file's profiles need (-1: the deployed default, map 3).
++    // resolve_weights sets it from the profiles' map_hint (profiles.h); pass_init applies it to the pass contexts
++    // and target::set_expert_map still overrides it (SP4's knob)
++    int32_t expert_map_hint = -1;
+     std::unique_ptr<kv_pool> pool;
+ 
+     // every buffer beside the weights, in reservation order (fn/model/state.h), and the exchange rings; MU1: with more
+diff --git a/fn/model/pass.cpp b/fn/model/pass.cpp
+index 52b641a..ed1bd7d 100644
+--- a/fn/model/pass.cpp
++++ b/fn/model/pass.cpp
+@@ -422,6 +422,7 @@ bool pass_init(model & m, int32_t card, void * stream, const fn::round::desc * h
+     if (!resolve_card(m, card, stream, p.c, err)) {
+         return false;
+     }
++
+     // TTTS1: the box's window (fn/model/state.h): its layers, the PLE layer with layer 1, the head with the back
+     const window & win = m.win;
+     for (int32_t l = 0; l < fn::n_layer; ++l) {
+@@ -429,6 +430,9 @@ bool pass_init(model & m, int32_t card, void * stream, const fn::round::desc * h
+             return false;
+         }
+     }
++    if (m.expert_map_hint >= 0) {
++        p.c.ex_map = m.expert_map_hint; // IQ3E (w168c): the file's profiles pick the gate/up mapping (profiles.h)
++    }
+     p.token_embd = tensor_ptr(m, "token_embd.weight", card, err);
+     const int32_t te = model::find("token_embd.weight");
+     p.embd_q8        = te >= 0 && std::strcmp(m.tp(te).format, "Q8_0") == 0;  // TTTS2
+-- 
+2.53.0
+

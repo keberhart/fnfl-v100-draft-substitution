@@ -1,0 +1,559 @@
+From d501935ae901d3a7c583f550118f9a81c490b489 Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 07:17:22 +0000
+Subject: [PATCH 28/38] J10-C draft 1: cascade SUBSTITUTION variant
+ (--fnfl-cascade-mode off|append|substitute, --fnfl-cascade-lead,
+ --fnfl-cascade-min-order)
+
+Substitute mode: the gated n-gram candidate REPLACES the MTP chain's last draft slot
+(s.d unchanged: the verify rows stay the d + 1 already paid; zero extra row). The candidate is
+computed after the draft fills its proposals (its key needs the chain prefix prop[0..d-2]) via a
+draft_subst_fn hook; gate = cascade_lookup::lookup_subst (key order >= cascade_min_order, argmax
+lead >= cascade_lead). Joint/alone lanes get the hook (prod -np 2 is single-box and routes there;
+append mode stays the untouched T5b/w203 control). Telemetry: casc_sub/casc_sub_hit counters, mode-
+aware 'FNFL cascade:' line with band. Rebased on 8d20584 via clean cherry-picks 0e45560+088d524.
+---
+ common/arg.cpp                  |  42 +++++++++
+ common/common.h                 |   3 +
+ fn/fnfl.h                       |   6 ++
+ fn/glue/fnfl_glue.cpp           |   3 +
+ fn/runtime/cascade_ngram.h      |  30 +++++++
+ fn/runtime/runtime.cpp          | 148 ++++++++++++++++++++++++++------
+ fn/runtime/runtime.h            |  32 +++++--
+ tools/server/server-context.cpp |   3 +
+ 8 files changed, 236 insertions(+), 31 deletions(-)
+
+diff --git a/common/arg.cpp b/common/arg.cpp
+index 7cef1e5..54cdae2 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -4416,6 +4416,48 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+             params.fnfl.cascade_cap = value;
+         }
+     ).set_examples({LLAMA_EXAMPLE_SERVER}));
++    // FNFL (J10-C): how a cascade candidate joins the step, and the substitute gate (design: the candidate
++    // replaces the chain's last draft slot: the verify rows stay the d + 1 already paid)
++    add_opt(common_arg(
++        {"--fnfl-cascade-mode"}, "MODE",
++        "FNFL (J10-C): how the cascade candidate joins the speculative step once --fnfl-cascade-ngram is on: "
++        "off (no cascade at all) | append (J10-T5b's line, the default: one extra verify row while a row is free; "
++        "reproduces the w203 window) | substitute (the gated candidate replaces the MTP chain's last draft slot: "
++        "no extra verify row, the d + 1 rows stay paid)",
++        [](common_params & params, const std::string & value) {
++            if (value == "off") {
++                params.fnfl.cascade_mode = 0;
++            } else if (value == "append") {
++                params.fnfl.cascade_mode = 1;
++            } else if (value == "substitute") {
++                params.fnfl.cascade_mode = 2;
++            } else {
++                throw std::invalid_argument("--fnfl-cascade-mode is off|append|substitute");
++            }
++        }
++    ).set_examples({LLAMA_EXAMPLE_SERVER}));
++    add_opt(common_arg(
++        {"--fnfl-cascade-lead"}, "N",
++        "FNFL (J10-C): substitute mode only: the successor lead (argmax margin) a lookup key must hold to replace "
++        "a paid MTP draft slot (default: 2)",
++        [](common_params & params, int value) {
++            if (value < 1 || value > 8) {
++                throw std::invalid_argument("--fnfl-cascade-lead is 1..8");
++            }
++            params.fnfl.cascade_lead = value;
++        }
++    ).set_examples({LLAMA_EXAMPLE_SERVER}));
++    add_opt(common_arg(
++        {"--fnfl-cascade-min-order"}, "N",
++        "FNFL (J10-C): substitute mode only: the shortest lookup key allowed to replace a paid MTP draft slot "
++        "(default: 2)",
++        [](common_params & params, int value) {
++            if (value < 1 || value > 4) {
++                throw std::invalid_argument("--fnfl-cascade-min-order is 1..4");
++            }
++            params.fnfl.cascade_min_order = value;
++        }
++    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+     // FNFL (MUP1 piece 3): small reads beside writers in one step
+     add_opt(
+         common_arg(
+diff --git a/common/common.h b/common/common.h
+index 5fe93c2..422cef3 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -446,6 +446,9 @@ struct common_params_fnfl {
+     int32_t              spec_d         = 2;     // SP2: the drafts a speculative step proposes, 1..4
+     int32_t              cascade_ngram  = 0;     // J10-T5b: cascade lookup draft order (0 off): --fnfl-cascade-ngram
+     int32_t              cascade_cap    = 150000; // J10-T5b: cascade table entries a order: --fnfl-cascade-cap
++    int32_t              cascade_mode   = 1;     // J10-C: 0 off, 1 append (T5b/w203), 2 substitute: --fnfl-cascade-mode
++    int32_t              cascade_lead   = 2;     // J10-C: substitute gate, the key's argmax lead: --fnfl-cascade-lead
++    int32_t              cascade_min_order = 2;  // J10-C: substitute gate, the shortest key: --fnfl-cascade-min-order
+     int32_t              small_read_rows = 512;   // MUP1: beside writers a read of at most N rows runs in one step
+     // APF1 (--fnfl-writer-pause-ms P, 10 .. 1,000; live through POST /props tu.writer_pause_ms): beside writers each
+     // box runs read units only before the latest start that keeps every writer group's next step within P ms
+diff --git a/fn/fnfl.h b/fn/fnfl.h
+index 13fd2fe..09d51a9 100644
+--- a/fn/fnfl.h
++++ b/fn/fnfl.h
+@@ -39,6 +39,12 @@ struct fnfl_config {
+     // chain (fn/runtime/cascade_ngram.h). Off is the behaviour without the switch exactly.
+     int32_t cascade_ngram = 0;
+     int32_t cascade_cap   = 150000;
++    // J10-C (--fnfl-cascade-mode off|append|substitute; default append = the T5b/w203 line; --fnfl-cascade-lead
++    // 1..8 default 2, --fnfl-cascade-min-order 1..4 default 2): how a found candidate joins the step. 2
++    // substitute: the gated candidate REPLACES the chain's last draft slot (s.d unchanged, zero extra row).
++    int32_t cascade_mode      = 1;
++    int32_t cascade_lead      = 2;
++    int32_t cascade_min_order = 2;
+     // MUP1 (--fnfl-small-read-rows N, 0 .. 8192; 0 off): beside writers a read of at most N rows runs in one step
+     int32_t     small_read_rows = 512;
+     // SP2's switch (--fnfl-draft-attention dense|sparse; empty: dense): the draft's attention over its cells; it
+diff --git a/fn/glue/fnfl_glue.cpp b/fn/glue/fnfl_glue.cpp
+index fc175fe..136b5e9 100644
+--- a/fn/glue/fnfl_glue.cpp
++++ b/fn/glue/fnfl_glue.cpp
+@@ -415,6 +415,9 @@ fnfl_engine * fnfl_load(const fnfl_load_params & params, fnfl_model_meta & meta,
+     c.spec_d = params.config.spec_d;
+     c.cascade_ngram = params.config.cascade_ngram; // J10-T5b
+     c.cascade_cap   = params.config.cascade_cap;
++    c.cascade_mode      = params.config.cascade_mode;      // J10-C
++    c.cascade_lead      = params.config.cascade_lead;
++    c.cascade_min_order = params.config.cascade_min_order;
+     c.small_read_rows = params.config.small_read_rows;  // MUP1
+     c.draft.subset = params.config.draft_subset.empty() ? default_subset : params.config.draft_subset;
+     c.eog = params.eog_ids;
+diff --git a/fn/runtime/cascade_ngram.h b/fn/runtime/cascade_ngram.h
+index c67dff0..1e300de 100644
+--- a/fn/runtime/cascade_ngram.h
++++ b/fn/runtime/cascade_ngram.h
+@@ -36,6 +36,11 @@ struct cascade_lookup {
+     int32_t order       = 0;
+     int32_t cap         = 150000; // entries kept per order
+     int32_t min_count2  = 2;      // the threshold for keys of order 1 and 2
++    // J10-C (substitute): the gate a candidate must clear to REPLACE a paid MTP draft slot: a key of at least
++    // subst_min_order tokens whose argmax holds a lead of at least subst_lead (the entry's count already is the
++    // argmax's successor margin). Set by the engine from engine_config::cascade_min_order / cascade_lead.
++    int32_t subst_min_order = 2;
++    int32_t subst_lead      = 2;
+ 
+     struct entry {
+         int32_t tok = -1;   // the argmax successor
+@@ -116,6 +121,31 @@ struct cascade_lookup {
+         return -1;
+     }
+ 
++    // J10-C (substitute): the candidate for the chain's last draft slot. The longest available key decides, like
++    // lookup()'s strict rule, and the candidate must clear the substitution gate (key order >= subst_min_order,
++    // argmax lead >= subst_lead). A candidate under the gate fires nothing (the MTP slot stands); order_out and
++    // lead_out report the fired key for telemetry. -1 with no gated candidate.
++    int32_t lookup_subst(const int32_t * tail, int32_t n_tail, int32_t * order_out, int32_t * lead_out) const {
++        const int32_t kk = std::min(order, std::min(k_orders, n_tail));
++        for (int32_t k = kk; k >= 1; --k) {
++            auto it = m[size_t(k - 1)].find(mix(tail + (n_tail - k), k));
++            if (it == m[size_t(k - 1)].end()) {
++                continue; // the longest key without an entry: a shorter key may have one
++            }
++            if (k < subst_min_order || it->second.count < subst_lead) {
++                return -1; // not confident enough to replace a paid MTP slot: the longest key decides alone
++            }
++            if (order_out != nullptr) {
++                *order_out = k;
++            }
++            if (lead_out != nullptr) {
++                *lead_out = it->second.count;
++            }
++            return it->second.tok;
++        }
++        return -1;
++    }
++
+     int64_t entries() const {
+         int64_t n = 0;
+         for (const auto & o : m) {
+diff --git a/fn/runtime/runtime.cpp b/fn/runtime/runtime.cpp
+index 389cd6c..70fff83 100644
+--- a/fn/runtime/runtime.cpp
++++ b/fn/runtime/runtime.cpp
+@@ -100,7 +100,7 @@ bool extend_ledger(target & t, const int32_t * tokens, int32_t n, std::string &
+ }
+ 
+ bool step(target & t, int32_t budget, int32_t d_max, const std::vector<int32_t> & eog, step_info & s,
+-          std::string & err, const after_draft_fn * after_draft, int32_t cascade_token) {
++          std::string & err, const after_draft_fn * after_draft, int32_t cascade_token, const draft_subst_fn * subst) {
+     s = step_info();
+     const auto t0 = clk::now();
+     s.n_before = t.slot().n;
+@@ -132,7 +132,7 @@ bool step(target & t, int32_t budget, int32_t d_max, const std::vector<int32_t>
+         s.waits = 1;
+         s.to_one_s = after(t0, r.t_done_s);
+     } else {
+-        if (!step_propose(t, budget, d_max, t0, s, err, after_draft, cascade_token)) {
++        if (!step_propose(t, budget, d_max, t0, s, err, after_draft, cascade_token, subst)) {
+             return false;
+         }
+         round_result rv;
+@@ -147,7 +147,8 @@ bool step(target & t, int32_t budget, int32_t d_max, const std::vector<int32_t>
+ }
+ 
+ bool step_propose(target & t, int32_t budget, int32_t d_max, std::chrono::steady_clock::time_point t0, step_info & s,
+-                  std::string & err, const after_draft_fn * after_draft, int32_t cascade_token) {
++                  std::string & err, const after_draft_fn * after_draft, int32_t cascade_token,
++                  const draft_subst_fn * subst) {
+     round_result r;
+     const int32_t d = std::min(d_max, budget - 1);
+     if (!t.draft_step(d, r, err)) {
+@@ -162,13 +163,20 @@ bool step_propose(target & t, int32_t budget, int32_t d_max, std::chrono::steady
+     for (int32_t j = 0; j < d; ++j) {
+         s.prop[j] = r.argmax[0][j];
+     }
+-    // J10-T5b (cascade): the lookup's row joins only after the MTP prefix, and only while a row is free
++    // J10-T5b (cascade, append): the lookup's row joins only after the MTP prefix, and only while a row is free
+     // (s.d up to min(max_spec_d, budget - 1)). cascade_token -1 (off): this block never runs.
+     if (cascade_token >= 0 && d < std::min(max_spec_d, budget - 1)) {
+         s.prop[d] = cascade_token;
+         ++s.d;
+         s.cascade = true;
+     }
++    // J10-C (substitute): the engine's hook decides after the draft filled the chain, because the candidate's key
++    // needs the chain's own prefix (s.prop[0 .. s.d - 2]): on a gated hit it writes s.prop[s.d - 1] and s.d stays
++    // (the verify rows are the d + 1 already paid). Only one mode fires a step: the engine passes cascade_token
++    // (append) or subst (substitute), never both.
++    if (subst != nullptr) {
++        (*subst)(t, s);
++    }
+     return true;
+ }
+ 
+@@ -342,10 +350,14 @@ bool engine::init(std::unique_ptr<model::model> m, const engine_config & c, std:
+     for (slot_rt & x : s_) {
+         x.casc.order = c_.cascade_ngram;
+         x.casc.cap   = c_.cascade_cap;
++        x.casc.subst_min_order = c_.cascade_min_order; // J10-C
++        x.casc.subst_lead      = c_.cascade_lead;
+         x.casc.reset();
+         x.casc_cursor  = 0;
+         x.casc_widened = 0;
+         x.casc_hit     = 0;
++        x.casc_sub     = 0; // J10-C
++        x.casc_sub_hit = 0;
+     }
+     for (int32_t i = 0; i < n; ++i) {
+         o.slot = i;
+@@ -458,13 +470,14 @@ std::string engine::settings() const {
+         eog += (i ? "," : "") + std::to_string(c_.eog[i]);
+     }
+     const target * t = s_.empty() ? nullptr : s_[0].t.get();
+-    char buf[1536];
++    char buf[1792];
+     snprintf(buf, sizeof(buf),
+              "FNFL settings: slots %d; cells %d; draft on, attention %s (SP2's switch), d %d, subset %s; "
+              "end-of-generation IDs [%s]; launch sampler T %.2f top-k %d top-p %.2f min-p %.2f (per request: "
+              "fnfl_set_sampling); decision variants captured: 2 (the second: %d graphs, %.3f s, %.1f / %.1f MiB on "
+              "cards 0 / 1); test-fail-step %d (SV1 test switch, 0 off); step log %s (SV1 test switch); executor %s "
+-             "(ME3; graphs %.1f / %.1f MiB on cards 0 / 1); cascade lookup %s (J10-T5b: order %d, cap %d a order)",
++             "(ME3; graphs %.1f / %.1f MiB on cards 0 / 1); cascade lookup %s (J10-T5b: order %d, cap %d a order; "
++             "mode %s, substitute gate order >= %d, lead >= %d)",
+              n_slots(), c_.n_ctx_slot, c_.draft.attention.c_str(), c_.spec_d, c_.draft.subset.c_str(), eog.c_str(),
+              s_.empty() ? 0.0 : double(s_[0].req.sampling.temp), s_.empty() ? 0 : s_[0].req.sampling.top_k,
+              s_.empty() ? 0.0 : double(s_[0].req.sampling.top_p), s_.empty() ? 0.0 : double(s_[0].req.sampling.min_p),
+@@ -472,7 +485,9 @@ std::string engine::settings() const {
+              t ? double(t->variant_bytes(0)) / 1048576.0 : 0.0, t ? double(t->variant_bytes(1)) / 1048576.0 : 0.0,
+              c_.test_fail_step, c_.log_steps ? "on" : "off", t && t->graph_executor() ? "graph" : "eager",
+              t ? double(t->graph_bytes(0)) / 1048576.0 : 0.0, t ? double(t->graph_bytes(1)) / 1048576.0 : 0.0,
+-             c_.cascade_ngram > 0 ? "on" : "off", c_.cascade_ngram, c_.cascade_cap);
++             c_.cascade_ngram > 0 ? "on" : "off", c_.cascade_ngram, c_.cascade_cap,
++             c_.cascade_mode == 2 ? "substitute" : c_.cascade_mode == 1 ? "append" : "off", c_.cascade_min_order,
++             c_.cascade_lead);
+     std::string out = buf;
+     if (n_slots() > 1) {
+         // MU1: each slot's graphs (captured against its own frame)
+@@ -549,6 +564,44 @@ void engine::cascade_sync(slot_rt & x) {
+     x.casc_cursor = upto; // a window short of the ledger's end resumes at the observed part next step
+ }
+ 
++// J10-C (substitute): the substitution decision for one proposed step (draft_subst_fn, installed by engine::step
++// and by step_joint_body when --fnfl-cascade-mode substitute). The candidate stands at the chain's last slot, so
++// its key is the committed ledger tail plus the MTP prefix the slot follows: s.prop[0 .. s.d - 2]. The table only
++// observes committed transitions (cascade_sync), which is exactly right: a key with speculative tokens in it has
++// entries only where that speculative continuation was itself verified and committed before - the lookup rides on
++// the MTP chain's proven continuations, never on unverified hopes. Gate: lookup_subst (key order >=
++// cascade_min_order and argmax lead >= cascade_lead). On a hit s.prop[s.d - 1] becomes the candidate and s.d
++// stays: the verify rows are the d + 1 already paid, and the out-of-subset free-accept (fn/kernels/samp/samp_ref
++// ref_q::at returning 0) applies to the candidate like to any verify token. Chains shorter than 2 drafts stand.
++void engine::cascade_subst(slot_rt & x, target & t, step_info & s) {
++    if (s.d < 2 || x.casc.order <= 0) {
++        return;
++    }
++    cascade_sync(x);
++    const ledger & l = t.slot();
++    if (l.pending < 0 || l.tok.empty()) {
++        return; // no pending token: the step is a front stage, the chain starts elsewhere
++    }
++    // the key's source sequence: the ledger's last cascade_ngram tokens (chronological) plus the chain prefix
++    std::vector<int32_t> tail;
++    tail.reserve(size_t(c_.cascade_ngram) + size_t(s.d));
++    const int32_t nled = std::min(c_.cascade_ngram, int32_t(l.tok.size()));
++    for (int32_t j = 0; j < nled; ++j) {
++        tail.push_back(l.tok[size_t(l.tok.size() - size_t(nled) + size_t(j))]);
++    }
++    for (int32_t j = 0; j + 1 < s.d; ++j) {
++        tail.push_back(s.prop[j]);
++    }
++    int32_t order = 0, lead = 0;
++    const int32_t tok = x.casc.lookup_subst(tail.data(), int32_t(tail.size()), &order, &lead);
++    if (tok >= 0) {
++        s.prop[s.d - 1] = tok;
++        s.cascade       = true;
++        s.cascade_order = order;
++        s.cascade_lead  = lead;
++    }
++}
++
+ int32_t engine::budget(const slot_rt & x) const {
+     const ledger & l = x.t->slot();
+     const int64_t n_ctx = x.req.n_ctx > 0 ? std::min(x.req.n_ctx, c_.n_ctx_slot) : c_.n_ctx_slot;
+@@ -578,22 +631,29 @@ void engine::finish(slot_rt & x, const char * ended) {
+         }
+     }
+     x.unchecked = false;
+-    // J10-T5b: the cascade's per-request line (its own line, so every existing FNFL request parser is untouched).
+-    // It exists only with the switch on and only once the table widened a step.
+-    if (c_.cascade_ngram > 0 && x.casc_widened > 0) {
++    // J10-T5b / J10-C: the cascade's per-request line (its own line, so every existing FNFL parser is untouched).
++    // It exists only with the switch on and only once the cascade joined a step (append: widened, substitute:
++    // fired). band: the request's census band (tools/census/census.py BANDS thresholds on its generated tokens).
++    if (c_.cascade_ngram > 0 && c_.cascade_mode != 0 && (x.casc_widened > 0 || x.casc_sub > 0)) {
+         int32_t spec_steps = 0;
+         for (const step_info & st : x.steps) {
+             spec_steps += st.kind == 2 ? 1 : 0;
+         }
++        const char * band = x.n_gen < 300 ? "short" : x.n_gen < 800 ? "mid" : x.n_gen < 1500 ? "deep" : "xdeep";
+         fprintf(stderr,
+-                "FNFL cascade: order %d; spec_d %d; widened steps %d of %d speculative; cascade tokens accepted "
+-                "%d; table entries %lld of %d a order; table bytes ~%zu KiB\n",
+-                c_.cascade_ngram, c_.spec_d, x.casc_widened, std::max(spec_steps, 1), x.casc_hit,
++                "FNFL cascade: mode %s; band %s; order %d; spec_d %d; %s steps %d of %d speculative; cascade tokens "
++                "accepted %d; table entries %lld of %d a order; table bytes ~%zu KiB\n",
++                c_.cascade_mode == 2 ? "substitute" : "append", band, c_.cascade_ngram, c_.spec_d,
++                c_.cascade_mode == 2 ? "substituted" : "widened",
++                c_.cascade_mode == 2 ? x.casc_sub : x.casc_widened, std::max(spec_steps, 1),
++                c_.cascade_mode == 2 ? x.casc_sub_hit : x.casc_hit,
+                 static_cast<long long>(x.casc.entries()), c_.cascade_cap, x.casc.bytes() / 1024);
+         fflush(stderr);
+     }
+     x.casc_widened = 0;
+     x.casc_hit     = 0;
++    x.casc_sub     = 0;
++    x.casc_sub_hit = 0;
+     request_summary s;
+     s.ended = ended;
+     std::vector<double> wall, ph[4];
+@@ -1039,20 +1099,24 @@ run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end
+         return rs;
+     }
+     step_info s;
+-    // J10-T5b (cascade): the lookup candidate for this step, off unless --fnfl-cascade-ngram names an order.
+-    // The candidate is worth a lookup only while the chain can still widen (budget beyond the MTP depth) and the
+-    // slot has a pending token; the table is host-only and its observing is windowed (cascade_sync).
++    // J10-T5b (cascade): off unless --fnfl-cascade-ngram names an order and --fnfl-cascade-mode is not off.
++    // append (mode 1, the T5b/w203 line): the candidate is worth a lookup only while the chain can still widen
++    // (budget beyond the MTP depth) and the slot has a pending token; it joins after the MTP chain as a new row.
++    // substitute (mode 2, J10-C): no candidate is looked up here (its key needs the draft's own prefix): the step
++    // carries the slot's substitution hook, run once the draft filled the chain (cascade_subst).
++    slot_rt & x = s_[size_t(slot)];
+     int32_t cascade_token = -1;
+-    if (c_.cascade_ngram > 0) {
+-        slot_rt & x = s_[size_t(slot)];
++    if (c_.cascade_ngram > 0 && c_.cascade_mode != 0) {
+         if (x.casc.order != c_.cascade_ngram) {
+             x.casc.order = c_.cascade_ngram;
+             x.casc.cap   = c_.cascade_cap;
++            x.casc.subst_min_order = c_.cascade_min_order;
++            x.casc.subst_lead      = c_.cascade_lead;
+             x.casc.reset();
+             x.casc_cursor = 0;
+         }
+         cascade_sync(x);
+-        if (std::min(max_spec_d, b - 1) > std::min(c_.spec_d, b - 1)) {
++        if (c_.cascade_mode == 1 && std::min(max_spec_d, b - 1) > std::min(c_.spec_d, b - 1)) {
+             const ledger & l = x.t->slot();
+             if (l.pending >= 0 && !l.tok.empty()) {
+                 const int32_t k = std::min(c_.cascade_ngram, int32_t(l.tok.size()));
+@@ -1060,7 +1124,12 @@ run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end
+             }
+         }
+     }
+-    const bool ran = runtime::step(*s_[size_t(slot)].t, b, c_.spec_d, eog(slot), s, err_, nullptr, cascade_token);
++    draft_subst_fn subst;
++    if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
++        subst = [this, &x](target & t, step_info & st) { cascade_subst(x, t, st); };
++    }
++    const bool ran = runtime::step(*s_[size_t(slot)].t, b, c_.spec_d, eog(slot), s, err_, nullptr, cascade_token,
++                                   subst ? &subst : nullptr);
+     const run_status st   = step_leave(slot, ran, s, out, n_out, end);
+     const bool       left = st != run_status::ok || end;
+     pace_steps(&slot, 1, t0, &left);
+@@ -1120,11 +1189,20 @@ run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32
+     x.unchecked = true;
+     x.n_gen += s.n_out;
+     x.steps.push_back(s);
+-    // J10-T5b: the cascade's per-request account (its row is the last draft; accepted only if every draft was)
++    // J10-T5b / J10-C: the cascade's per-request account (its token is the chain's last draft; a hit counts only
++    // when the whole chain was accepted). append keeps the w203 definition (widened steps) for control parity;
++    // substitute counts fired steps and fired-and-committed ones (committed: the candidate survived an EOS cut).
+     if (s.cascade) {
+-        ++x.casc_widened;
+-        if (s.a >= s.d) {
+-            ++x.casc_hit;
++        if (c_.cascade_mode == 2) {
++            ++x.casc_sub;
++            if (s.a >= s.d && (!s.cut || s.n_out > s.d)) {
++                ++x.casc_sub_hit;
++            }
++        } else {
++            ++x.casc_widened;
++            if (s.a >= s.d) {
++                ++x.casc_hit;
++            }
+         }
+     }
+     if (c_.record_hash && !x.t->stage_front()) {
+@@ -1242,12 +1320,24 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out *
+                 for (int32_t j = 0; j < dd; ++j) {
+                     s[k].prop[j] = rr[i].argmax[0][j];
+                 }
++                // J10-C (substitute): the joint lane gets the substitution hook too - prod (-np 2) routes its
++                // generating slots through the joint/pipe paths, where the append line (mode 1) never fired
++                // (the w203 UNVERIFIED-concurrency suspicion). Only substitute mode extends here; append stays
++                // the untouched T5b/w203 control.
++                if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
++                    cascade_subst(s_[size_t(slots[k])], *dt[i], s[k]);
++                }
+                 go.push_back(k);
+             }
+         }
+         for (int32_t i = 0; i < nm && !drafted; ++i) {
+             const int32_t k = mem[size_t(i)];
+-            if (!step_propose(*dt[i], b[k], c_.spec_d, t0, s[k], err_)) {
++            // J10-C (substitute): the per-member fallback draft carries the same substitution hook as the joint one
++            draft_subst_fn subst;
++            if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
++                subst = [this, k](target & t, step_info & st) { cascade_subst(s_[size_t(slots[k])], t, st); };
++            }
++            if (!step_propose(*dt[i], b[k], c_.spec_d, t0, s[k], err_, nullptr, -1, subst ? &subst : nullptr)) {
+                 leave(k, false, s[k]);
+                 continue;
+             }
+@@ -1340,7 +1430,13 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out *
+     }
+     for (int32_t k : alone) {
+         step_info s;
+-        const bool ran = runtime::step(*s_[size_t(slots[k])].t, b[k], c_.spec_d, eog(slots[k]), s, err_);
++        // J10-C (substitute): the joint-off fallback gets the hook too (same reason as the joint lane)
++        draft_subst_fn subst;
++        if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
++            subst = [this, k](target & t, step_info & st) { cascade_subst(s_[size_t(slots[k])], t, st); };
++        }
++        const bool ran = runtime::step(*s_[size_t(slots[k])].t, b[k], c_.spec_d, eog(slots[k]), s, err_, nullptr, -1,
++                                       subst ? &subst : nullptr);
+         leave(k, ran, s);
+     }
+ }
+diff --git a/fn/runtime/runtime.h b/fn/runtime/runtime.h
+index 2bd8c7b..f72f40e 100644
+--- a/fn/runtime/runtime.h
++++ b/fn/runtime/runtime.h
+@@ -73,6 +73,8 @@ struct step_info {
+     bool joint = false; // FMU2: the verify round was a joint round's lane (step_joint)
+     // J10-T5b: prop[d - 1] was the cascade lookup's row, not an MTP draft (off: always false)
+     bool cascade = false;
++    // J10-C (substitute): the fired candidate's key order and lead (0 when the step has no cascade token)
++    int32_t cascade_order = 0, cascade_lead = 0;
+     // TTTS1 (engine_config::record_hash): the step's decision hash (the sampler record's, fn/kernels/samp/samp.h)
+     uint64_t hash  = 0;
+ };
+@@ -80,6 +82,12 @@ struct step_info {
+ // between a speculative step's draft step and its verify round (fnfl-drive spec's recorded rounds); r: the draft step's
+ using after_draft_fn = std::function<bool(const round_result & r)>;
+ 
++// J10-C (cascade substitute): run right after a speculative step's draft filled its proposals (step_propose, after
++// after_draft): the engine's hook consults the slot's cascade table with a key built from the ledger tail plus the
++// prefix s.prop[0 .. s.d - 2] and on a gated hit writes the candidate into s.prop[s.d - 1] with s.d unchanged
++// (engine::cascade_subst, fn/runtime/cascade_ngram.h)
++using draft_subst_fn = std::function<void(target & t, step_info & s)>;
++
+ // a prompt from empty state: reset, then forced rounds over it at B <= 4 (the last the remainder), each followed by
+ // the draft's catch-up of its rows
+ bool prefill(target & t, const std::vector<int32_t> & prompt, std::string & err);
+@@ -88,15 +96,18 @@ bool extend(target & t, const int32_t * tokens, int32_t n, std::string & err);
+ // extend's first part (PF1's pure extension): the draft caught up to N, the processed tokens kept and tokens appended
+ bool extend_ledger(target & t, const int32_t * tokens, int32_t n, std::string & err);
+ // one step of at most budget (>= 1) tokens (above); d: the drafts a speculative step proposes (SP2: 1..4);
+-// eog: the end-of-generation IDs; cascade_token (J10-T5b, -1 off): a lookup row appended after the MTP chain
+-bool step(target & t, int32_t budget, int32_t d, const std::vector<int32_t> & eog, step_info & s, std::string & err,
+-          const after_draft_fn * after_draft = nullptr, int32_t cascade_token = -1);
++// eog: the end-of-generation IDs; cascade_token (J10-T5b, -1 off): a lookup row appended after the MTP chain while
++// a row is free; subst (J10-C, null off): a hook allowed to replace the chain's last draft slot after the draft
++bool step(target & t, int32_t budget, int32_t d_max, const std::vector<int32_t> & eog, step_info & s, std::string & err,
++          const after_draft_fn * after_draft = nullptr, int32_t cascade_token = -1,
++          const draft_subst_fn * subst = nullptr);
+ // a speculative step's halves around its verify round (FMU2: the joint round's members take theirs in between):
+ // step_propose, the draft step's min(d, budget - 1) proposals into s (from s.n_before, set by the caller, and the
+ // step's start t0); step_close, from the verify round's result rv the step's tokens, the end-of-generation cut and the
+ // draft's catch-up
+-bool step_propose(target & t, int32_t budget, int32_t d, std::chrono::steady_clock::time_point t0, step_info & s,
+-                  std::string & err, const after_draft_fn * after_draft = nullptr, int32_t cascade_token = -1);
++bool step_propose(target & t, int32_t budget, int32_t d_max, std::chrono::steady_clock::time_point t0, step_info & s,
++                  std::string & err, const after_draft_fn * after_draft = nullptr, int32_t cascade_token = -1,
++                  const draft_subst_fn * subst = nullptr);
+ bool step_close(target & t, const std::vector<int32_t> & eog, const round_result & rv,
+                 std::chrono::steady_clock::time_point t0, step_info & s, std::string & err);
+ // step_close's halves (FMS2 build item 2: a joint catch-up's members take theirs in between): step_cut, the step's
+@@ -127,6 +138,12 @@ struct engine_config {
+     // (fn/runtime/cascade_ngram.h). 0 off (the default): today's behaviour exactly, no table is built
+     int32_t cascade_ngram = 0;
+     int32_t cascade_cap   = 150000;
++    // J10-C (--fnfl-cascade-mode, --fnfl-cascade-lead, --fnfl-cascade-min-order): 1 append (default: the T5b/w203
++    // line, a candidate row while one is free), 2 substitute (the gated candidate replaces the chain's last draft
++    // slot: s.d unchanged, the verify rows stay the d + 1 already paid), 0 off even with an order named
++    int32_t cascade_mode      = 1;
++    int32_t cascade_lead      = 2;
++    int32_t cascade_min_order = 2;
+     // ME3 (--ex-executor, --fnfl-expert-executor): false, the graph executor (the default, cached or not, one device
+     // or two); true, the eager paired enqueue (the explicit diagnostic and ME3's base arm). experts, when set, makes
+     // the routed experts' service (fn/runtime/expert_cache.h) after every other allocation of the engine, which then
+@@ -510,6 +527,7 @@ class engine {
+         cascade_lookup casc;
+         int64_t casc_cursor = 0; // ledger tokens whose transitions are already in casc
+         int32_t casc_widened = 0, casc_hit = 0;
++        int32_t casc_sub = 0, casc_sub_hit = 0; // J10-C substitute mode: fired steps, fired-and-committed ones
+         pf_run_stats pf_stats;
+         std::string phase_line;
+         // ME4: the target's submissions at the request's prefill entry and at decode-ready
+@@ -535,6 +553,10 @@ class engine {
+     // J10-T5b: bring the slot's cascade table up to its ledger (off: does nothing; a shrunken ledger rebuilds from
+     // token 1; the observing is windowed so the host cost per step stays bounded)
+     void cascade_sync(slot_rt & x);
++    // J10-C (substitute): the substitution decision for one proposed step: cascade_sync, then the gated lookup on a
++    // key built from the slot's ledger tail plus the draft prefix s.prop[0 .. s.d - 2]; a gated hit rewrites
++    // s.prop[s.d - 1] (s.d unchanged) and reports the fired key's order/lead in s (null-safe: s.d < 2 stands)
++    void cascade_subst(slot_rt & x, target & t, step_info & s);
+     int32_t budget(const slot_rt & x) const;
+     void lost(slot_rt & x); // a failure: the slot's state is unknown (re-prefill from token 0, no checkpoints)
+     bool slot_ok(int32_t slot) const { return slot >= 0 && slot < n_slots(); }
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index c8d9101..21433b4 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -684,6 +684,9 @@ private:
+         lp.config.spec_d         = params_base.fnfl.spec_d;
+         lp.config.cascade_ngram  = params_base.fnfl.cascade_ngram; // J10-T5b
+         lp.config.cascade_cap    = params_base.fnfl.cascade_cap;
++        lp.config.cascade_mode   = params_base.fnfl.cascade_mode;      // J10-C
++        lp.config.cascade_lead   = params_base.fnfl.cascade_lead;
++        lp.config.cascade_min_order = params_base.fnfl.cascade_min_order;
+         lp.config.small_read_rows     = params_base.fnfl.small_read_rows;  // MUP1
+         lp.config.draft_attention = params_base.fnfl.draft_attention;
+         lp.config.check_state    = params_base.fnfl.check_state;
+-- 
+2.53.0
+

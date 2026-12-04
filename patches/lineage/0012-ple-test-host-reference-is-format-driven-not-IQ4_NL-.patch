@@ -1,0 +1,59 @@
+From 679c7874a9ea37fbd5cc89699f33fe48d7164720 Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 10:14:34 +0000
+Subject: [PATCH 12/38] ple-test host reference is format-driven, not
+ IQ4_NL-hardcoded: it decoded 18-byte IQ4_NL blocks against the engine's
+ gathered rows, so a Q8_0 table reported 4096/4096 'not bitwise' (instrument
+ artifact, not an engine fault). Now the reference reads the tensor's own
+ block_bytes/type_name (34/q8_0 or 18/iq4_nl) and refuses outright when the
+ table's row size disagrees with the compiled ple_row_bytes. Validated on the
+ staged Q8PLE slot: host 1907 windows 0 index mismatches, 4096 gathered rows 0
+ not bitwise, embed 178 rows 0, chain PASS, rerun digest bitwise.
+
+---
+ fn/kernels/ple/ple_test.cpp | 18 ++++++++++++++++--
+ 1 file changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/fn/kernels/ple/ple_test.cpp b/fn/kernels/ple/ple_test.cpp
+index b95808f..a3d609b 100644
+--- a/fn/kernels/ple/ple_test.cpp
++++ b/fn/kernels/ple/ple_test.cpp
+@@ -239,6 +239,19 @@ bool host_checks(const rt::ple_params & p, const files & f, const uint8_t * tabl
+     if (t == nullptr) {
+         return false;
+     }
++    // The reference follows the TABLE's own geometry, not a fixed format: the PLE table is IQ4_NL
++    // (18-byte blocks, 90 bytes a row) in the shipped assets and Q8_0 (34-byte blocks, 170 a row) in
++    // the U1 slot. A table whose row size disagrees with the engine's compiled ple_row_bytes is a
++    // hard fault - it means the build and the asset disagree about the row, which is what the
++    // runtime's load gate refuses at boot.
++    const int64_t blk_bytes = t->block_bytes > 0 ? t->block_bytes : 18;
++    const int64_t row_bytes = blk_bytes * (rt::ple_head_dim / 32);
++    const fn::quant::wfmt row_fmt = blk_bytes == 34 ? fn::quant::wfmt::q8_0 : fn::quant::wfmt::iq4_nl;
++    if (row_bytes != rt::ple_row_bytes) {
++        fprintf(stderr, "ple-test: host: the table is %s: %lld bytes a row, the engine's ple_row_bytes is %d\n",
++                t->type_name.c_str(), static_cast<long long>(row_bytes), rt::ple_row_bytes);
++        return false;
++    }
+     for (int32_t k = 0; k < 64; ++k) {
+         const int32_t tok[4] = {g.below(V), k % 3 == 0 ? p.eos : g.below(V), k % 5 == 0 ? p.image : g.below(V),
+                                 g.below(V)};
+@@ -251,12 +264,13 @@ bool host_checks(const rt::ple_params & p, const files & f, const uint8_t * tabl
+         for (int32_t j = 0; j < 64; ++j) {
+             uint8_t raw[rt::ple_row_bytes];
+             float want[rt::ple_head_dim];
+-            if (!read_at(f.dirs[d].path, t->offset + uint64_t(idx[j]) * rt::ple_row_bytes, raw, sizeof(raw))) {
++            if (!read_at(f.dirs[d].path, t->offset + uint64_t(idx[j]) * uint64_t(row_bytes), raw,
++                         size_t(row_bytes))) {
+                 r.row_bad++;
+                 continue;
+             }
+             for (int32_t b = 0; b < rt::ple_head_dim / 32; ++b) {
+-                fn::quant::decode_block(fn::quant::wfmt::iq4_nl, raw + int64_t{18} * b, want + int64_t{32} * b);
++                fn::quant::decode_block(row_fmt, raw + blk_bytes * b, want + int64_t{32} * b);
+             }
+             r.rows++;
+             r.row_bad += std::memcmp(want, e.data() + int64_t(j / 16) * D + int64_t(j % 16) * rt::ple_head_dim,
+-- 
+2.53.0
+

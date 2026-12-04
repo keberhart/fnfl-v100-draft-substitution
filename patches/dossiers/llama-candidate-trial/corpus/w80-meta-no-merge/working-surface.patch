@@ -1,0 +1,108 @@
+diff --git a/ggml/src/ggml-backend-meta.cpp b/ggml/src/ggml-backend-meta.cpp
+index 0a227f9ed..6b196e97e 100644
+--- a/ggml/src/ggml-backend-meta.cpp
++++ b/ggml/src/ggml-backend-meta.cpp
+@@ -961,6 +961,16 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
+             case GGML_OP_MUL_MAT:
+             case GGML_OP_MUL_MAT_ID: {
+                 split_state = handle_mul_mat(src_ss);
++                static int mm_budget = 200;
++                if (tensor->name != nullptr && tensor->ne[1] >= 512 && mm_budget > 0 &&
++                        (strstr(tensor->name, "attn_output") != nullptr || strstr(tensor->name, "linear_attn_out") != nullptr ||
++                         strstr(tensor->name, "shared_expert_gate") != nullptr)) {
++                    --mm_budget;
++                    fprintf(stderr, "MM-PROBE %s op:%ld/%ld/%ld src0ss:%d cur_ss:%d out_ss:%d\n",
++                        tensor->name, (long) tensor->ne[0], (long) tensor->ne[1], (long) tensor->ne[2],
++                        (int) src_ss[0].axis, (int) src_ss[1].axis, (int) split_state.axis);
++                    fflush(stderr);
++                }
+             } break;
+             case GGML_OP_OUT_PROD: {
+                 split_state = handle_generic(src_ss, /*scalar_only =*/ true);
+@@ -1992,7 +2002,8 @@ struct ggml_backend_meta_context {
+                 comm_ctx = comm_init(simple_backends.data(), simple_backends.size());
+             }
+         }
+-        if (n_devs > 1) {
++        static const bool no_merge = getenv("GGML_META_NO_MERGE") != nullptr;
++        if (n_devs > 1 && !no_merge) {
+             ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(ggml_backend_get_device(simple_backends[0]));
+             ggml_backend_p2p_ar_init_t p2p_ar_init = (ggml_backend_p2p_ar_init_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_p2p_ar_init");
+             if (p2p_ar_init != nullptr) {
+@@ -2224,6 +2235,18 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend,
+ 
+         {
+             // For MoE models it may make sense to delay the AllReduce in order to reduce I/O:
++            static int ar_dbg_budget = 40;
++#define ARDBG_REJECT(site) do { \
++    ggml_tensor * nd = cgraph->nodes[i]; \
++    if (nd->op == GGML_OP_MUL_MAT_ID && ar_dbg_budget > 0) { \
++        --ar_dbg_budget; \
++        const char * nx = "n/a"; const char * nx2 = "n/a"; \
++        if (id + 1 < cgraph->n_nodes) { nx = ggml_op_desc(cgraph->nodes[id + 1]); } \
++        if (id + 2 < cgraph->n_nodes) { nx2 = ggml_op_desc(cgraph->nodes[id + 2]); } \
++        ggml_log_internal(GGML_LOG_LEVEL_WARN, "AR-DELAY reject site=%s id=%d use=%d ne1=%ld next=%s next2=%s\n", site, id, \
++            (int) ggml_node_get_use_count(cgraph, id), (long) node->ne[1], nx, nx2); \
++    } \
++} while (0)
+             auto get_i_delayed_branch = [&](const int i) -> int {
+                 int id = i; // i_delayed
+                 int idr = i; // i_delayed return, last safe return value
+@@ -2261,7 +2284,7 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend,
+ 
+                 skip_unrelated();
+                 if (id + 1 >= cgraph->n_nodes) {
+-                    return idr;
++                    ARDBG_REJECT("L"); return idr;
+                 }
+                 {
+                     ggml_tensor * next = cgraph->nodes[id+1];
+@@ -2278,7 +2301,7 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend,
+                 while (true) {
+                     skip_unrelated();
+                     if (id + 1 >= cgraph->n_nodes) {
+-                        return idr;
++                        ARDBG_REJECT("L"); return idr;
+                     }
+                     ggml_tensor * next = cgraph->nodes[id+1];
+                     if (next->op == GGML_OP_MUL && next->src[0] == node &&
+@@ -2293,14 +2316,14 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend,
+                 }
+ 
+                 if (n_used != node->ne[1] || id + 2*n_used-1 >= cgraph->n_nodes) {
+-                    return idr;
++                    ARDBG_REJECT("L"); return idr;
+                 }
+                 for (int32_t k = 0; k < n_used; k++) {
+                     ggml_tensor * next = cgraph->nodes[id+1];
+                     if (next->op != GGML_OP_VIEW || next->view_src != node || next->view_offs != k*node->nb[1] ||
+                             next->ne[0] != node->ne[0] || next->ne[1] != node->ne[2] || next->nb[1] != node->nb[2] ||
+                             ggml_node_get_use_count(cgraph, id+1) != 1) {
+-                        return idr;
++                        ARDBG_REJECT("L"); return idr;
+                     }
+                     id++;
+                 }
+@@ -2308,7 +2331,7 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend,
+                     ggml_tensor * next = cgraph->nodes[id+1];
+                     if (next->op != GGML_OP_ADD || next->src[0] != cgraph->nodes[id - (n_used-1)] ||
+                             next->src[1] != cgraph->nodes[id - (n_used-2)] || ggml_node_get_use_count(cgraph, id+1) != 1) {
+-                        return idr;
++                        ARDBG_REJECT("L"); return idr;
+                     }
+                     id++;
+                 }
+@@ -2316,11 +2339,12 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend,
+                     ggml_tensor * next = cgraph->nodes[id+1];
+                     if (next->op != GGML_OP_ADD || next->src[0] != cgraph->nodes[id] ||
+                             next->src[1] != cgraph->nodes[id - (n_used-2)] || ggml_node_get_use_count(cgraph, id+1) != 1) {
+-                        return idr;
++                        ARDBG_REJECT("L"); return idr;
+                     }
+                     id++;
+                 }
+                 idr = id;
++                if (cgraph->nodes[i]->op == GGML_OP_MUL_MAT_ID && ar_dbg_budget > 38) { ggml_log_internal(GGML_LOG_LEVEL_WARN, "AR-DELAY fired for MUL_MAT_ID\n"); }
+                 return idr;
+             };
+ 

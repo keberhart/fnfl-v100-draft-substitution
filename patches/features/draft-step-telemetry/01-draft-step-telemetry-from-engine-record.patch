@@ -1,0 +1,259 @@
+From f230af075cae03db8331a9c95a19eb9efbc645a3 Mon Sep 17 00:00:00 2001
+From: fnfl-lab <fnfl-lab@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 07:18:37 +0000
+Subject: [PATCH] J11-M draft 1 (B): fill the server's draft telemetry from the
+ engine's step record
+
+The counters existed but had no fill site (server-common.h:265-267 counters, server-context.cpp
+metrics_on_prediction aggregation, server-task.cpp /metrics per_pos lines - all zeros live). Now:
+step_leave reports the step record's d/a out (joint_step_out.d/a, engine::step's optional d_out/a_out);
+fnfl_step_result carries them through all three glue paths; apply_step accumulates
+slot.stats.n_draft_tokens/n_draft_accepted/n_draft_verif_steps (accepted + first rejected, mainline
+semantics) and slot.n_accepted_per_pos; metrics_on_prediction merges the per-position histogram.
+Standalone at 8d20584 on branch fnfl-spec/metrics-fill; this commit is the same edits stacked on the
+cascade-subst work. g++ -fsyntax-only clean on runtime.cpp/fnfl_glue.cpp/server-context.cpp.
+---
+ fn/fnfl.h                       |  5 ++++-
+ fn/glue/fnfl_glue.cpp           |  8 +++++++-
+ fn/runtime/runtime.cpp          | 29 +++++++++++++++++++++++------
+ fn/runtime/runtime.h            |  9 +++++++--
+ tools/server/server-context.cpp | 30 ++++++++++++++++++++++++++++++
+ 5 files changed, 71 insertions(+), 10 deletions(-)
+
+diff --git a/fn/fnfl.h b/fn/fnfl.h
+index 09d51a9..52e9887 100644
+--- a/fn/fnfl.h
++++ b/fn/fnfl.h
+@@ -184,11 +184,14 @@ struct fnfl_model_meta {
+ };
+ 
+ // one step's result: the 1-5 accepted tokens (SP2), and whether the slot's generation ended (an end-of-generation
+-// token)
++// token). J11-M (draft telemetry): d/a: the step's draft proposals and how many were accepted (a speculative step;
++// 0: a one-token step, or a path that carries no draft record yet - the split's pipe)
+ struct fnfl_step_result {
+     int32_t tokens[5] = {};
+     int32_t n_tokens = 0;
+     bool end = false;
++    int32_t d = 0;
++    int32_t a = 0;
+ };
+ 
+ const char * fnfl_status_str(fnfl_status status);
+diff --git a/fn/glue/fnfl_glue.cpp b/fn/glue/fnfl_glue.cpp
+index 136b5e9..9ad79df 100644
+--- a/fn/glue/fnfl_glue.cpp
++++ b/fn/glue/fnfl_glue.cpp
+@@ -786,9 +786,11 @@ fnfl_status fnfl_step(fnfl_engine * engine, int32_t slot, fnfl_step_result & res
+         }
+         result.n_tokens = out.n_out;
+         result.end      = out.end;
++        result.d        = out.d; // J11-M (0 on the split: group_end's wire record carries no draft stats yet)
++        result.a        = out.a;
+         return to_status(out.st);
+     }
+-    return to_status(engine->rt.step(slot, result.tokens, result.n_tokens, result.end));
++    return to_status(engine->rt.step(slot, result.tokens, result.n_tokens, result.end, &result.d, &result.a));
+ }
+ 
+ fnfl_status fnfl_step_joint(fnfl_engine * engine, const int32_t * slots, int32_t n, fnfl_step_result * results,
+@@ -816,6 +818,8 @@ fnfl_status fnfl_step_joint(fnfl_engine * engine, const int32_t * slots, int32_t
+         }
+         results[k].n_tokens = out[k].n_out;
+         results[k].end      = out[k].end;
++        results[k].d        = out[k].d; // J11-M
++        results[k].a        = out[k].a;
+         status[k]           = to_status(out[k].st);
+         errors[k]           = out[k].why;
+     }
+@@ -862,6 +866,8 @@ fnfl_status fnfl_step_pipe(fnfl_engine *      engine,
+         }
+         results[k].n_tokens = out[k].n_out;
+         results[k].end = out[k].end;
++        results[k].d = out[k].d; // J11-M (0 on the split until the back's wire record carries the draft stats)
++        results[k].a = out[k].a;
+         status[k] = to_status(out[k].st);
+         errors[k] = out[k].why;
+     }
+diff --git a/fn/runtime/runtime.cpp b/fn/runtime/runtime.cpp
+index 70fff83..e51ffa1 100644
+--- a/fn/runtime/runtime.cpp
++++ b/fn/runtime/runtime.cpp
+@@ -1087,7 +1087,7 @@ run_status engine::step_enter(int32_t slot, const int32_t * out, int32_t & b) {
+     return run_status::ok;
+ }
+ 
+-run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end) {
++run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end, int32_t * d_out, int32_t * a_out) {
+     n_out = 0;
+     end = false;
+     const double     t0 = pace::clock_ms();
+@@ -1130,7 +1130,7 @@ run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end
+     }
+     const bool ran = runtime::step(*s_[size_t(slot)].t, b, c_.spec_d, eog(slot), s, err_, nullptr, cascade_token,
+                                    subst ? &subst : nullptr);
+-    const run_status st   = step_leave(slot, ran, s, out, n_out, end);
++    const run_status st   = step_leave(slot, ran, s, out, n_out, end, d_out, a_out);
+     const bool       left = st != run_status::ok || end;
+     pace_steps(&slot, 1, t0, &left);
+     return st;
+@@ -1174,8 +1174,16 @@ void engine::step_joint(const int32_t * slots, int32_t n, joint_step_out * res)
+     }
+ }
+ 
+-run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32_t * out, int32_t & n_out, bool & end) {
++run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32_t * out, int32_t & n_out, bool & end,
++                              int32_t * d_out, int32_t * a_out) {
+     slot_rt & x = s_[size_t(slot)];
++    // J11-M (draft telemetry): a step reports no drafts unless its record says otherwise
++    if (d_out != nullptr) {
++        *d_out = 0;
++    }
++    if (a_out != nullptr) {
++        *a_out = 0;
++    }
+     if (!ran) {
+         const std::string what = "step: " + err_;
+         lost(x);
+@@ -1189,6 +1197,15 @@ run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32
+     x.unchecked = true;
+     x.n_gen += s.n_out;
+     x.steps.push_back(s);
++    // J11-M: the step's draft stats ride out (kind 2: the speculative step's d proposals, a accepted)
++    if (s.kind == 2) {
++        if (d_out != nullptr) {
++            *d_out = s.d;
++        }
++        if (a_out != nullptr) {
++            *a_out = s.a;
++        }
++    }
+     // J10-T5b / J10-C: the cascade's per-request account (its token is the chain's last draft; a hit counts only
+     // when the whole chain was accepted). append keeps the w203 definition (widened steps) for control parity;
+     // substitute counts fired steps and fired-and-committed ones (committed: the candidate survived an EOS cut).
+@@ -1282,7 +1299,7 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out *
+         mem.clear();
+     }
+     const auto leave = [&](int32_t k, bool ran, const step_info & s) {
+-        res[k].st = step_leave(slots[k], ran, s, res[k].out, res[k].n_out, res[k].end);
++        res[k].st = step_leave(slots[k], ran, s, res[k].out, res[k].n_out, res[k].end, &res[k].d, &res[k].a);
+         res[k].why = res[k].st == run_status::ok ? std::string() : err_;
+     };
+     if (!mem.empty()) {
+@@ -1335,7 +1352,7 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out *
+             // J10-C (substitute): the per-member fallback draft carries the same substitution hook as the joint one
+             draft_subst_fn subst;
+             if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
+-                subst = [this, k](target & t, step_info & st) { cascade_subst(s_[size_t(slots[k])], t, st); };
++                subst = [this, k, slots](target & t, step_info & st) { cascade_subst(s_[size_t(slots[k])], t, st); };
+             }
+             if (!step_propose(*dt[i], b[k], c_.spec_d, t0, s[k], err_, nullptr, -1, subst ? &subst : nullptr)) {
+                 leave(k, false, s[k]);
+@@ -1433,7 +1450,7 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out *
+         // J10-C (substitute): the joint-off fallback gets the hook too (same reason as the joint lane)
+         draft_subst_fn subst;
+         if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
+-            subst = [this, k](target & t, step_info & st) { cascade_subst(s_[size_t(slots[k])], t, st); };
++            subst = [this, k, slots](target & t, step_info & st) { cascade_subst(s_[size_t(slots[k])], t, st); };
+         }
+         const bool ran = runtime::step(*s_[size_t(slots[k])].t, b[k], c_.spec_d, eog(slots[k]), s, err_, nullptr, -1,
+                                        subst ? &subst : nullptr);
+diff --git a/fn/runtime/runtime.h b/fn/runtime/runtime.h
+index f72f40e..4f6b6ed 100644
+--- a/fn/runtime/runtime.h
++++ b/fn/runtime/runtime.h
+@@ -207,6 +207,9 @@ struct joint_step_out {
+     bool joint = false; // its verify round was a joint round's lane
+     run_status st = run_status::ok;
+     std::string why; // the failure's reason (the engine's error() for this slot)
++    // J11-M (draft telemetry): the step's draft stats (kind 2 only: drafts proposed / accepted; 0 otherwise)
++    int32_t d = 0;
++    int32_t a = 0;
+ };
+ 
+ // a request's options (fnfl_set_sampling)
+@@ -337,7 +340,8 @@ class engine {
+                                      const std::vector<prompt_image> * images   = nullptr);
+     // out holds max_step_tokens tokens. MU1: the slot's next cells mapped first (the KV pool; an idle slot reclaimed
+     // when the pool is full; no_context when it stays full)
+-    run_status step(int32_t slot, int32_t * out, int32_t & n_out, bool & end);
++    run_status step(int32_t slot, int32_t * out, int32_t & n_out, bool & end, int32_t * d_out = nullptr,
++                    int32_t * a_out = nullptr);
+     // FMU2: one step of each of n distinct slots (1..4), as step each: the slots whose step is a speculative one at
+     // d = 4 take their verify rounds as one joint round (fn/runtime/joint.h) when two or more do, between their own
+     // draft steps and catch-ups; every other slot's step runs alone. res[k] is slots[k]'s (step's outputs and status)
+@@ -547,7 +551,8 @@ class engine {
+     run_status failed(run_status s, const std::string & what);
+     // step's halves around its rounds: the checks and cells (b: the budget), and the record of a step that ran or not
+     run_status step_enter(int32_t slot, const int32_t * out, int32_t & b);
+-    run_status step_leave(int32_t slot, bool ran, const step_info & s, int32_t * out, int32_t & n_out, bool & end);
++    run_status step_leave(int32_t slot, bool ran, const step_info & s, int32_t * out, int32_t & n_out, bool & end,
++                          int32_t * d_out = nullptr, int32_t * a_out = nullptr);
+     // the slot's open request's closing check and summary (ended: why it ended)
+     void finish(slot_rt & x, const char * ended);
+     // J10-T5b: bring the slot's cascade table up to its ledger (off: does nothing; a shrunken ledger rebuilds from
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 21433b4..6f65d6b 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -112,6 +112,10 @@ struct server_slot {
+ 
+     server_slot_stats stats;
+ 
++    // J11-M (draft telemetry): accepted count at each proposal position for this slot's request (fed by apply_step
++    // from the engine's step record; merged into metrics.n_accepted_per_pos on reset)
++    std::vector<uint64_t> n_accepted_per_pos;
++
+     std::function<void(int /* id_slot */)>   callback_on_release;
+     std::function<void(const server_slot &)> callback_on_reset; // called before reset()
+     // PC1: server_context installs this to snapshot the slot's engine state before a release resets it
+@@ -141,6 +145,7 @@ struct server_slot {
+ 
+         // note: callback_on_reset() must have run before this, see release()
+         stats = {};
++        n_accepted_per_pos.clear(); // J11-M: flushed with stats by callback_on_reset
+ 
+         n_predict_max = -1;
+     }
+@@ -1936,6 +1941,22 @@ private:
+             return;
+         }
+ 
++        // J11-M (draft telemetry): the engine's draft record for this step (d 0: a one-token step, or the split's
++        // pipe whose wire record carries none yet). n_draft_verif_steps: draft tokens the target actually ran rows
++        // over - the accepted ones plus the first rejected (mainline llama.cpp semantics). per position: accepted
++        // count at each proposal index, mainline n_accepted_per_pos semantics
++        if (r.d > 0) {
++            slot.stats.n_draft_tokens      += (uint64_t) r.d;
++            slot.stats.n_draft_accepted    += (uint64_t) r.a;
++            slot.stats.n_draft_verif_steps += (uint64_t) (r.a < r.d ? r.a + 1 : r.d);
++            if (slot.n_accepted_per_pos.size() < (size_t) r.d) {
++                slot.n_accepted_per_pos.resize((size_t) r.d, 0);
++            }
++            for (int32_t j = 0; j < r.d; ++j) {
++                slot.n_accepted_per_pos[j] += r.a > j ? 1 : 0;
++            }
++        }
++
+         // the engine state now holds every token but the last of this step, which the next step feeds
+         if (slot.sampled != LLAMA_TOKEN_NULL) {
+             slot.prompt.tokens.push_back(slot.sampled);
+@@ -2872,6 +2893,15 @@ private:
+         metrics.n_draft_tokens      += slot.stats.n_draft_tokens;
+         metrics.n_draft_accepted    += slot.stats.n_draft_accepted;
+         metrics.n_draft_verif_steps += slot.stats.n_draft_verif_steps;
++        // J11-M: the per-position acceptance histogram (already shaped for the /metrics draft_n_accepted_per_pos lines)
++        if (!slot.n_accepted_per_pos.empty()) {
++            if (metrics.n_accepted_per_pos.size() < slot.n_accepted_per_pos.size()) {
++                metrics.n_accepted_per_pos.resize(slot.n_accepted_per_pos.size(), 0);
++            }
++            for (size_t i = 0; i < slot.n_accepted_per_pos.size(); ++i) {
++                metrics.n_accepted_per_pos[i] += slot.n_accepted_per_pos[i];
++            }
++        }
+     }
+ };
+ 
+-- 
+2.53.0
+
