@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Resolve the v0.5.0 forward-carry conflicts in ~/v100/publish/carry-fix.
+"""Resolve the v0.5.0 forward-carry conflicts in a carried worktree (pass --worktree).
 
-Each conflict block (diff3 style: <<<<<<< v0.5.0 / ||||||| v0.4.0 / ======= prod / >>>>>>>)
+Run it on a checkout whose HEAD is the auto-carried tree (carry.py --apply), and every conflict
+block is replaced by the merged text below. Each conflict block (diff3 style: <<<<<<< v0.5.0 /
+||||||| v0.4.0 / ======= prod / >>>>>>>)
 is replaced, in file order, by the merged text in MERGED[file]. The merge rule is stated per
 file in docs/methodology/FORWARD-CARRY-V0.5.0.md; in short: keep upstream's structure wherever
 it changed a data layout or an API (owner-partitioned checkpoint book, std::vector checkpoint
