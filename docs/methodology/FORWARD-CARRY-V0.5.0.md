@@ -60,27 +60,44 @@ owner, because the entries are partitioned. So **the fair-sharing change should 
 against v0.5.0** without first re-testing whether the two-slot eviction it fixed still occurs under
 the partitioned book. That is a measurement question, and it may delete one PR from the ladder.
 
-## Compile status: TU-clean, not built
+## Build and host-test status (2026-12-04, carried tree)
 
-Checked in the carried tree with the engine's own recorded compile flags:
+Configure mirrors the production build (`gcc-13`/`g++-13`, `nvcc` with `CMAKE_CUDA_HOST_COMPILER=g++-13`,
+`CMAKE_CUDA_ARCHITECTURES=70`, `-isystem <cudart 12.8>/include`, `CUDA_cudart_LIBRARY` pinned, Release,
+`BUILD_SHARED_LIBS=ON`), then `nice -n 19 cmake --build build-carry -j40`:
 
-- **231 of 231 C++ translation units pass `g++-13 -fsyntax-only`** (the two that initially failed needed
-  CMake's generated `llama-version.h` and `ui.h` include directories, which are not part of the tree).
-- The four CUDA kernels this lineage changed (`experts.cu`, `hc.cu`, `head.cu`, `samp.cu`) **compile**
-  under `nvcc` for `compute_70/sm_70`.
+- **Build exit 0, 100% of targets built, zero `error:` lines** in the log. Warnings: 8, all
+  `-Wmissing-field-initializers` on `expert_profile::map_hint` - the same warning shape the production
+  build emits.
+- Only failure in the first pass was `llama-ui-assets` (`missing required asset(s):
+  bundle[hash].js/.css, workbox[hash].js`): the prebuilt WebUI bundle is not in a fresh build directory.
+  Seeding the three stub assets from the production build's `tools/ui/dist` fixed it. UI plumbing, not the merge.
+- `llama-server` linked from the carried tree (`6f8abb80f8d1`; production binary is `50d9f463c38b` -
+  different base tree, as expected).
+- **Flag surface identical to production: 408 flags each, empty diff in both directions.** That is the
+  cheap proof the carry dropped no feature: `--fnfl-cascade-ngram/-mode/-chain/-chain-min-gen/-lead/
+  -min-order/-cap`, `--fnfl-adaptive-*`, `--fnfl-cascade-adaptive` and `--fnfl-pc` all exist on a v0.5.0 base.
+- Host-only regression suites (they are `EXCLUDE_FROM_ALL`, so they must be built explicitly):
+  `fnfl-chain-test` **93 pass / 0 fail**, `fnfl-adaptive-test` **1645 pass / 0 fail**,
+  `fnfl-safety safety-test all` **PASS (0 of 11 cases failed, including the thinking-budget wire case)**,
+  `fnfl-safety state-blob-test` **PASS (0 failures)** - our prompt-cache blob format, bounds and magic guards,
+  `fnfl-safety pipe-test` **PASS**.
 
-That is not a link, not a run, and not a measurement.
+That is a compile, a link and a host-level test pass. It is **not** a run on the cards and **not** a
+measurement.
 
 ## What a correct carry still needs (and what we will not fake)
 
 1. Merge the 7 files. **Done** - 15 regions resolved, each decision recorded above and in the commit.
-2. **Full build** (`cmake --build build-carry`) and a smoke run. Not done: it is the one step that
-   competes with the serving box, so it runs when the operator says so.
+2. **Full build.** **Done** (`-j40`, exit 0, all targets, `llama-server` linked). A **smoke run on the
+   cards** is not done: production is resident on both V100s, so loading the carried binary means pausing
+   serving, which is the operator's call, not a background chore.
 3. **Re-measure on the box.** Our headline numbers are v0.4.0-line numbers. v0.5.0 edits the same step
    path, so the draft-substitution gains - and whether the partitioned checkpoint book preserves the
    prompt-end resume behaviour - must be re-measured in paired windows before any number is quoted in a
    PR against v0.5.0.
 
-Until 2 and 3 are done, the carried branch stays **local and unpublished**. A pull request today
+2 is done; 3 is not, so the carried branch stays **local and unpublished** until it has run on the cards (or the
+operator chooses to publish it as build-and-test-verified only). A pull request today
 therefore targets the v0.4.0 lineage semantics, and `docs/methodology/UPSTREAM-PR-DRAFT.md` says so out
 loud rather than hiding it.
