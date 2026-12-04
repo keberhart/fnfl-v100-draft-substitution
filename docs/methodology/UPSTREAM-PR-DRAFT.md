@@ -113,9 +113,26 @@ configs. What that run found, in the parts that matter to you:
   difference in what the engine did, not a speedup, and the carried branch stays unpublished until it is
   either explained or stated in the branch itself.
 
-Tell me which you prefer: (a) merge this PR as a v0.4.0-line lineage, (b) wait for the carried, rebuilt,
-re-measured version as a v0.5.0-descended branch, or (c) review it feature by feature from the ladder, one
-small PR at a time.
+**Option (b) now exists.** The carried branch is published: `fnfl/draft-substitution-chain-on-v0.5.0`
+(head `bc113d6`), cut from your `v0.5.0` tag (`765d857`), 74 files, built at `-j40`, host suites green, run on our
+cards against the build that serves us today. Compare it against your tag here:
+
+```
+https://github.com/bitexploder/fnfl-v100/compare/v0.5.0...keberhart:fnfl-v100-draft-substitution:fnfl/draft-substitution-chain-on-v0.5.0
+```
+
+Read its `docs/methodology/CARRY-V0.5.0-OPEN-QUESTIONS.md` before judging it. The short version: it makes **no
+long-context resume claim**. Our v0.4.0-line build resumed a 57,271-token return from rung 49152
+(`8161 tokens processed (57270 kept by the shell, 43 new; 2.517 s)`); the carried build reported 15 shallow resumes
+(rungs 99 / 104 / 157, one new token each) and no large resumed prefill at all. The leg timer's `2,517 s` against
+`188 ms` is **not** a 13x improvement - the two numbers are different kinds of work. Where the carried build did win
+in the expected shape is a small return leg: 89 ms returning from a rung and processing 1 new token, against 166 ms
+re-evaluating all 156 tokens. We do not yet know why the deep rung is not chosen, and the doc says so rather than
+guessing in the code.
+
+So the three ways to review this remain: (a) merge this PR as a v0.4.0-line lineage, (b) review the carried branch
+against `v0.5.0` with its open questions stated, or (c) review it feature by feature from the ladder, one small PR at
+a time.
 
 ### Authorship disclosure (please hold us to this)
 

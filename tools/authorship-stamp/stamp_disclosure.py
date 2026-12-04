@@ -15,8 +15,12 @@ code verbatim, and which files carry a disclosure header.
     python3 tools/authorship-stamp/stamp_disclosure.py --check     # verify stamped set
 
 Classification basis (all from git, nothing from memory):
-  BASE  = commit tagged in AUTHORSHIP.json `base_commit` (upstream v0.4.0 tree)
+  BASE  = commit tagged in AUTHORSHIP.json `base_commit` (upstream v0.4.0 tree by default; --base takes any
+          upstream commit, e.g. refs/tags/v0.5.0 for the carried branch)
   DELTA = patches/cumulative/*.patch, the verified v0.4.0 -> production delta
+          (AUTHORSHIP_DELTA_MODE=git drops the patch inventory and classifies purely base->HEAD, which is
+          correct for a branch cut from a later tag; AUTHORSHIP_BASE_TREE / AUTHORSHIP_ENGINE_* relabel the
+          manifest so it never claims a base it does not have)
   HEAD  = this branch
 Classes:
   upstream_verbatim : present at BASE, unchanged since, not in DELTA
@@ -60,6 +64,11 @@ def ext(path):
 
 
 def delta_paths():
+    # git mode: classification comes purely from the base->HEAD diff, which is what a branch based on a LATER
+    # upstream tag needs (the patch inventory describes the v0.4.0 delta and would mis-file files this branch
+    # did not change against its own base).
+    if os.environ.get("AUTHORSHIP_DELTA_MODE") == "git":
+        return set()
     out = set()
     for name in sorted(os.listdir(os.path.join(SRC, DELTA_GLOB))):
         if not name.endswith(".patch"):
@@ -220,10 +229,10 @@ def main():
         "generated_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "generator": "tools/authorship-stamp/stamp_disclosure.py",
         "base_commit": args.base,
-        "base_tree": "upstream fnfl-v100 v0.4.0 (upstream tag v0.4.0, commit 2fc45b8)",
+        "base_tree": os.environ.get("AUTHORSHIP_BASE_TREE") or "upstream fnfl-v100 v0.4.0 (upstream tag v0.4.0, commit 2fc45b8)",
         "published_head": head,
-        "engine_production_tip": "3e637cf",
-        "engine_production_source_commit": "8d733e7",
+        "engine_production_tip": os.environ.get("AUTHORSHIP_ENGINE_TIP") or "3e637cf",
+        "engine_production_source_commit": os.environ.get("AUTHORSHIP_ENGINE_SOURCE_COMMIT") or "8d733e7",
         "classes": {
             "upstream_verbatim": sorted(verbatim),
             "fork_modified": sorted(modified),
