@@ -1,3 +1,76 @@
+> # This fork line: fnfl-v100-draft-substitution
+>
+> **Read this first.** This branch (`fnfl/prod-lineage`) is our production line of FNFL, diverged
+> from upstream at tag **v0.4.0** (`2fc45b8`). Upstream's own work continues at v0.5.0 in the `main`
+> branch of this fork, unmodified - and all of upstream's design, kernels and licensing (MIT) remain
+> the foundation of everything below. This is not an upstream release; it is one box's hardened line,
+> published so the results can be checked and the ideas can be merged back.
+>
+> **The system it is adapted to.** A single host with two Tesla V100 32 GB cards on PCIe, **no
+> NVLink**, running in layer-split (pipeline) mode: Qwen Flash Next 3.8 on our own quant
+> (`GSQ-RCO-Q8PLE`) with a shared Q8_0 MTP draft, ~376k tokens of context, serving long-lived chat
+> sessions where most requests re-read a prompt prefix that is already in cache. Every change below
+> was made because that specific box demanded it.
+>
+> **What we changed** (plain names; internal codenames mapped in `docs/methodology/NAMING.md`):
+> - **draft-substitution-chain** - n-gram lookup tokens substitute into draft positions the MTP draft
+>   pass would otherwise pay GPU time for, up to whole draft prefixes built host-side with **zero**
+>   MTP draft passes, plus a band gate keyed on tokens generated so far. Ungated chain drafting beat
+>   a fixed 3-of-1 gate on paired windows (+9.98 mid band, +4.84 deep band, 12.26% shorter soak cycle).
+> - **prompt-state-cache** (`--fnfl-pc`) - engine state dump/adopt + RAM-budgeted server prompt cache,
+>   so answered or evicted conversations resume by prefix match instead of re-prefilling.
+> - **checkpoint-fair-share** - with two server slots, a slot evicts its own oldest checkpoint before
+>   stealing another slot's; fixes whole resume lineages getting flushed.
+> - **vision-projector-host-streaming** (`--fnfl-mmproj-host[-stream]`) - the vision projector lives in
+>   host RAM and borrows GPU arena per image, or one block stage at a time, so image input fits beside
+>   a full context; plus fixes for VRAM leaking in long-running vision sessions.
+> - **adaptive-draft-depth**, **ple-host-embedding-table-q8**, **iq3-quant-dispatch**,
+>   **model-profile-map-hint**, **draft-step-telemetry**, **perplexity-measurement-arm**,
+>   **draft-subset-coverage-audit**.
+>
+> **Everything is measured, not asserted.** `tools/` is the paired-window harness ("pairgate") with a
+> replay battery, `results/` is the measurement record it produced, and
+> `docs/methodology/PATCH-INVENTORY-CONSOLIDATED.md` is the ledger - including the three engine
+> lineages our work touches (this fork; the pentacoxian/warabii llama.cpp patch line that was our
+> production server before the FNFL cutover; and a separate llama.cpp-mainline candidate program,
+> published separately in `patches/dossiers/`) and the rejected/reverted register, so you can see what
+> we tried that did **not** work.
+>
+> **Patches:** `patches/cumulative/lineage-source-delta-v0.4.0-to-prod-tip.patch` is one verified
+> replayable delta from upstream v0.4.0 to our production tree; `patches/features/` splits the same
+> work into reviewable per-feature dossiers. Start with `patches/README.md`. How this fork is
+> published, attributed and kept clean: `docs/methodology/PUBLISHING-NOTES.md`.
+>
+> We track the other forks too - `apschaefer/fnfl-v100-cpuvision-ablit` (host-CPU vision encoder, an
+> independent solve of the same vision-headroom problem) and `random25252/fnfl-v100` (IQ3_S support,
+> GPU-to-GPU write-collapse fixes) - and we intend to send our draft-substitution work upstream as
+> pull requests rather than keeping it parked here.
+
+## Machine-generated work — please read
+
+**Most of what is in this repository was written by an AI coding agent**, under a human's
+direction: the engine changes, the harness, the patch files, the documentation, and every number
+in `results/`. The human chose the goals, owns and maintains the two-V100 box, started and
+stopped the runs, reviewed the measurements, redacted private infrastructure details, and decided
+to publish. The agent wrote the code and the prose.
+
+That has consequences you should weigh before trusting anything here, and we would rather you weigh
+them than find out later:
+
+- **The measurements are single-box and self-reported.** One machine, one model family, specific
+  quants, specific build flags. They are reproducible-looking, not independently replicated.
+- **An LLM will state a plausible thing that is wrong.** So the claims point at files instead of
+  asking for trust: `NOTICE` (generated disclosure), `AUTHORSHIP.json` (per-file classification of
+  what is upstream code versus what an agent wrote or modified), disclosure headers in the 75
+  source files this fork line touched, and `tools/authorship-stamp/verify_published_tree.py`,
+  which re-derives the provenance claims from upstream `v0.4.0` rather than restating them.
+- **Upstream authorship is unchanged.** Everything in the `v0.4.0` base tree is bitexploder's,
+  under MIT. We only claim the 74 modified and 214 added files.
+- **No warranty.** This is experimental inference work on a particular box.
+
+If you find an error, please say so: a machine-authored claim carries no human vouching behind it.
+Full text in [`NOTICE`](NOTICE) and [`docs/methodology/AUTHORSHIP.md`](docs/methodology/AUTHORSHIP.md).
+
 <p align="center">
 <img src="media/fnfl-logo.jpg" alt="FNFL logo: a mascot in a cowboy hat riding a Tesla V100 like a rocket" width="480">
 </p>
