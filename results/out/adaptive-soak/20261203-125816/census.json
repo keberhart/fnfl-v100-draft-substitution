@@ -1,0 +1,930 @@
+{
+ "ref": "fnfl-spec/cascade-subst@fd04ea5",
+ "eras_main": [
+  {
+   "dir": "20261203-103602",
+   "git": "fnfl-spec/cascade-subst@fd04ea5",
+   "d": 3,
+   "attn": null,
+   "n_requests": 339
+  },
+  {
+   "dir": "20261203-120514",
+   "git": "fnfl-spec/cascade-subst@fd04ea5",
+   "d": 3,
+   "attn": null,
+   "n_requests": 98
+  },
+  {
+   "dir": "20261203-123259",
+   "git": "fnfl-spec/cascade-subst@fd04ea5",
+   "d": 3,
+   "attn": null,
+   "n_requests": 99
+  }
+ ],
+ "eras_other": [
+  {
+   "dir": "20261123-125357",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 50
+  },
+  {
+   "dir": "20261123-130717",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 12
+  },
+  {
+   "dir": "20261123-131936",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 6
+  },
+  {
+   "dir": "20261123-133926",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 74
+  },
+  {
+   "dir": "20261123-140104",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 4
+  },
+  {
+   "dir": "20261123-145433",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 24
+  },
+  {
+   "dir": "20261123-150509",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 2
+  },
+  {
+   "dir": "20261123-151202",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 9
+  },
+  {
+   "dir": "20261123-152245",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 4
+  },
+  {
+   "dir": "20261123-153409",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 24
+  },
+  {
+   "dir": "20261123-154353",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 12
+  },
+  {
+   "dir": "20261123-155541",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 94
+  },
+  {
+   "dir": "20261124-001806",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 85
+  },
+  {
+   "dir": "20261124-042951",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 151
+  },
+  {
+   "dir": "20261124-055251",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 13
+  },
+  {
+   "dir": "20261124-060147",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 9
+  },
+  {
+   "dir": "20261124-061438",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 262
+  },
+  {
+   "dir": "20261124-083000",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 17
+  },
+  {
+   "dir": "20261124-084103",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 20
+  },
+  {
+   "dir": "20261124-085729",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 8
+  },
+  {
+   "dir": "20261124-090531",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 34
+  },
+  {
+   "dir": "20261124-093201",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 21
+  },
+  {
+   "dir": "20261124-095525",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 7
+  },
+  {
+   "dir": "20261124-130407",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261124-150723",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261124-155803",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261124-163930",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261124-180613",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261124-181849",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261124-184845",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261124-191505",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261124-194631",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261124-201337",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261124-203003",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261124-203449",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261124-204905",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261124-210202",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261124-212258",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261124-214434",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261124-215516",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261124-220734",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261124-222333",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261125-005444",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261125-011133",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261125-012015",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261125-020734",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261125-030304",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261125-044023",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261125-045501",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261125-062741",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261125-065852",
+   "git": "?",
+   "d": null,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261125-071357",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 140
+  },
+  {
+   "dir": "20261125-083010",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 41
+  },
+  {
+   "dir": "20261125-085430",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 23
+  },
+  {
+   "dir": "20261125-090440",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 6
+  },
+  {
+   "dir": "20261125-091759",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 205
+  },
+  {
+   "dir": "20261125-102140",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 8
+  },
+  {
+   "dir": "20261125-102943",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 30
+  },
+  {
+   "dir": "20261125-104537",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 9
+  },
+  {
+   "dir": "20261125-105427",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 15
+  },
+  {
+   "dir": "20261125-110441",
+   "git": "?",
+   "d": 2,
+   "attn": null,
+   "n_requests": 97
+  },
+  {
+   "dir": "20261125-115216",
+   "git": "prod-iq3e-65c3ad51@3a34078",
+   "d": 2,
+   "attn": null,
+   "n_requests": 32
+  },
+  {
+   "dir": "20261125-120254",
+   "git": "prod-iq3e-65c3ad51@3a34078",
+   "d": 2,
+   "attn": null,
+   "n_requests": 7
+  },
+  {
+   "dir": "20261125-120930",
+   "git": "prod-iq3e-65c3ad51@3a34078",
+   "d": 2,
+   "attn": null,
+   "n_requests": 15
+  },
+  {
+   "dir": "20261125-121637",
+   "git": "prod-iq3e-65c3ad51@3a34078",
+   "d": 2,
+   "attn": null,
+   "n_requests": 271
+  },
+  {
+   "dir": "20261125-133647",
+   "git": "prod-iq3e-65c3ad51@3a34078",
+   "d": 2,
+   "attn": null,
+   "n_requests": 15
+  },
+  {
+   "dir": "20261125-135047",
+   "git": "prod-iq3e-65c3ad51@3a34078",
+   "d": 2,
+   "attn": null,
+   "n_requests": 8
+  },
+  {
+   "dir": "20261125-140540",
+   "git": "prod-iq3e-65c3ad51@3a34078",
+   "d": 2,
+   "attn": null,
+   "n_requests": 32
+  },
+  {
+   "dir": "20261125-141926",
+   "git": "prod-iq3e-65c3ad51@3a34078",
+   "d": 2,
+   "attn": null,
+   "n_requests": 79
+  },
+  {
+   "dir": "20261125-145618",
+   "git": "prod-iq3e-65c3ad51@3a34078",
+   "d": 2,
+   "attn": null,
+   "n_requests": 34
+  },
+  {
+   "dir": "20261125-150642",
+   "git": "prod-iq3e-65c3ad51@3a34078",
+   "d": 2,
+   "attn": null,
+   "n_requests": 15
+  },
+  {
+   "dir": "20261125-151505",
+   "git": "prod-iq3e-65c3ad51@3a34078",
+   "d": 2,
+   "attn": null,
+   "n_requests": 16
+  },
+  {
+   "dir": "20261125-152314",
+   "git": "prod-iq3e-65c3ad51@3a34078",
+   "d": 2,
+   "attn": null,
+   "n_requests": 15
+  },
+  {
+   "dir": "20261125-153233",
+   "git": "prod-iq3e-65c3ad51@3a34078",
+   "d": 2,
+   "attn": null,
+   "n_requests": 99
+  },
+  {
+   "dir": "20261125-161806",
+   "git": "ple-q8-table@09e18b8",
+   "d": 2,
+   "attn": null,
+   "n_requests": 71
+  },
+  {
+   "dir": "20261126-040332",
+   "git": "ple-q8-table@09e18b8",
+   "d": 2,
+   "attn": null,
+   "n_requests": 224
+  },
+  {
+   "dir": "20261126-053340",
+   "git": "ple-q8-table@09e18b8",
+   "d": 2,
+   "attn": null,
+   "n_requests": 218
+  },
+  {
+   "dir": "20261126-070055",
+   "git": "ple-q8-table@09e18b8",
+   "d": 2,
+   "attn": null,
+   "n_requests": 80
+  },
+  {
+   "dir": "20261126-072500",
+   "git": "ple-q8-table@09e18b8",
+   "d": 3,
+   "attn": null,
+   "n_requests": 335
+  },
+  {
+   "dir": "20261126-093100",
+   "git": "cascade-t5b@28ea287",
+   "d": 3,
+   "attn": null,
+   "n_requests": 12
+  },
+  {
+   "dir": "20261126-093916",
+   "git": "cascade-t5b@28ea287",
+   "d": 3,
+   "attn": null,
+   "n_requests": 196
+  },
+  {
+   "dir": "20261126-111640",
+   "git": "cascade-t5b@28ea287",
+   "d": 3,
+   "attn": null,
+   "n_requests": 64
+  },
+  {
+   "dir": "20261126-114943",
+   "git": "cascade-t5b@28ea287",
+   "d": 3,
+   "attn": null,
+   "n_requests": 157
+  },
+  {
+   "dir": "20261126-122902",
+   "git": "ckpt-book-j11@1ebba93",
+   "d": 3,
+   "attn": null,
+   "n_requests": 71
+  },
+  {
+   "dir": "20261126-125007",
+   "git": "ckpt-book-j11@1ebba93",
+   "d": 3,
+   "attn": null,
+   "n_requests": 61
+  },
+  {
+   "dir": "20261126-130754",
+   "git": "ckpt-book-j11@1ebba93",
+   "d": 3,
+   "attn": null,
+   "n_requests": 844
+  },
+  {
+   "dir": "20261126-165039",
+   "git": "ckpt-book-j11@1ebba93",
+   "d": 3,
+   "attn": null,
+   "n_requests": 0
+  },
+  {
+   "dir": "20261127-034110",
+   "git": "ckpt-book-j11@1ebba93",
+   "d": 3,
+   "attn": null,
+   "n_requests": 205
+  },
+  {
+   "dir": "20261127-043515",
+   "git": "ckpt-book-j11@55433fb",
+   "d": 3,
+   "attn": null,
+   "n_requests": 43
+  },
+  {
+   "dir": "20261127-044830",
+   "git": "ckpt-book-j11@55433fb",
+   "d": 3,
+   "attn": null,
+   "n_requests": 19
+  },
+  {
+   "dir": "20261127-045504",
+   "git": "ckpt-book-j11@55433fb",
+   "d": 3,
+   "attn": null,
+   "n_requests": 43
+  },
+  {
+   "dir": "20261127-051716",
+   "git": "ckpt-book-j11@55433fb",
+   "d": 3,
+   "attn": null,
+   "n_requests": 79
+  },
+  {
+   "dir": "20261127-053918",
+   "git": "ckpt-book-j11@55433fb",
+   "d": 3,
+   "attn": null,
+   "n_requests": 71
+  },
+  {
+   "dir": "20261127-061317",
+   "git": "ckpt-book-j11@55433fb",
+   "d": 3,
+   "attn": null,
+   "n_requests": 17
+  },
+  {
+   "dir": "20261127-062129",
+   "git": "ckpt-book-j11@55433fb",
+   "d": 3,
+   "attn": null,
+   "n_requests": 41
+  },
+  {
+   "dir": "20261127-063508",
+   "git": "routeb-vision@714f415",
+   "d": 3,
+   "attn": null,
+   "n_requests": 184
+  },
+  {
+   "dir": "20261127-091947",
+   "git": "routeb-vision@714f415",
+   "d": 3,
+   "attn": null,
+   "n_requests": 39
+  },
+  {
+   "dir": "20261127-093615",
+   "git": "routeb-vision@714f415",
+   "d": 3,
+   "attn": null,
+   "n_requests": 1120
+  },
+  {
+   "dir": "20261127-141831",
+   "git": "leakhunt-borrow@8d20584",
+   "d": 3,
+   "attn": null,
+   "n_requests": 7
+  },
+  {
+   "dir": "20261127-142500",
+   "git": "leakhunt-borrow@8d20584",
+   "d": 3,
+   "attn": null,
+   "n_requests": 32
+  },
+  {
+   "dir": "20261127-143656",
+   "git": "leakhunt-borrow@8d20584",
+   "d": 3,
+   "attn": null,
+   "n_requests": 120
+  },
+  {
+   "dir": "20261128-011355",
+   "git": "leakhunt-borrow@8d20584",
+   "d": 3,
+   "attn": null,
+   "n_requests": 769
+  },
+  {
+   "dir": "20261128-101256",
+   "git": "leakhunt-borrow@8d20584",
+   "d": 3,
+   "attn": null,
+   "n_requests": 853
+  },
+  {
+   "dir": "20261201-003924",
+   "git": "leakhunt-borrow@8d20584",
+   "d": 3,
+   "attn": null,
+   "n_requests": 439
+  },
+  {
+   "dir": "20261201-053751",
+   "git": "leakhunt-borrow@8d20584",
+   "d": 3,
+   "attn": null,
+   "n_requests": 40
+  },
+  {
+   "dir": "20261201-071650",
+   "git": "leakhunt-borrow@8d20584",
+   "d": 3,
+   "attn": null,
+   "n_requests": 58
+  },
+  {
+   "dir": "20261201-102341",
+   "git": "leakhunt-borrow@8d20584",
+   "d": 3,
+   "attn": null,
+   "n_requests": 391
+  },
+  {
+   "dir": "20261202-112935",
+   "git": "leakhunt-borrow@8d20584",
+   "d": 3,
+   "attn": null,
+   "n_requests": 611
+  },
+  {
+   "dir": "20261202-142032",
+   "git": "leakhunt-borrow@8d20584",
+   "d": 3,
+   "attn": null,
+   "n_requests": 385
+  },
+  {
+   "dir": "20261202-175211",
+   "git": "leakhunt-borrow@8d20584",
+   "d": 3,
+   "attn": null,
+   "n_requests": 14
+  },
+  {
+   "dir": "20261202-180227",
+   "git": "leakhunt-borrow@8d20584",
+   "d": 3,
+   "attn": null,
+   "n_requests": 14
+  },
+  {
+   "dir": "20261203-043515",
+   "git": "leakhunt-borrow@8d20584",
+   "d": 3,
+   "attn": null,
+   "n_requests": 630
+  },
+  {
+   "dir": "20261203-081257",
+   "git": "leakhunt-borrow@67c0268",
+   "d": 3,
+   "attn": null,
+   "n_requests": 32
+  },
+  {
+   "dir": "20261203-082322",
+   "git": "leakhunt-borrow@67c0268",
+   "d": 3,
+   "attn": null,
+   "n_requests": 44
+  },
+  {
+   "dir": "20261203-084429",
+   "git": "leakhunt-borrow@67c0268",
+   "d": 3,
+   "attn": null,
+   "n_requests": 41
+  },
+  {
+   "dir": "20261203-091302",
+   "git": "leakhunt-borrow@67c0268",
+   "d": 3,
+   "attn": null,
+   "n_requests": 12
+  },
+  {
+   "dir": "20261203-092558",
+   "git": "leakhunt-borrow@67c0268",
+   "d": 3,
+   "attn": null,
+   "n_requests": 147
+  },
+  {
+   "dir": "20261203-100616",
+   "git": "leakhunt-borrow@67c0268",
+   "d": 3,
+   "attn": null,
+   "n_requests": 27
+  },
+  {
+   "dir": "20261203-101634",
+   "git": "leakhunt-borrow@67c0268",
+   "d": 3,
+   "attn": null,
+   "n_requests": 33
+  },
+  {
+   "dir": "20261203-103035",
+   "git": "leakhunt-borrow@67c0268",
+   "d": 3,
+   "attn": null,
+   "n_requests": 11
+  }
+ ],
+ "bands": {
+  "short": {
+   "n": 191,
+   "T_med": 3.038,
+   "acc_med": 2.368,
+   "tps_med": 230.08,
+   "wall_med": 14.147,
+   "acc_hist": {
+    "0": 0,
+    "1": 0,
+    "2": 114,
+    "3": 77,
+    "4": 0
+   },
+   "chain_completion": 0.4031
+  },
+  "mid": {
+   "n": 188,
+   "T_med": 3.112,
+   "acc_med": 2.117,
+   "tps_med": 215.67,
+   "wall_med": 14.207,
+   "acc_hist": {
+    "0": 0,
+    "1": 2,
+    "2": 152,
+    "3": 34,
+    "4": 0
+   },
+   "chain_completion": 0.1809
+  },
+  "deep": {
+   "n": 77,
+   "T_med": 3.064,
+   "acc_med": 2.072,
+   "tps_med": 215.38,
+   "wall_med": 14.17,
+   "acc_hist": {
+    "0": 0,
+    "1": 0,
+    "2": 56,
+    "3": 21,
+    "4": 0
+   },
+   "chain_completion": 0.2727
+  },
+  "xdeep": {
+   "n": 80,
+   "T_med": 3.104,
+   "acc_med": 2.104,
+   "tps_med": 217.625,
+   "wall_med": 14.162,
+   "acc_hist": {
+    "0": 0,
+    "1": 3,
+    "2": 60,
+    "3": 17,
+    "4": 0
+   },
+   "chain_completion": 0.2125
+  }
+ }
+}

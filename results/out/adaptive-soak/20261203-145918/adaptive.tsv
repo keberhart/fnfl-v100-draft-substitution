@@ -1,0 +1,5 @@
+tag	dir	band	n_adapt	d1	d2	d3	d4	chg_spec	chg_gate	chg_med	acc_med_changed	acc_med_unchanged
+ctx	20261203-130331	short	213	0	0	57515	0	0	0	0	0	2.3
+ctx	20261203-130331	mid	200	0	0	69660	0	0	0	0.0	0	2.088
+ctx	20261203-130331	deep	85	1	0	25202	0	0	0	0	0	2.182
+ctx	20261203-130331	xdeep	73	0	0	25556	0	0	0	0	0	2.14
