@@ -234,8 +234,10 @@ def main():
         "published_head": head,
         "engine_production_tip": os.environ.get("AUTHORSHIP_ENGINE_TIP") or "3e637cf",
         "engine_production_source_commit": os.environ.get("AUTHORSHIP_ENGINE_SOURCE_COMMIT") or "8d733e7",
+        # upstream_verbatim is NOT enumerated: on a branch cut from a tag it is the whole tree (~1400 paths),
+        # which turned a 1-file PR into a 1,500-line JSON file and defeated the point of a small PR. The count
+        # is kept, and "everything not listed here is upstream's" is the same claim in fewer bytes.
         "classes": {
-            "upstream_verbatim": sorted(verbatim),
             "fork_modified": sorted(modified),
             "fork_added": sorted(added),
         },
