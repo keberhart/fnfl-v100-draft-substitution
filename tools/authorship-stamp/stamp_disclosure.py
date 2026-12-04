@@ -193,7 +193,7 @@ def write_notice(manifest):
         "# NOTICE - machine-generated work in this repository\n\n"
         "Counts below are computed from git by the generator named at the bottom of this file; "
         "they are not hand-maintained.\n\n"
-        f"- upstream v0.4.0 files carried verbatim: {manifest['counts']['upstream_verbatim']}\n"
+        f"- upstream {manifest['base_tag']} files carried verbatim: {manifest['counts']['upstream_verbatim']}\n"
         f"- files this fork line modified: {manifest['counts']['fork_modified']}\n"
         f"- files this fork line added: {manifest['counts']['fork_added']}\n"
         f"- files carrying a disclosure header: {manifest['counts']['headers_added']}\n"
@@ -229,6 +229,7 @@ def main():
         "generated_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "generator": "tools/authorship-stamp/stamp_disclosure.py",
         "base_commit": args.base,
+        "base_tag": os.environ.get("AUTHORSHIP_BASE_TAG") or "v0.4.0",
         "base_tree": os.environ.get("AUTHORSHIP_BASE_TREE") or "upstream fnfl-v100 v0.4.0 (upstream tag v0.4.0, commit 2fc45b8)",
         "published_head": head,
         "engine_production_tip": os.environ.get("AUTHORSHIP_ENGINE_TIP") or "3e637cf",
