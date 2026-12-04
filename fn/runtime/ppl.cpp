@@ -1,3 +1,7 @@
+// fnfl-lab machine-authorship notice (machine generated, see NOTICE and docs/methodology/AUTHORSHIP.md).
+// In this fork line this file was authored or modified by an AI coding agent under human
+// direction. Upstream authorship and the MIT license still cover everything not written
+// here; measurements in results/ are single-box and self-reported. Not a warranty.
 // fn/runtime/ppl.cpp
 // FNFL PPL arm (SPEC-ple-q8-patch.md section 6): one model load, one token ledger, one forced teacher-forced
 // pass over it (model-test run_pass's shape: B cycling 1..4, both cards' logits kept every round), FP64
