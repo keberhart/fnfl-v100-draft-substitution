@@ -1,9 +1,9 @@
 {
- "generated_utc": "2026-12-04T10:57:59+00:00",
+ "generated_utc": "2026-12-04T11:14:31+00:00",
  "generator": "tools/authorship-stamp/stamp_disclosure.py",
  "base_commit": "refs/tags/v0.4.0",
  "base_tree": "upstream fnfl-v100 v0.4.0 (upstream tag v0.4.0, commit 2fc45b8)",
- "published_head": "e82479645e8c4679dd695bac5c64dea589dc76d3",
+ "published_head": "3f5799bbda94088e1203c02c72fd9a6b21b9bf9d",
  "engine_production_tip": "3e637cf",
  "engine_production_source_commit": "8d733e7",
  "classes": {

@@ -11,7 +11,7 @@ production; never hunk replay).
   32  upstream did not touch the file          -> production content, verbatim
   11  clean 3-way merges                       -> upstream's new work + ours, no decisions needed
   23  pure additions by our lineage            -> copied
-   7  genuine conflicts (15 regions)           -> need a decision, a build, and a measurement
+   7  genuine conflicts (15 regions)           -> decided (see the merge decisions below); build and measurement pending
 ```
 
 Clean merges already cover: `common/arg.cpp`, `common/common.h`, `fn/CMakeLists.txt`,
@@ -36,15 +36,51 @@ sides edited the same text.
 | `fn/runtime/prefill.h` | 1 | `ck_gdn_steps_` as `std::vector` (upstream) vs fixed array + `adopted_index_` (ours). Pick the array, keep both features. |
 | `fn/model/state.cpp` | 1 | `host_class()`: upstream ignores `single`; we gate `prefill checkpoints (PF1)` on `single` and add `vision host weights (VIS1B)`. Take ours, verify it does not undo whatever upstream's change was for. |
 
-## What a correct carry needs (and what we will not fake)
+## The merge decisions (carried out 2026-12-04 on `fnfl/forward-carry-v0.5.0-wip`, local only)
 
-1. Merge the 7 files by hand, keeping both features' semantics.
-2. **Build it.** A merged C++ file that does not compile is not a contribution; the build has to be
-   clean before a PR exists.
-3. **Re-measure on the box.** Our headline numbers were measured on the v0.4.0 lineage. v0.5.0
-   changes the same step path, so the draft-substitution gains must be re-measured in paired windows
-   against the carried tree before any number is quoted in a PR against v0.5.0.
+Rule applied everywhere: **take upstream's structure** where v0.5.0 changed a data layout or an API,
+**keep our feature** where it is additive.
 
-Until 2 and 3 are done, the WIP merge (`fnfl/forward-carry-v0.5.0-wip`, with conflict markers left
-intact) stays **local and unpublished**. A pull request today therefore targets the v0.4.0 lineage
-semantics, and `docs/methodology/UPSTREAM-PR-DRAFT.md` says so out loud rather than hiding it.
+| file | decision |
+|---|---|
+| `fn/fnfl.h` | `fnfl_step_result` carries both: `think_add/think_forced/think_extra` **and** `d/a/chain/chain_committed/chain_gated`. |
+| `fn/runtime/runtime.h` | one `step()` signature carrying `after_draft, cascade_token, subst, chain, think` (all defaulted), plus upstream's `draft_level`/`think_cut`/`step_rest`. |
+| `fn/runtime/runtime.cpp` | our cascade/adaptive arm block + the call passes `&x.think` as the last argument; `step_leave` runs upstream's thinking accounting **and** our draft/chain census + adaptive observers; both alone and joint lanes updated. |
+| `fn/glue/fnfl_glue.cpp` | upstream's `think_of()` / `fnfl_think_utf8_entry()` kept beside our `fnfl_state_bytes/dump/adopt`; the step call carries the census out-params and then calls `think_of`. |
+| `fn/runtime/prefill.h` | upstream's `std::vector<int32_t> ck_gdn_steps_` (their init sizes it) plus our `adopted_index_`, sized with the same book. |
+| `fn/runtime/prefill.cpp` | **upstream's owner-partitioned checkpoint book wins outright** (see the finding below); upstream's entry validation and `size_t` indexing in `save()`; our `state_copy_out` keeps its `q` parameter (the merged body's redeclaration was a bug, fixed); our adopt path now bounds the entry with `book_.entries()` because upstream removed `pf_max_checkpoints`. |
+| `fn/model/state.cpp` | our host placement kept (`PF1` host only in single-card mode) + `VIS1B`. Upstream un-gated `PF1`; we do **not** take that silently - our VRAM budget was measured with the gate in place, and un-gating moves checkpoint bytes onto the cards. |
+
+### Finding worth telling upstream: our checkpoint fair-sharing fix is already theirs
+
+v0.5.0 changed `checkpoint_book` to one book per owner with `per_owner` reserved entries
+(`entry = owner * per_owner + k`, `owned()` guards the scan). That is structurally the fix our
+checkpoint fair-sharing work made by eviction policy: an owner can no longer be starved by another
+owner, because the entries are partitioned. So **the fair-sharing change should not be offered
+against v0.5.0** without first re-testing whether the two-slot eviction it fixed still occurs under
+the partitioned book. That is a measurement question, and it may delete one PR from the ladder.
+
+## Compile status: TU-clean, not built
+
+Checked in the carried tree with the engine's own recorded compile flags:
+
+- **231 of 231 C++ translation units pass `g++-13 -fsyntax-only`** (the two that initially failed needed
+  CMake's generated `llama-version.h` and `ui.h` include directories, which are not part of the tree).
+- The four CUDA kernels this lineage changed (`experts.cu`, `hc.cu`, `head.cu`, `samp.cu`) **compile**
+  under `nvcc` for `compute_70/sm_70`.
+
+That is not a link, not a run, and not a measurement.
+
+## What a correct carry still needs (and what we will not fake)
+
+1. Merge the 7 files. **Done** - 15 regions resolved, each decision recorded above and in the commit.
+2. **Full build** (`cmake --build build-carry`) and a smoke run. Not done: it is the one step that
+   competes with the serving box, so it runs when the operator says so.
+3. **Re-measure on the box.** Our headline numbers are v0.4.0-line numbers. v0.5.0 edits the same step
+   path, so the draft-substitution gains - and whether the partitioned checkpoint book preserves the
+   prompt-end resume behaviour - must be re-measured in paired windows before any number is quoted in a
+   PR against v0.5.0.
+
+Until 2 and 3 are done, the carried branch stays **local and unpublished**. A pull request today
+therefore targets the v0.4.0 lineage semantics, and `docs/methodology/UPSTREAM-PR-DRAFT.md` says so out
+loud rather than hiding it.
