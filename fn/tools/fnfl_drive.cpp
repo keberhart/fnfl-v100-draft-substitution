@@ -1,3 +1,7 @@
+// fnfl-lab machine-authorship notice (machine generated, see NOTICE and docs/methodology/AUTHORSHIP.md).
+// In this fork line this file was authored or modified by an AI coding agent under human
+// direction. Upstream authorship and the MIT license still cover everything not written
+// here; measurements in results/ are single-box and self-reported. Not a warranty.
 // fnfl-drive: runs FNFL pieces with no server. HC1: the HC kernels' test and bench.
 // QA1: the QSA kernels' test and bench. EX1: the routed-expert kernels' calibration, test and bench. HC2: the
 // card-to-card protocol's test and the two-card HC sublayer's test and bench. EP1: the prompt expert kernels' test and

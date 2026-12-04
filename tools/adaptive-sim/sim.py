@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# fnfl-lab machine-authorship notice (machine generated, see NOTICE and docs/methodology/AUTHORSHIP.md).
+# In this fork line this file was authored or modified by an AI coding agent under human
+# direction. Upstream authorship and the MIT license still cover everything not written
+# here; measurements in results/ are single-box and self-reported. Not a warranty.
 """J12: adaptive-depth controller calibration simulator (STATUS §14 anti-overfit law).
 
 A faithful Python port of fn/runtime/adaptive_depth.h (per-mille integer arithmetic, same rules) run

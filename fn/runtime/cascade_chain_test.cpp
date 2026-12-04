@@ -1,3 +1,7 @@
+// fnfl-lab machine-authorship notice (machine generated, see NOTICE and docs/methodology/AUTHORSHIP.md).
+// In this fork line this file was authored or modified by an AI coding agent under human
+// direction. Upstream authorship and the MIT license still cover everything not written
+// here; measurements in results/ are single-box and self-reported. Not a warranty.
 // J14 (docs/J14-mode3-chain.md): CPU-only regression test for cascade CHAIN mode 3 (ngram-then-MTP drafting).
 // No GPU, no model, no llama libs: the chain half (fn/runtime/cascade_chain.h) and the real gate table
 // (fn/runtime/cascade_ngram.h) are header-only. Covers the design's invariants:
