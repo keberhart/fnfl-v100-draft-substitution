@@ -1,0 +1,123 @@
+2026-12-04T12:48:32Z contract llama_server ok
+2026-12-04T12:48:32Z contract llama_perplexity ok
+2026-12-04T12:48:32Z contract tgbench ok
+2026-12-04T12:48:32Z contract wiki_slice ok (file)
+2026-12-04T12:48:32Z contract bench_all ok (file)
+2026-12-04T12:48:32Z contract curl ok
+2026-12-04T12:48:32Z === MEASURE arm CTRL cfg=cfg-CTRL.json port 8954 ===
+2026-12-04T12:48:34Z w236_carry_pair | [CTRL] prewarm end # elapsed=0s files=2 elapsed=2s
+2026-12-04T12:48:34Z w236_carry_pair | [CTRL] boot begin # cfg=cfg-CTRL.json
+2026-12-04T12:48:34Z gpus free (max 0 MiB)
+2026-12-04T12:48:34Z gpus free (max 0 MiB)
+2026-12-04T12:48:34Z clear-mem gap:srv-CTRL: nothing to release (swap 33952k < 262144k, dirty 1204k, avail 203531912k) - kept the warm cache
+2026-12-04T12:48:35Z port 8954 free (no acceptor)
+2026-12-04T12:48:35Z wproc srv-CTRL pid 535407 log /home/operator/v100/windows/out/20261204-124636-w236_carry_pair/run/CTRL.boot.log
+2026-12-04T12:48:35Z pin Dev:1.3 -> tail -F /home/operator/v100/windows/out/20261204-124636-w236_carry_pair/run/CTRL.boot.log
+2026-12-04T12:48:57Z w236_carry_pair | [CTRL] boot end # elapsed=23s rc=0 pid=535407 boot_s=23
+2026-12-04T12:48:57Z w236_carry_pair | [CTRL] ple-warm end # elapsed=23s poll_delay=0s engine_warm=3.7s PLE warm: the table is resident 100%: 13281314 of 13281314 pages (100.0%) of 50.66 GiB after 3.7 s (populate 2.0 s, lock
+2026-12-04T12:51:51Z FAIL rc=1 at line 610: tr '\n' '|' (rundir /home/operator/v100/windows/out/20261204-124636-w236_carry_pair/run)
+2026-12-04T12:51:51Z w236_carry_pair | [CTRL] probe end # elapsed=3m17s rc=0 health=200 steps=CTRL.smoke.tsv
+2026-12-04T12:51:51Z wproc srv-CTRL: kill -TERM -535407 (group; members: 535407(llama-server) )
+2026-12-04T12:51:54Z wproc srv-CTRL: terminated (group+pid escalation, 3s of 90)
+2026-12-04T12:51:54Z clear-mem after:srv-CTRL: nothing to release (swap 33952k < 262144k, dirty 1108k, avail 203219976k) - kept the warm cache
+2026-12-04T12:51:54Z gpus free (max 0 MiB)
+2026-12-04T12:51:54Z arm CTRL survives=1 pp24k=3499.5 tg1k=308.56 tg_samples=26 tg_pairs=13 boot=23s peak=31790;31872;31872 vram_load=63412MiB vram_gen=63662MiB conc_min=149.65 chatA1=16406ms chatB1=16430ms chatA2=2521ms
+2026-12-04T12:51:54Z === MEASURE arm CARRY cfg=cfg-CARRY.json port 8954 ===
+2026-12-04T12:51:56Z w236_carry_pair | [CARRY] prewarm end # elapsed=3m22s files=2 elapsed=2s
+2026-12-04T12:51:56Z w236_carry_pair | [CARRY] boot begin # cfg=cfg-CARRY.json
+2026-12-04T12:51:56Z gpus free (max 0 MiB)
+2026-12-04T12:51:56Z gpus free (max 0 MiB)
+2026-12-04T12:51:56Z clear-mem gap:srv-CARRY: nothing to release (swap 33952k < 262144k, dirty 1548k, avail 203200584k) - kept the warm cache
+2026-12-04T12:51:56Z port 8954 free (no acceptor)
+2026-12-04T12:51:57Z wproc srv-CARRY pid 537736 log /home/operator/v100/windows/out/20261204-124636-w236_carry_pair/run/CARRY.boot.log
+2026-12-04T12:51:57Z pin Dev:1.3 -> tail -F /home/operator/v100/windows/out/20261204-124636-w236_carry_pair/run/CARRY.boot.log
+2026-12-04T12:52:28Z w236_carry_pair | [CARRY] boot end # elapsed=32s rc=0 pid=537736 boot_s=32
+2026-12-04T12:52:29Z w236_carry_pair | [CARRY] ple-warm end # elapsed=33s poll_delay=0s engine_warm=4.0s PLE warm: the table is resident 100%: 13281314 of 13281314 pages (100.0%) of 50.66 GiB after 4.0 s (populate 2.0 s, lock
+2026-12-04T12:55:25Z FAIL rc=1 at line 610: tr '\n' '|' (rundir /home/operator/v100/windows/out/20261204-124636-w236_carry_pair/run)
+2026-12-04T12:55:25Z w236_carry_pair | [CARRY] probe end # elapsed=3m29s rc=0 health=200 steps=CARRY.smoke.tsv
+2026-12-04T12:55:25Z wproc srv-CARRY: kill -TERM -537736 (group; members: 537736(llama-server) )
+2026-12-04T12:55:29Z wproc srv-CARRY: terminated (group+pid escalation, 4s of 90)
+2026-12-04T12:55:39Z clear-mem after:srv-CARRY[auto]: avail 205954728k -> 207064572k  swap_used 453356k -> 0k
+2026-12-04T12:55:39Z gpus free (max 0 MiB)
+2026-12-04T12:55:39Z arm CARRY survives=1 pp24k=3458.62 tg1k=306.94 tg_samples=26 tg_pairs=13 boot=32s peak=31354;31434;31434 vram_load=62496MiB vram_gen=62788MiB conc_min=119.1 chatA1=16557ms chatB1=16557ms chatA2=188ms
+survives_CTRL	1
+pp24k_med_CTRL	3499.5
+tg1k_med_CTRL	308.56
+boot_CTRL_s	23
+warm_CTRL_s	3.7
+pp_samples_CTRL	1
+tg_samples_CTRL	26
+tg_pairs_CTRL	13
+peak_CTRL_mib	31872
+peak_CTRL_dev1_mib	31872
+vramload_CTRL	63412
+vramgen_CTRL	63662
+concmin_CTRL	149.65
+rbms_CTRL	166
+ppA1_CTRL	16406
+ppB1_CTRL	16430
+ppA2_CTRL	2521
+acceptance_CTRL	FNFL request: ended budget; steps 6 (bootstrap 1, speculative 4, generate 1); tokens 16; tokens a speculative step 3.500; accepted drafts a speculative step 2.500; step wall ms med
+survives_CARRY	1
+pp24k_med_CARRY	3458.62
+tg1k_med_CARRY	306.94
+boot_CARRY_s	32
+warm_CARRY_s	4.0
+pp_samples_CARRY	1
+tg_samples_CARRY	26
+tg_pairs_CARRY	13
+peak_CARRY_mib	31434
+peak_CARRY_dev1_mib	31434
+vramload_CARRY	62496
+vramgen_CARRY	62788
+concmin_CARRY	119.1
+rbms_CARRY	89
+ppA1_CARRY	16557
+ppB1_CARRY	16557
+ppA2_CARRY	188
+acceptance_CARRY	FNFL request: ended budget; steps 6 (bootstrap 1, speculative 4, generate 1); tokens 16; tokens a speculative step 3.500; accepted drafts a speculative step 2.500; step wall ms med
+cverify_CTRL	11.562
+cwall_CTRL	11.785
+cdraft_CTRL	1.067
+cacc_CTRL	2.58
+crate_CTRL	308.89
+ndeep_CTRL	26
+cverify_CARRY	11.503
+cwall_CARRY	11.702
+cdraft_CARRY	1.058
+cacc_CARRY	2.592
+crate_CARRY	307.28
+ndeep_CARRY	26
+2026-12-04T12:55:40Z metrics gate ok (/home/operator/v100/windows/out/20261204-124636-w236_carry_pair/run/summary.tsv)
+2026-12-04T12:55:40Z w236_carry_pair | metric                        CTRL          CARRY   delta vs CARRY
+2026-12-04T12:55:40Z w236_carry_pair | survives                         1              1  (+0.0%)
+2026-12-04T12:55:40Z w236_carry_pair | pp24k_med                   3499.5        3458.62  (+1.2%)
+2026-12-04T12:55:40Z w236_carry_pair | tg1k_med                    308.56         306.94  (+0.5%)
+2026-12-04T12:55:40Z w236_carry_pair | peak_CTRL_mib                31872          31872  
+2026-12-04T12:55:40Z w236_carry_pair | boot_CTRL_s                     23             23  
+2026-12-04T12:55:40Z w236_carry_pair | warm_CTRL_s                    3.7            3.7  
+2026-12-04T12:55:40Z w236_carry_pair | pp_samples                       1              1  (+0.0%)
+2026-12-04T12:55:40Z w236_carry_pair | tg_samples                      26             26  (+0.0%)
+2026-12-04T12:55:40Z w236_carry_pair | tg_pairs                        13             13  (+0.0%)
+2026-12-04T12:55:40Z w236_carry_pair | cverify                     11.562         11.503  (+0.5%)
+2026-12-04T12:55:40Z w236_carry_pair | cwall                       11.785         11.702  (+0.7%)
+2026-12-04T12:55:40Z w236_carry_pair | cdraft                       1.067          1.058  (+0.9%)
+2026-12-04T12:55:40Z w236_carry_pair | cacc                          2.58          2.592  (-0.5%)
+2026-12-04T12:55:40Z w236_carry_pair | crate                       308.89         307.28  (+0.5%)
+2026-12-04T12:55:40Z w236_carry_pair | ndeep                           26             26  (+0.0%)
+2026-12-04T12:55:40Z w236_carry_pair | vramload                     63412          62496  (+1.5%)
+2026-12-04T12:55:40Z w236_carry_pair | vramgen                      63662          62788  (+1.4%)
+2026-12-04T12:55:40Z w236_carry_pair | concmin                     149.65          119.1  (+25.7%)
+2026-12-04T12:55:40Z w236_carry_pair | rbms                           166             89  (+86.5%)
+2026-12-04T12:55:40Z w236_carry_pair | ppA1                         16406          16557  (-0.9%)
+2026-12-04T12:55:40Z w236_carry_pair | ppB1                         16430          16557  (-0.8%)
+2026-12-04T12:55:40Z w236_carry_pair | ppA2                          2521            188  (+1241.0%)
+2026-12-04T12:55:40Z w236_carry_pair | peak_CARRY_mib               31434          31434  
+2026-12-04T12:55:40Z w236_carry_pair | boot_CARRY_s                    32             32  
+2026-12-04T12:55:40Z w236_carry_pair | warm_CARRY_s                   4.0            4.0  
+2026-12-04T12:55:40Z w236_carry_pair | peak_CTRL_dev1_mib           31872          31872  
+2026-12-04T12:55:40Z w236_carry_pair | acceptance          FNFL request: ended budget; steps 6 (bootstrap 1, speculative 4, generate 1); tokens 16; tokens a speculative step 3.500; accepted drafts a speculative step 2.500; step wall ms med FNFL request: ended budget; steps 6 (bootstrap 1, speculative 4, generate 1); tokens 16; tokens a speculative step 3.500; accepted drafts a speculative step 2.500; step wall ms med  
+2026-12-04T12:55:40Z w236_carry_pair | peak_CARRY_dev1_mib          31434          31434  
+2026-12-04T12:55:40Z w236_carry_pair | declared=44 missing=0 arms=CTRL CARRY ref=CARRY
+2026-12-04T12:55:40Z pairing gate ok CTRL/CARRY
+2026-12-04T12:55:40Z DONE measure arms=CTRL CARRY summary=/home/operator/v100/windows/out/20261204-124636-w236_carry_pair/run/summary.tsv

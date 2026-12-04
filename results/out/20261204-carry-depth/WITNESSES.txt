@@ -1,0 +1,16 @@
+# Engine witnesses for the substitution-vs-paid-MTP flag pair (2026-12-04, one binary, two configs)
+# Arm CHAIN: live ungated cascade chain-3 posture. Arm OFF: same binary, cascade quintet absent, i.e. the paid
+# MTP draft passes at --fnfl-spec-d 3. Guard-proven: CHAIN carries the launcher's 10 cascade tokens, OFF carries
+# 0, and with the quintet masked out the two arm configs are identical.
+
+CHAIN drafting witness lines: 52   OFF: 0   (the incumbent arm is genuinely off)
+
+Same request shape, one sample from each arm:
+  CHAIN: FNFL request: ended budget; steps 5 (bootstrap 1, speculative 4, generate 0); tokens 16; tokens a
+         speculative step 3.750; accepted drafts a speculative step 2.750; step wall ms median 12.968
+  OFF  : ... identical census ... ; step wall ms median 14.206
+
+The engine's own deprecated-args warning appears on both arms because the launcher duplicates its flag pairs and
+the duplicated values are identical, e.g.:
+  --fnfl-cascade-ngram' specified multiple times, use comma-separated values   (21 lines CHAIN, 16 lines OFF)
+That is why every launcher-shape assertion in this lineage is a MEMBERSHIP check, not an equality check.

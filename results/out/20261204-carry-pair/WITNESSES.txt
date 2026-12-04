@@ -1,0 +1,23 @@
+# Engine witnesses for the carried-vs-prod binary pair (2026-12-04, one leg set, byte-identical configs)
+# These are the engine's own log lines, copied verbatim from the run's per-arm boot logs.
+
+PROD BUILD (arm CTRL):
+  FNFL prefill: slot 1: from a checkpoint at 49152: 8161 tokens processed (57270 kept by the shell, 43 new;
+    2.517 s); chunks (start+rows, * checkpoint): 49152+8161*; checkpoints held 4
+    (the same prompt's cold prefill: 16.34 s)
+  load gate: free 1.067 / 0.989 GiB
+
+CARRIED BUILD (arm CARRY):
+  15 resumed prefill lines, all at shallow rungs (99 / 104 / 157), each processing 1 new token. No large
+  resumed prefill was reported by this arm at all.
+  load gate: free 1.514 / 1.436 GiB   (peak 31434 MiB/card against the prod build's 31872)
+
+SMALL CACHE-RETURN LEG (the one place the carried build did win in the expected way):
+  carried: 89 ms returning from a rung and processing 1 new token
+  prod   : 166 ms re-evaluating all 156 tokens
+
+CAPACITY FAILURE BEFORE THE PLACEMENT FIX (both failed takes, exact):
+  FNFL: BG3 checkpoint books: pinned host memory, 2 slots x 33 checkpoints x 59.1 / 59.1 MiB (cards 0 / 1)
+    = 7.623 GiB; MemAvailable 193.417 GiB
+  E load_model: FNFL failed to load ...: load: prefill arena (PB1): cudaMalloc of 1285944576 bytes on
+    device 0: out of memory
