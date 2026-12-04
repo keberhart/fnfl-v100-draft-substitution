@@ -35,6 +35,13 @@ draft prefix host-side so a step pays **zero** MTP draft passes. All modes are d
 | ungated chain drafting vs a fixed 3-of-1 draft gate | +9.98 (t+4.9) | +4.84 (t+6.7) = 1.84% of a soak cycle |
 | ungated vs gated soak-cycle wall time | 12.26% shorter | - |
 | fixed gate's protection value | no real cost avoided in 3 paired repeats | - |
+| chain drafting vs **no** substitution (paid MTP drafting), on the carried v0.5.0 base | tg1k +24.3%, acceptance +22.9%, chain wall -7.6%, prefill and VRAM unmoved | one paired window |
+
+These are two different axes and should not be read as the same quantity. The `+9.98 / +4.84` and
+`12.26%` rows compare **ungated chain drafting against a fixed 3-of-1 draft gate** (both arms substituted).
+The last row compares **substitution against no substitution** and was measured on a binary built from your
+`v0.5.0` tag with our 73-file delta merged, so it is the number a reviewer sitting on `main` can in principle
+reproduce on their own tag. All of them are single-box and self-reported.
 
 The raw window records are in `results/`, the harness that produced them is `tools/window-harness/`
 and `tools/harness/`, and the ledger - including what we tried that did **not** work - is
@@ -82,10 +89,33 @@ I ran a mechanical forward-carry of our 73 changed files onto your `v0.5.0`:
   `prefill.cpp`, where both sides rewrote the same function differently.
 
 I am **not** going to hand you a guessed merge. The carry plan and the file-by-file conflict notes are
-in `docs/methodology/FORWARD-CARRY-V0.5.0.md`; the WIP merge exists but stays unpublished until it
-compiles on our box and the draft-substitution numbers are re-measured against a v0.5.0 base. Tell me
-which you prefer: (a) merge against a v0.4.0-era branch, (b) wait for the carried, rebuilt, re-measured
-version, or (c) review it feature by feature from the ladder, one small PR at a time.
+in `docs/methodology/FORWARD-CARRY-V0.5.0.md`. The carry has since been resolved, built at `-j40`, and
+**run on our cards against the build that serves us today**, in a binary-pair window with byte-identical
+configs. What that run found, in the parts that matter to you:
+
+- The carried tree boots our live shape **only after** taking upstream v0.5.0's placement of the checkpoint
+  books in pinned host memory. Our `(single && PF1)` gate was sized for ONE shared book of 8 checkpoints;
+  v0.5.0 gives each slot its own book of `prefill_checkpoints_per_slot(n_cells)` entries - 33 a slot at our
+  pool, so 2 slots x 33 = 66 books x 59.1/59.1 MiB = 7.623 GiB - and held on the cards that starves the
+  prefill arena: `cudaMalloc of 1285944576 bytes on device 0: out of memory`. Dropping the pool a whole
+  16384-cell rung did not help. Upstream's placement is what makes the shape fit on 2x32 GiB, and it leaves
+  more room: `1.514 / 1.436 GiB` free against our prod build's `1.067 / 0.989 GiB`.
+- With that taken, the carried build matches our prod build **inside ~1% on every throughput and acceptance
+  rail**, boots ~9 s slower, and uses ~440 MiB less VRAM per card.
+- **Draft substitution re-measured on the v0.5.0 base**, in a flag-pair window on the carried binary (live
+  ungated chain-3 vs cascade off, i.e. the paid MTP draft passes at `--fnfl-spec-d 3`): decode
+  `308.11` vs `247.81` tokens/s (**+24.3%**), acceptance `2.592` vs `2.109` (**+22.9%**), chain verification
+  wall `-7.6%`, prefill and VRAM unmoved. Recorded against us: the chain arm's minimum-concurrency rail came
+  in 13.0% lower, and boot is 6 s slower.
+- Still open, and not claimed: the big-context checkpoint **resume** answers differently on the two builds -
+  our prod build resumed a 57,271-token return from rung 49152 (`8161 tokens processed (57270 kept by the
+  shell, 43 new; 2.517 s)`) while the carried build reported 1-token steps from shallow rungs. That is a
+  difference in what the engine did, not a speedup, and the carried branch stays unpublished until it is
+  either explained or stated in the branch itself.
+
+Tell me which you prefer: (a) merge this PR as a v0.4.0-line lineage, (b) wait for the carried, rebuilt,
+re-measured version as a v0.5.0-descended branch, or (c) review it feature by feature from the ladder, one
+small PR at a time.
 
 ### Authorship disclosure (please hold us to this)
 
