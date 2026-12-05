@@ -44,8 +44,35 @@ Clone: `git clone --branch fnfl/draft-substitution-chain-on-v0.5.0` (43 MB, no b
    (`_app/immutable/assets/*`, `_app/immutable/chunks/*`, `index.html`) while the validator requires
    `bundle[hash].js`, `bundle[hash].css` and `workbox[hash].js`. The build stops at ~34% in `llama-ui-assets`. The
    branch does ship no `tools/ui/dist`; the paths the script accepts are a local pinned `dist.tar.gz`
-   (`LOCAL_ARCHIVE` / `LLAMA_UI_ARCHIVE`) or `BUILD_UI=ON` (npm build). The `BUILD_UI=ON` route is being measured
-   and its result will be recorded here rather than assumed.
+   (`LOCAL_ARCHIVE` / `LLAMA_UI_ARCHIVE`) or `BUILD_UI=ON` (npm build). Both routes were then measured, same day, same
+   clone - and neither works:
+
+   3. **`BUILD_UI=ON` is silently ignored when the download succeeds.** With `-DBUILD_UI=ON`, and again with
+      `-DBUILD_UI=ON -DUI_SOURCE_DIR=<repo>/tools/ui`, the log contains only the download sequence (`UI: archive verified
+      and extracted`, `UI: HF download succeeded, stamp updated`) and npm never runs. Nothing tells you the build you
+      asked for was skipped.
+   4. **A headless build is not possible.** `tools/server/CMakeLists.txt:54` carries
+      `add_dependencies(${TARGET} llama-ui-assets)` unconditionally, while `CMakeLists.txt:134` declares
+      `option(LLAMA_BUILD_UI "llama: build the embedded Web UI for server" OFF)`. `cmake --build build --target
+      llama-server` therefore dies at the UI target and emits no binary, even though the project's own option says the
+      embedded UI is off.
+   5. **The archive they serve is not the generation they validate.** The extracted `latest` dist self-reports
+      `build.json -> {"version":"b13007"}` - claiming the pinned generation - while its contents are SvelteKit:
+      `index.html` links `./_app/immutable/entry/start.<hash>.js`, `payload.<hash>.js` and `_app/immutable/chunks/*`.
+      `ui_validate_assets` wants `index.html`, `manifest.webmanifest`, `sw.js`, `build.json`, `version.json` and anything
+      matching `^bundle.*\.js$`, `^bundle.*\.css$`, `^workbox.*\.js$`; the archive has no `bundle*` or `workbox*` file.
+      The pin it came from (`resolve/b13/dist.tar.gz` and `.sha256`) returns 404.
+   6. **Their own UI source cannot satisfy their own validator.** In `tools/ui`: `npm ci` exit 0, `npm run build` exit 0,
+      output 64 files - `_app/`, `apple-splash-*.png`, `index.html`, `manifest.webmanifest`, `sw.js`,
+      `build.json -> {"version":"b0000"}`, `workbox-b3c04f83.js`. That is 5 of the 8 required names: no `bundle*.js`, no
+      `bundle*.css`, no `version.json`. As of 2026-12-05 there is no route - download or local build - that produces what
+      `llama-ui-assets` accepts.
+   7. **What we actually did, stated plainly.** The build that produced every measurement in this branch passed the
+      validator because `<build>/tools/ui/dist` held a real `_app/` tree taken from the engine's build tree plus three
+      placeholder files written to match the patterns: `bundle.stub.js` (18 B), `bundle.stub.css` (9 B), `workbox.stub.js`
+      (8 B). The validator matches names, not content. Consequence: that binary's embedded Web UI serves placeholder
+      bundles. All measurements here came from the HTTP completion endpoints, not the embedded UI, so the numbers are
+      unaffected - but the build was unblocked by a stub, not by a fix, and that belonged in the open.
 
 ## Open question 1 (CORRECTED 2026-12-05): the long-context resume - the first version of this section was wrong
 
