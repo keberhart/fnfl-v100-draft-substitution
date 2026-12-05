@@ -71,8 +71,20 @@ Clone: `git clone --branch fnfl/draft-substitution-chain-on-v0.5.0` (43 MB, no b
       validator because `<build>/tools/ui/dist` held a real `_app/` tree taken from the engine's build tree plus three
       placeholder files written to match the patterns: `bundle.stub.js` (18 B), `bundle.stub.css` (9 B), `workbox.stub.js`
       (8 B). The validator matches names, not content. Consequence: that binary's embedded Web UI serves placeholder
-      bundles. All measurements here came from the HTTP completion endpoints, not the embedded UI, so the numbers are
-      unaffected - but the build was unblocked by a stub, not by a fix, and that belonged in the open.
+      placeholder bundles. All measurements in this branch came from the HTTP completion endpoints, not the embedded UI,
+      so the numbers are unaffected - but the build was unblocked by a stub, not by a fix, and that belonged in the open.
+
+      8. **What does work, measured the same day - and the knob trap that hides it.** The switch the project actually honours
+      is `LLAMA_USE_PREBUILT_UI` (`CMakeLists.txt:135`, default `ON`); the script's own `HF_ENABLED` is overwritten from it
+      (`tools/ui/CMakeLists.txt:55`), so `-DHF_ENABLED=OFF` on the command line is ignored and the download runs anyway -
+      which reproduces item 1 exactly. With `-DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_BUILD_UI=OFF` the build takes the fallback
+      the script documents (`UI: no assets available - building without an embedded UI`), generates `ui.h` with
+      `LLAMA_UI_HAS_ASSETS` undefined and an empty asset table, and links a working server: `cmake --build build --target
+      llama-server` exit 0, 286 flags in `--help`, `llama-server --version` printing `commit ddc0293`. Identify builds by
+      the impl library hash, not the launcher: the thin `llama-server` launcher is byte-identical with and without embedded
+      assets (`d7d53ac7c307ed9fc44c3d0adb95c0b3` in both cases) because the assets live in `libllama-server-impl.so` -
+      235,456,312 B headless, 238,583,848 B with 70 assets. Also worth recording: this build self-reports
+      `version: 0.4.1-dev (build 13, commit ddc0293)`, i.e. the version metadata still says 0.4.1-dev on a v0.5.0 base.
 
 ## Open question 1 (CORRECTED 2026-12-05): the long-context resume - the first version of this section was wrong
 
