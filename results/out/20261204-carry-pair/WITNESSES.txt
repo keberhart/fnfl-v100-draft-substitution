@@ -1,18 +1,31 @@
 # Engine witnesses for the carried-vs-prod binary pair (2026-12-04, one leg set, byte-identical configs)
 # These are the engine's own log lines, copied verbatim from the run's per-arm boot logs.
+# CORRECTED 2026-12-05: the first version of this file read the two arms' logs together and reported only the
+# short legs for the carried build, which made it say the carried build resumed nothing deep. It did. The lines
+# below are taken from each arm's own boot log, arm by arm.
 
 PROD BUILD (arm CTRL):
-  FNFL prefill: slot 1: from a checkpoint at 49152: 8161 tokens processed (57270 kept by the shell, 43 new;
+  FNFL prefill: slot 0: from a checkpoint at 49152: 8161 tokens processed (57270 kept by the shell, 43 new;
     2.517 s); chunks (start+rows, * checkpoint): 49152+8161*; checkpoints held 4
-    (the same prompt's cold prefill: 16.34 s)
+    (the same prompt's cold prefill: 16.61 s on slot 0, 16.39 s on slot 1)
+  51 "from token 0 at 0" prefill lines: the short return legs were re-prefilled cold
   load gate: free 1.067 / 0.989 GiB
 
 CARRIED BUILD (arm CARRY):
-  15 resumed prefill lines, all at shallow rungs (99 / 104 / 157), each processing 1 new token. No large
-  resumed prefill was reported by this arm at all.
+  FNFL prefill: slot 1: from a checkpoint at 57270: 26 tokens processed (57270 kept by the shell, 26 new;
+    0.175 s); chunks (start+rows, * checkpoint): 57270+25* 57295+1; checkpoints held 7
+    (the same prompt's cold prefill: 16.52 s on both slots)
+  14 resumed prefill lines on the short legs (72 / 75 / 93 / 99 / 104 / 109 / 155 / 157), each processing 1 new
+  token, e.g. "from a checkpoint at 99: 1 tokens processed (99 kept by the shell, 1 new; 0.077 s)"
+  37 "from token 0 at 0" prefill lines
   load gate: free 1.514 / 1.436 GiB   (peak 31434 MiB/card against the prod build's 31872)
 
-SMALL CACHE-RETURN LEG (the one place the carried build did win in the expected way):
+THE RETURN LEG (A2), as the window timed it:
+  prod build : wall 2.74 s (57,313 tokens in context; 8,161 tokens re-evaluated from rung 49,152)
+  carried    : wall 0.33 s (57,296 tokens in context; 26 tokens re-evaluated from rung 57,270)
+  same 57,270-token prefix kept by the shell in both arms
+
+SMALL CACHE-RETURN LEG (the short version of the same effect):
   carried: 89 ms returning from a rung and processing 1 new token
   prod   : 166 ms re-evaluating all 156 tokens
 

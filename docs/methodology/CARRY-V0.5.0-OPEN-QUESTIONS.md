@@ -15,41 +15,76 @@ host-only regression suites (`fnfl-chain-test` 93/93, `fnfl-adaptive-test` 1645/
 PASS 0/11, `state-blob-test` PASS, `pipe-test` PASS), its CLI flag surface is identical to the prod binary (408
 flags each, empty difference both ways), and it has been run on the cards against the build that serves us today.
 
-## Open question 1, the important one: the long-context checkpoint resume behaves differently
+## Open question 1 (CORRECTED 2026-12-05): the long-context resume - the first version of this section was wrong
 
-**This branch publishes no resume improvement.** The difference is real, it is not a speedup, and it is not
-explained.
+**Erratum, and how it happened.** An earlier version of this section said this branch "produced no large resumed
+prefill" and warned that the leg timers `2,521 ms` against `188 ms` "must never be quoted as a 13x improvement".
+Both were wrong. The cause is worth naming, because it is an instrumentation failure and not a mystery: the two
+arms' engine logs were grepped together, and the first handful of hits - all from the short legs - were read as
+the whole picture. Read arm by arm from each arm's own boot log, the two builds did the same leg and the carried
+build resumed **deeper**.
 
-The prod build (our v0.4.0-line binary) resumed a 57,271-token return from a deep rung, in its own words:
+### The paired measurement (binary pair: two builds, byte-identical configs)
+
+| leg | prod-lineage binary (`CTRL`) | this branch's build (`CARRY`) |
+|---|---|---|
+| A1, cold, 57,271 tokens | 16.61 s | 16.79 s |
+| B1, cold, other slot | 16.69 s | 16.80 s |
+| **A2, return to the same 57,270-token prefix** | **2.74 s** | **0.33 s** |
+
+The engine's own words on A2, verbatim:
 
 ```
-FNFL prefill: slot 1: from a checkpoint at 49152: 8161 tokens processed (57270 kept by the shell, 43 new; 2.517 s)
-              chunks (start+rows, * checkpoint): 49152+8161*; checkpoints held 4
+CTRL  FNFL prefill: slot 0: from a checkpoint at 49152: 8161 tokens processed (57270 kept by the shell, 43 new; 2.517 s);
+                chunks (start+rows, * checkpoint): 49152+8161*; checkpoints held 4
+CARRY FNFL prefill: slot 1: from a checkpoint at 57270: 26 tokens processed (57270 kept by the shell, 26 new; 0.175 s);
+                chunks (start+rows, * checkpoint): 57270+25* 57295+1; checkpoints held 7
 ```
 
-(the same prompt cold: 16.34 s).
+Both shells kept the *same* 57,270 tokens. The entire difference is which checkpoint each engine could restore.
+Ours fell back to a rung 8,119 tokens short of the prompt end and re-evaluated all of it; this branch's build
+restored exactly at the prompt end and processed 26 tokens. That is **14.4x on the engine's own clock, 8.3x on the
+window's wall clock, 8,161 tokens re-evaluated against 26**, on the return leg. The cold legs agree to within 1%
+(16.61/16.69 s against 16.79/16.80 s), so this is not a general speedup, not a prefill difference, and not a
+sampling artifact: it is the resume path.
 
-The carried build, on the same leg, produced **no large resumed prefill at all**. Its 15 resumed lines are shallow
-rungs - 99, 104, 157 - each processing 1 new token.
+Short returns show the same shape. This branch's build resumed 14 short legs from prompt-end checkpoints (~77 ms,
+1 new token each, e.g. `from a checkpoint at 99: 1 tokens processed (99 kept by the shell, 1 new; 0.077 s)`) where
+the prod-lineage binary cold re-prefilled the same legs (51 `from token 0 at 0` re-prefills against 37; e.g. a
+156-token leg at 164 ms against 77 ms).
 
-The window instrument recorded `2,521 ms` for the prod build against `188 ms` for the carried build on that leg.
-**Those two numbers are not a 13x improvement and must never be quoted as one**: they measure different work.
-One build re-entered a deep rung and re-evaluated 8,161 tokens; the other never chose a deep rung. Where the
-carried build did win in the expected shape is the small cache-return leg: `89 ms` returning from a rung and
-processing 1 new token, against prod re-evaluating all 156 tokens in `166 ms`.
+**This resume behaviour is upstream's mechanism, not a contribution of ours.** It is stated here because a reader
+deciding whether to merge this branch needs to know which side of the merge the win is on.
 
-Hypotheses, labelled as hypotheses, not findings:
+### Why, in one line of code
 
-- v0.5.0 gives each slot its **own** book of `prefill_checkpoints_per_slot(n_cells)` entries (33 a slot at our
-  pool) in pinned host memory, while our v0.4.0 line ran **one shared** book of 8. The rung an engine can resume
-  from depends on what its book still holds, so the two builds are not choosing among the same candidates.
-- Our owner-first checkpoint eviction was tuned against the shared book; on a per-owner book it may never be the
-  deciding factor, so a mechanism we measured on one line may simply not apply on the other.
-- Moving the books to host memory changes what survives pressure, which can shift which rungs stay resumable.
+```
+our lineage   fn/runtime/prompt_plan.h:104-106  return pos > 0 && (pos % pf_span == 0 || pos == prompt_end);
+upstream v0.5.0 fn/runtime/prompt_plan.h:114-116 return pos > 0 && (pos % pf_span == 0 || pos == prompt_end - 1);
+```
 
-What would settle it: a window that records the book's held-rung set per arm on the same return leg (the
-instruments for that are in the binary-pair record already), plus the offline `checkpoints held` / `read job: ...
-checkpoints N` counts. Until then, treat resume on this branch as **open**, including if you merge it.
+Both trees keep "every multiple of 8,192, plus a prompt-end checkpoint". The prompt-end checkpoint is where they
+differ, and the server decides how deep a resume can be asked for: `n_past` is the longest common prefix the slot
+remembers (`tools/server/server-common.cpp:238` `get_common_prefix`), the server deliberately re-processes the last
+kept token (`tools/server/server-context.cpp:1813-1814`, `if (n_past == slot.task->n_tokens()) n_past--;`), and the
+engine caps the search at `keep = min(n_reuse, all.size() - 1)` (`fn/runtime/prefill.cpp:177`, then
+`checkpoint_book::latest(keep, owner)`). For a 57,271-token prompt the shell keeps 57,270 - so our prompt-end
+checkpoint, written at `pos == prompt_end` = 57,271, sits **one token deeper than the deepest resume that can be
+requested**, and is unreachable. The engine then falls back to the deepest multiple, 49,152, and re-evaluates the
+whole 8,119-token tail. Upstream writes that checkpoint at `prompt_end - 1`, exactly where the resume can reach it.
+
+### What is still open here
+
+- **Adoption on our own line is untested.** Taking just the `prompt_end - 1` placement onto the v0.4.0 tree and
+  pricing it in a binary-pair window is the experiment that isolates the one line. Until that is run, the 8.3x
+  belongs to this branch's build, not to the binary serving our box.
+- **The book's share is not separated from the placement rule's.** This branch also runs a per-slot book -
+  `model::prefill_checkpoints_per_slot(n_cells) = n_cells / 8192 + 1`, 33 entries a slot at our pool - in pinned
+  host memory, and the deep leg's own census read `checkpoints held 4` against `7`. Both plausibly contribute;
+  only the placement line is proven to matter by the arithmetic above. Our older owner-first eviction was tuned
+  against one shared 8-entry book and may be beside the point here.
+- **Not claimed:** any cross-era comparison. `+9.98 / +4.84 tokens/s` and `12.26% cycle wall` from the v0.4.0 line
+  price *ungated chain drafting against a fixed 3-of-1 draft gate*; the 8.3x / 14.4x here price *resume depth*.
 
 ## Open question 2: capacity/placement is settled here, and it invalidates an older published claim
 
