@@ -13,7 +13,7 @@ thinking-budget work and our draft-substitution hooks edit the same functions.
 It builds **on the machine that built it** (`-j40`, exit 0, 0 error lines, 8 warnings, all of them also present in
 the prod build), it passes the host-only regression suites (`fnfl-chain-test` 93/93, `fnfl-adaptive-test` 1645/1645,
 `fnfl-safety safety-test all` PASS 0/11, `state-blob-test` PASS, `pipe-test` PASS), its CLI flag surface is identical
-to the prod binary (408 flags each, empty difference both ways), and it has been run on the cards against the build
+to the prod binary (286 option lines each under `llama-server --help | grep -cE '^ *--'`, 478 flag tokens each under `grep -oE '\-\-[a-z0-9-]+' | wc -l`, empty difference both ways), and it has been run on the cards against the build
 that serves us today.
 
 **Disclosure on that build claim (added 2026-12-05 after testing a clean clone):** the build only passed on that
