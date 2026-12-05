@@ -10,10 +10,42 @@ theirs our production tree) rather than by replaying an old cumulative patch: 32
 11 clean 3-way merges, 23 pure additions, 7 files / 15 regions genuinely conflicted - because upstream's GLFL16
 thinking-budget work and our draft-substitution hooks edit the same functions.
 
-It builds (`-j40`, exit 0, 0 error lines, 8 warnings, all of them also present in the prod build), it passes the
-host-only regression suites (`fnfl-chain-test` 93/93, `fnfl-adaptive-test` 1645/1645, `fnfl-safety safety-test all`
-PASS 0/11, `state-blob-test` PASS, `pipe-test` PASS), its CLI flag surface is identical to the prod binary (408
-flags each, empty difference both ways), and it has been run on the cards against the build that serves us today.
+It builds **on the machine that built it** (`-j40`, exit 0, 0 error lines, 8 warnings, all of them also present in
+the prod build), it passes the host-only regression suites (`fnfl-chain-test` 93/93, `fnfl-adaptive-test` 1645/1645,
+`fnfl-safety safety-test all` PASS 0/11, `state-blob-test` PASS, `pipe-test` PASS), its CLI flag surface is identical
+to the prod binary (408 flags each, empty difference both ways), and it has been run on the cards against the build
+that serves us today.
+
+**Disclosure on that build claim (added 2026-12-05 after testing a clean clone):** the build only passed on that
+machine because `tools/ui/dist` had already been seeded from the engine's build tree, and because the host pins
+cudart 12.8 headers. A **fresh clone of this branch**, built on the same box the same day, does not get that far -
+see "Reproducing the build on a clean clone" below. Both blockers are in code this branch inherited, not in the
+delta it adds.
+
+## Reproducing the build on a clean clone (measured 2026-12-05)
+
+Clone: `git clone --branch fnfl/draft-substitution-chain-on-v0.5.0` (43 MB, no build outputs), configure
+`cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DCMAKE_C_COMPILER=gcc-13
+-DCMAKE_CXX_COMPILER=g++-13 -DCMAKE_CUDA_COMPILER=nvcc -DCMAKE_CUDA_HOST_COMPILER=g++-13
+-DCMAKE_CUDA_ARCHITECTURES=70`, then `cmake --build build -j40`. Two blockers, in order:
+
+1. **cudart >= 12.5 host headers, unguarded.** The engine resolves driver entry points with
+   `cudaGetDriverEntryPointByVersion` at five sites (`fn/model/kv_pool.cpp:39`, `fn/runtime/cache_util.cpp:53,55,67`,
+   `fn/runtime/target.cpp:53`) — an API added in CUDA 12.5 — while `fn/CMakeLists.txt:10` only asks for
+   `find_package(CUDAToolkit REQUIRED)`. On a box with CUDA 12.4 headers (this box's system toolkit is
+   `cuda_12.4.r12.4`) configure succeeds and the build dies at ~24% with
+   `error: 'cudaGetDriverEntryPointByVersion' was not declared in this scope`. Workaround used here, undocumented in
+   this branch until now: `-DCMAKE_CXX_FLAGS="-isystem <cudart-12.8>/include" -DCUDA_cudart_LIBRARY=<cudart-12.8>/lib/libcudart.so`.
+   This code and this gap are upstream's (present at `v0.4.0` and `v0.5.0`); this branch does not touch those files.
+2. **UI assets cannot be satisfied from the pinned bucket.** `scripts/ui-assets.cmake` tries the pinned bucket tag
+   first, then falls back to `latest`; on the day tested, the pinned tag's checksum download failed
+   (`UI: download dist.tar.gz.sha256 from b13 failed: "HTTP response code said error"`), the `latest` archive
+   verified and extracted (65 files), and the validator then refused it because the archive is a SvelteKit layout
+   (`_app/immutable/assets/*`, `_app/immutable/chunks/*`, `index.html`) while the validator requires
+   `bundle[hash].js`, `bundle[hash].css` and `workbox[hash].js`. The build stops at ~34% in `llama-ui-assets`. The
+   branch does ship no `tools/ui/dist`; the paths the script accepts are a local pinned `dist.tar.gz`
+   (`LOCAL_ARCHIVE` / `LLAMA_UI_ARCHIVE`) or `BUILD_UI=ON` (npm build). The `BUILD_UI=ON` route is being measured
+   and its result will be recorded here rather than assumed.
 
 ## Open question 1 (CORRECTED 2026-12-05): the long-context resume - the first version of this section was wrong
 
