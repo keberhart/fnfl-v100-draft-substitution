@@ -119,7 +119,9 @@ add_library(fnfl-runtime STATIC
     runtime/pace.h
     runtime/pace_test.cpp
     runtime/pipe.cpp
-    runtime/pipe.h)
+    runtime/pipe.h
+    runtime/state_blob.cpp
+    runtime/state_blob.h)
 fnfl_target_flags(fnfl-runtime)
 target_link_libraries(fnfl-runtime PUBLIC fnfl-model fnfl-vision fnfl-borrowed fnfl-quant fnfl-kernels-embed fnfl-link
     CUDA::nvtx3)  # TTTS7: the host phases' ranges (header-only NVTX 3)
@@ -182,7 +184,9 @@ add_executable(fnfl-safety EXCLUDE_FROM_ALL
     runtime/pipe.cpp
     runtime/safety_test.cpp
     runtime/safety_test.h
-    runtime/stage_wire.cpp)
+    runtime/stage_wire.cpp
+    runtime/state_blob.cpp
+    runtime/state_blob.h)
 fnfl_target_flags(fnfl-safety)
 target_compile_definitions(fnfl-safety PRIVATE FNFL_LIFETIME=1 FNFL_TEST_HOOKS=1 FNFL_LINK_TEST_HOST_ONLY=1)
 target_link_libraries(fnfl-safety PRIVATE PkgConfig::UCX Threads::Threads)

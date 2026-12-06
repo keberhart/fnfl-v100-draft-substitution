@@ -1394,6 +1394,35 @@ int32_t engine::split_budget(int32_t slot) const {
     return think_budget(x, b < 1 && x.steps.empty() ? 1 : b);
 }
 
+run_status engine::state_adopt(int32_t slot, const void * blob, int64_t bytes,
+                               const std::vector<int32_t> & tokens) {
+    if (!slot_ok(slot) || blob == nullptr || bytes < 1 || tokens.empty()) {
+        return failed(run_status::bad_request, "state adopt: no such slot, blob or prefix");
+    }
+    slot_rt & x = s_[size_t(slot)];
+    if (x.job.live) { // as truncate: a slot with a read in progress is not adoptable
+        return failed(run_status::bad_request,
+                      "state adopt: slot " + std::to_string(slot) + "'s read is in progress");
+    }
+    pace_leave(slot); // APF1: a request boundary: the slot is out of the writers
+    finish(x, "a state blob takes the slot");
+    int64_t    n = 0;
+    std::string e;
+    if (!pf_->state_adopt(*x.t, static_cast<const uint8_t *>(blob), bytes, tokens, n, e)) {
+        return failed(run_status::error, "state adopt: " + e);
+    }
+    // THE PLUMBING P1b LEFT OUT. The engine holds the blob's rows from here, so the slot says so in
+    // the words its own guard reads: !valid, keep = the blob's tokens. history(), truncate's !valid
+    // branch, SV1's state check and the prefill's held/held_tok all agree on that one view, so the
+    // next prefill arrives with n_reuse = n, passes, and begin() restores through the ordinary path
+    // (rewind keeps the KV just uploaded, load installs the checkpoint's GDN, restored sets N = n).
+    // keep is cleared by that request the way an extension's is, and the ledger owns the depth after.
+    x.valid = false;
+    x.keep.assign(tokens.begin(), tokens.begin() + size_t(n));
+    x.ended = false;
+    return run_status::ok;
+}
+
 run_status engine::truncate(int32_t slot, int32_t n_keep) {
     if (!slot_ok(slot) || n_keep < 0) {
         return failed(run_status::bad_request, "truncate: slot " + std::to_string(slot));

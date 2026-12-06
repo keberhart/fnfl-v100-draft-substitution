@@ -115,6 +115,8 @@ struct server_slot {
 
     std::function<void(int /* id_slot */)>   callback_on_release;
     std::function<void(const server_slot &)> callback_on_reset; // called before reset()
+    // PC1: server_context installs this to snapshot the slot's engine state before a release resets it
+    std::function<void(const server_slot &, const char *)> cache_pc_dump;
 
     // this is for printing timings with slot progress, not part of metrics
     int64_t t_print_last = 0;
@@ -171,6 +173,12 @@ struct server_slot {
             GGML_ASSERT(task);
 
             SLT_INF(*this, "stop processing: n_tokens = %d, truncated = %d\n", prompt.n_tokens(), truncated);
+
+            // PC1: the answered prompt's state is alive here (reset() and any engine release follow), and
+            // reset() does not touch prompt.tokens - keep it while the answer still rides in the prompt
+            if (cache_pc_dump) {
+                cache_pc_dump(*this, "release");
+            }
 
             t_last_used = ggml_time_us();
 
@@ -395,6 +403,148 @@ private:
     // the next reader's chunk staged ahead). Off (the one-card and cached configurations): MU1's and MXMU1's loop
     bool tu_resident = false;
     int32_t tu_version = 1; // +1 per accepted POST /props
+
+    // PC1 (--fnfl-pc): the prompt-keyed state cache over the engine's blob API (fn/fnfl.h fnfl_state_*).
+    // Every site runs on the task thread (the init-time reset fires it with an empty prompt, and it skips);
+    // the dump's copy costs what a checkpoint save costs (w158: ~1.9 s per 105k), inline, between tasks.
+    struct fnfl_pc_entry {
+        std::vector<uint8_t> blob;   // fnfl_state_dump's bytes, state exactly at tokens.size()
+        llama_tokens         tokens; // the prompt they belong to (kept for the prefix match)
+        int64_t              t_last  = 0;
+    };
+    std::vector<fnfl_pc_entry> fnfl_pc;
+    int64_t fnfl_pc_bytes = 0; // the blobs' sum, against cache_ram_mib
+
+    // the budget (MiB; -1: no limit; 0: disabled even with the flag)
+    int64_t fnfl_pc_budget() const {
+        return params_base.cache_ram_mib < 0 ? -1 :
+               int64_t(params_base.cache_ram_mib) * 1024 * 1024;
+    }
+
+    void fnfl_pc_evict(const char * why) {
+        const int64_t budget = fnfl_pc_budget();
+        while (budget >= 0 && fnfl_pc_bytes > budget && fnfl_pc.size() > 1) {
+            size_t oldest = 0;
+            for (size_t i = 1; i < fnfl_pc.size(); i++) {
+                if (fnfl_pc[i].t_last < fnfl_pc[oldest].t_last) {
+                    oldest = i;
+                }
+            }
+            fnfl_pc_bytes -= int64_t(fnfl_pc[oldest].blob.size());
+            SRV_INF("fnfl-pc (%s): budget over, dropped a %zu-token entry, %lld MiB held\n", why,
+                    fnfl_pc[oldest].tokens.size(), (long long) (fnfl_pc_bytes / (1024 * 1024)));
+            fnfl_pc.erase(fnfl_pc.begin() + oldest);
+        }
+    }
+
+    // the slot's live engine state into a cache entry keyed by the slot's prompt; quiet no-op when the
+    // slot is empty, not held (fnfl_slot_held is the engine's own liveness), images, busy, or split
+    void fnfl_pc_dump(const server_slot & slot, const char * why) {
+        if (!params_base.fnfl.prompt_cache || engine == nullptr) {
+            return;
+        }
+        const llama_tokens & tokens = slot.prompt.tokens.get_tokens();
+        if (tokens.empty() || fnfl_slot_held(engine, slot.id) <= 0) {
+            return;
+        }
+        std::string       err;
+        const int64_t     bytes = fnfl_state_bytes(engine, slot.id, err);
+        if (bytes < 0) {
+            SRV_INF("fnfl-pc (%s, slot %d): no blob (%s)\n", why, slot.id, err.c_str());
+            return;
+        }
+        const int64_t budget = fnfl_pc_budget();
+        if (budget >= 0 && bytes > budget) {
+            SRV_INF("fnfl-pc (%s, slot %d): %lld MiB alone exceeds the budget, not kept\n", why, slot.id,
+                    (long long) (bytes / (1024 * 1024)));
+            return;
+        }
+        fnfl_pc_entry e;
+        e.blob.resize((size_t) bytes);
+        // timed because what PC1 now asks of the dump is a money question: the state of a 200k-token
+        // conversation is ~4.4 GiB crossing the bus, and w162-p1c could not say what that costs - the
+        // only numbers on hand were whole-turn walls, which were not comparable (one arm stopped at
+        // eos, the other at the token cap), and that is how a transfer cost I had no right to claim
+        // got written down and taken back again (record 9d305ed). So the dump reports its own time,
+        // beside the byte count that produced it.
+        const int64_t t_dump0 = ggml_time_us();
+        if (fnfl_state_dump(engine, slot.id, e.blob.data(), bytes, err) != FNFL_OK) {
+            SRV_INF("fnfl-pc (%s, slot %d): dump failed (%s)\n", why, slot.id, err.c_str());
+            return;
+        }
+        e.tokens = tokens;
+        e.t_last = ggml_time_us();
+        for (fnfl_pc_entry & x : fnfl_pc) { // the same prompt again replaces its entry
+            if (x.tokens == e.tokens) {
+                fnfl_pc_bytes -= int64_t(x.blob.size());
+                x.blob = std::move(e.blob);
+                fnfl_pc_bytes += int64_t(x.blob.size());
+                x.t_last     = e.t_last;
+                fnfl_pc_evict(why);
+                return;
+            }
+        }
+        fnfl_pc_bytes += bytes;
+        fnfl_pc.push_back(std::move(e));
+        SRV_INF("fnfl-pc (%s, slot %d): kept %zu tokens (%lld bytes), %zu entries, %lld MiB, dump %.1f ms\n",
+                why, slot.id, tokens.size(), (long long) bytes, fnfl_pc.size(),
+                (long long) (fnfl_pc_bytes / (1024 * 1024)), (ggml_time_us() - t_dump0) / 1000.0);
+        fnfl_pc_evict(why);
+    }
+
+    // the deepest cached state whose tokens are a strict prefix of the task's, and the slot does not
+    // already cover in place; adoption is the engine's job from there (begin's own prefix-hash check is
+    // the final arbiter), so a failure only costs the full prefill
+    void fnfl_pc_adopt(server_slot & slot) {
+        if (!params_base.fnfl.prompt_cache || engine == nullptr || !slot.task) {
+            return;
+        }
+        const llama_tokens & task_tokens = slot.task->tokens.get_tokens();
+        if (task_tokens.empty()) {
+            return;
+        }
+        const size_t n_slot_held =
+            slot.prompt.tokens.get_common_prefix(slot.task->tokens); // what the slot already answers for
+        size_t pick = fnfl_pc.size(); // deepest wins; ties keep the earlier entry (deterministic)
+        for (size_t i = 0; i < fnfl_pc.size(); i++) {
+            const llama_tokens & e = fnfl_pc[i].tokens;
+            if (e.empty() || e.size() > task_tokens.size() || server_common_prefix(e, task_tokens) != e.size()) {
+                continue; // not a strict prefix of the task's prompt
+            }
+            if (e.size() <= n_slot_held) {
+                continue; // the slot itself already carries it; the engine resumes in place
+            }
+            if (pick == fnfl_pc.size() || e.size() > fnfl_pc[pick].tokens.size()) {
+                pick = i;
+            }
+        }
+        if (pick == fnfl_pc.size()) {
+            return;
+        }
+        std::string       err;
+        const llama_tokens & pfx = fnfl_pc[pick].tokens; // the tokens the blob's rows stand for
+        const int64_t          t_adopt0 = ggml_time_us(); // the same money question, other direction
+        if (fnfl_state_adopt(engine, slot.id, fnfl_pc[pick].blob.data(), (int64_t) fnfl_pc[pick].blob.size(),
+                              pfx.data(), (int64_t) pfx.size(), err) != FNFL_OK) {
+            SRV_INF("fnfl-pc (slot %d): adopting %zu tokens failed (%s); full prefill follows\n", slot.id,
+                    fnfl_pc[pick].tokens.size(), err.c_str());
+            return;
+        }
+        fnfl_pc[pick].t_last = ggml_time_us();
+        // P1c: the engine's side of an adopt is only half of it. Everything the launch computes from
+        // here - n_past, fnfl_truncate, prompt_keep_first, BG1's splice and SV1's state check - reads
+        // slot.prompt.tokens, so the server's view has to become the adopted prefix or it keeps
+        // arithmetic for the conversation the slot was serving when this task arrived (w161-micro,
+        // run 20261120-124217: the marker fired, then the prefill came in with the few tokens the two
+        // conversations shared and the engine refused it). The answers go with the prompt they answered
+        // (prompt_clear's pairing is the precedent): BG1 has nothing to splice here, exactly as before.
+        slot.prompt.tokens = server_tokens(pfx);
+        slot.answers.clear();
+        slot.tu_prefix     = (int32_t) pfx.size(); // computed at launch from the prompt this replaced
+        SRV_INF("fnfl-pc (slot %d): adopted %zu of %zu task tokens in %.1f ms (%lld MiB uploaded); "
+                "the engine resumes from there\n", slot.id, fnfl_pc[pick].tokens.size(), task_tokens.size(),
+                (ggml_time_us() - t_adopt0) / 1000.0, (long long) (fnfl_pc[pick].blob.size() / (1024 * 1024)));
+    }
 
     mutable std::mutex tu_props_mutex;
     json               tu_props = json::object(); // the effective values (tu_publish)
@@ -624,6 +774,9 @@ private:
                     metrics_on_prediction(slot);
                 }
             };
+
+            // PC1: the release path snapshots the answered prompt's state before anything resets it
+            slot.cache_pc_dump = [this](const server_slot & s, const char * why) { fnfl_pc_dump(s, why); };
 
             slot.reset();
         }
@@ -1130,6 +1283,9 @@ private:
         slot.tu_cancel         = false;
         slot.tu_finishing      = false;
 
+        // PC1: deepest first; the engine resumes from the blob's n, no server-side reuse plumbing
+        fnfl_pc_adopt(slot);
+
         SLT_INF(slot, "%s", "processing task\n");
         return true;
     }
@@ -1574,6 +1730,16 @@ private:
                         SRV_DBG("requested slot is unavailable, defer task, id_task = %d\n", id_task);
                         queue_tasks.defer(std::move(task));
                         break;
+                    }
+
+                    // PC1: a diverged task will wipe this idle slot's engine state at begin; snapshot it
+                    // first unless the task extends it (an extension keeps the state where it is)
+                    if (params_base.fnfl.prompt_cache && !slot->prompt.tokens.empty()
+                            && fnfl_slot_held(engine, slot->id) > 0) {
+                        if (slot->prompt.tokens.get_common_prefix(task.tokens)
+                                < slot->prompt.tokens.size()) { // a divergence wipes the slot's state at begin
+                            fnfl_pc_dump(*slot, "evict");
+                        }
                     }
 
                     if (!launch_slot_with_task(*slot, std::move(task))) {
