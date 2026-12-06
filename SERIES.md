@@ -11,16 +11,20 @@ carry; this branch is the version you actually consume.
 
 ## The rungs
 
+Flags are listed by their **canonical (s10) names**. Each landed at its own rung under its legacy
+spelling (`--fnfl-cascade-*`, `--fnfl-adaptive-*`, `--fnfl-pc`); since s10 the old spellings are
+accepted only as deprecated aliases - the full old→new table is in "Renamed switches (s10)" below.
+
 | rung | commit | delta | what it gives you | flags it adds | test in the tree |
 |---|---|---|---|---|---|
-| s1 | `92bd54b` | 14 files, +1100/−11 | engine state blob: dump / adopt a slot's engine state, so an answered prompt's prefix is kept instead of re-eaten | `--fnfl-pc` | `fn/runtime/state_blob.cpp` (host-checked blob format) |
+| s1 | `92bd54b` | 14 files, +1100/−11 | engine state blob: dump / adopt a slot's engine state, so an answered prompt's prefix is kept instead of re-eaten | `--fnfl-state-cache` | `fn/runtime/state_blob.cpp` (host-checked blob format) |
 | s2 | `c98eb34` | 25 files, +677/−65 | host embedding table (PLE) placed IQ4_NL -> Q8_0, `ple_row_bytes` 90 -> 170, load gate, plus the IQ3 quant dispatch fix and the perplexity arm | (none) | `fn/kernels/ple/ple_test.cpp`, `fn/kernels/experts/experts_test.cpp` |
 | s3 | `8df3540` | 6 files, +174/−7 | expert-profile map_hint fix (IQ3E-Q8D `map_hint 0`, not the −1 sentinel: load-bearing), vocabulary-head Q6_K/Q8_0 dense cases, probe hooks at the head/hc/samp fault sites | (none) | `fn/kernels/dense/dense_test.cpp`, `fn/kernels/experts/experts_test.cpp` |
 | s4 | `ea0d3f7` | 20 files, +741/−51 | vision projector host pin + block-stage streaming | `--fnfl-mmproj-host`, `--fnfl-mmproj-host-stream`, `--fnfl-mmproj-host-chunk` | `fn/vision/vision_test_gpu.cpp` |
 | s5 | `8d4f126` | 2 files, +57/−5 | vision borrow-arena leak fixes (`unborrow()` frees every non-null arena; `borrow()` records only what it allocated) | (none) | covered by the vision test |
-| s6 | `85fbbaa` | 8 files, +565/−31 | draft-step telemetry (d/a ride out of every step) and draft substitution modes off/append/substitute | `--fnfl-cascade-ngram`, `--fnfl-cascade-mode`, `--fnfl-cascade-lead`, `--fnfl-cascade-cap`, `--fnfl-cascade-min-order` | `fn/runtime/cascade_ngram.h` host-side lookup unit |
-| s7 | `9e79ab7` | 15 files, +1369/−8 | adaptive draft depth (default off, bit-identical when off) + the CPU-only draft subset coverage audit tool | `--fnfl-adaptive-d`, `--fnfl-adaptive-window`, `--fnfl-adaptive-margin`, `--fnfl-adaptive-cooldown`, `--fnfl-cascade-adaptive` | `fn/runtime/adaptive_depth_test.cpp`, `tools/adaptive-sim/gen_test.py` |
-| s8 | `68f4e53` | 12 files, +1076/−30 | host-built draft chain (mode 3: whole draft prefix from gated lookup links, paying no MTP draft pass) + the band-conditional chain gate | `--fnfl-cascade-chain`, `--fnfl-cascade-chain-min-gen` | `fn/runtime/cascade_chain_test.cpp` |
+| s6 | `85fbbaa` | 8 files, +565/−31 | draft-step telemetry (d/a ride out of every step) and draft substitution modes off/append/substitute | `--fnfl-draft-chain-ngram`, `--fnfl-draft-chain-mode`, `--fnfl-draft-chain-lead`, `--fnfl-draft-chain-cap`, `--fnfl-draft-chain-min-order` | `fn/runtime/cascade_ngram.h` host-side lookup unit |
+| s7 | `9e79ab7` | 15 files, +1369/−8 | adaptive draft depth (default off, bit-identical when off) + the CPU-only draft subset coverage audit tool | `--fnfl-draft-depth-max`, `--fnfl-draft-depth-window`, `--fnfl-draft-depth-margin`, `--fnfl-draft-depth-cooldown`, `--fnfl-draft-chain-adaptive` | `fn/runtime/adaptive_depth_test.cpp`, `tools/adaptive-sim/gen_test.py` |
+| s8 | `68f4e53` | 12 files, +1076/−30 | host-built draft chain (mode 3: whole draft prefix from gated lookup links, paying no MTP draft pass) + the band-conditional chain gate | `--fnfl-draft-chain-depth`, `--fnfl-draft-chain-min-gen` | `fn/runtime/cascade_chain_test.cpp` |
 
 | s9 | provenance headers | 56 files, +224 | a four-line authored-or-modified notice at the head of every file this fork line touched | (none) | (n/a) |
 | s10 | flag rename | `common/arg.cpp`, `common/fnfl_flag_test.cpp` | our switches speak upstream's vocabulary; the old spellings stay accepted as deprecated aliases | `--fnfl-draft-chain-*`, `--fnfl-draft-depth-*`, `--fnfl-state-cache` | `fnfl-flag-test` |
