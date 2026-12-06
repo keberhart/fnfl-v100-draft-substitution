@@ -43,6 +43,21 @@ set(UI_H   "${CMAKE_CURRENT_BINARY_DIR}/ui.h")
 # build-time host executable is needed (works in any cross-compile setup).
 # The script uses copy_if_different semantics, so the library below only
 # recompiles when the generated contents actually change.
+# The asset script's own switches are named BUILD_UI and HF_ENABLED. Both were overwritten here
+# unconditionally from the project switches, so -DBUILD_UI=ON and -DHF_ENABLED=OFF looked effective
+# while the command line still received OFF and the download still ran. Forward whatever the user
+# actually passed, and name the project switch that controls the same thing.
+set(_ui_build_to "${LLAMA_BUILD_UI}")
+set(_ui_hf_to    "${LLAMA_USE_PREBUILT_UI}")
+if(DEFINED BUILD_UI)
+    set(_ui_build_to "${BUILD_UI}")
+    message(NOTICE "UI: -DBUILD_UI=${BUILD_UI} forwarded to asset provisioning; the project switch is -DLLAMA_BUILD_UI=${LLAMA_BUILD_UI}")
+endif()
+if(DEFINED HF_ENABLED)
+    set(_ui_hf_to "${HF_ENABLED}")
+    message(NOTICE "UI: -DHF_ENABLED=${HF_ENABLED} forwarded to asset provisioning; the project switch is -DLLAMA_USE_PREBUILT_UI=${LLAMA_USE_PREBUILT_UI}")
+endif()
+
 add_custom_target(llama-ui-assets ALL
     BYPRODUCTS ${UI_CPP} ${UI_H}
     COMMAND ${CMAKE_COMMAND}
@@ -52,8 +67,8 @@ add_custom_target(llama-ui-assets ALL
         "-DLLAMA_BUILD_NUMBER=${LLAMA_BUILD_NUMBER}"
         "-DHF_BUCKET=${LLAMA_UI_HF_BUCKET}"
         "-DHF_VERSION=${HF_UI_VERSION}"
-        "-DHF_ENABLED=${LLAMA_USE_PREBUILT_UI}"
-        "-DBUILD_UI=${LLAMA_BUILD_UI}"
+        "-DHF_ENABLED=${_ui_hf_to}"
+        "-DBUILD_UI=${_ui_build_to}"
         "-DLLAMA_UI_GZIP=${LLAMA_UI_GZIP}"
         "-DLOCAL_ARCHIVE=${LLAMA_UI_ARCHIVE}"
         "-DLOCAL_SHA256=${LLAMA_UI_ARCHIVE_SHA256}"
