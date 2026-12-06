@@ -17,7 +17,7 @@ Run: python3 tools/adaptive-sim/gen_test.py
 import json, pathlib
 
 HERE = pathlib.Path(__file__).resolve()
-ROOT = HERE.parents[2]  # worktree root (tools/adaptive-sim/gen_test.py)
+ROOT = HERE.parents[2]  # repo root (tools/adaptive-sim/gen_test.py)
 SOAK = ROOT.parent / "out" / "20261203-live-soak" / "soak.json"
 OUT = ROOT / "fn" / "runtime" / "adaptive_depth_test.cpp"
 
