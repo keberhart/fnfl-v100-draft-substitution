@@ -3,8 +3,8 @@
 > state with its own delta, flags, and shipped test (see `SERIES.md`). It is the published form of the engine
 > lineage that powers our production serving box today (cutover 2026-12-06; the build verified through a
 > gated install-verify window). Methodology, provenance, and authorship disclosure: `docs/`, `NOTICE`,
-> `AUTHORSHIP.json`. The earlier 0.4.0-era published line remains on `fnfl/prod-lineage` until the repo owner
-> flips the default branch to this one.
+> `AUTHORSHIP.json`. The earlier 0.4.0-era published line remains on `fnfl/prod-lineage`; the repository's
+> default branch now points at this one.
 
 <p align="center">
 <img src="media/fnfl-logo.jpg" alt="FNFL logo: a mascot in a cowboy hat riding a Tesla V100 like a rocket" width="480">
