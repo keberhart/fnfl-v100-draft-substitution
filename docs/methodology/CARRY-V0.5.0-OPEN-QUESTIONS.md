@@ -62,11 +62,16 @@ Clone: `git clone --branch fnfl/draft-substitution-chain-on-v0.5.0` (43 MB, no b
       `ui_validate_assets` wants `index.html`, `manifest.webmanifest`, `sw.js`, `build.json`, `version.json` and anything
       matching `^bundle.*\.js$`, `^bundle.*\.css$`, `^workbox.*\.js$`; the archive has no `bundle*` or `workbox*` file.
       The pin it came from (`resolve/b13/dist.tar.gz` and `.sha256`) returns 404.
-   6. **Their own UI source cannot satisfy their own validator.** In `tools/ui`: `npm ci` exit 0, `npm run build` exit 0,
-      output 64 files - `_app/`, `apple-splash-*.png`, `index.html`, `manifest.webmanifest`, `sw.js`,
-      `build.json -> {"version":"b0000"}`, `workbox-b3c04f83.js`. That is 5 of the 8 required names: no `bundle*.js`, no
-      `bundle*.css`, no `version.json`. As of 2026-12-05 there is no route - download or local build - that produces what
-      `llama-ui-assets` accepts.
+   6. **Their own UI source does satisfy their own validator - CORRECTED 2026-12-06.** An earlier version of this item said
+      the local npm build produces "5 of the 8 required names". That was read off the top level of the dist tree, and
+      `ui_validate_assets` walks it recursively. Measured recursively, a build-system npm build (`UI: running npm ci`,
+      `UI: running npm run build`, `UI: npm build succeeded`, `UI: embedded 70 assets`, exit 0) yields 70 files that
+      satisfy all eight names: `index.html`, `manifest.webmanifest`, `sw.js`, `build.json`, `version.json`,
+      `_app/immutable/bundle.<hash>.js`, `_app/immutable/assets/bundle.<hash>.css`, `workbox-<hash>.js`. The route that
+      actually fails is the **download** route: the `latest` archive's 294 files contain `version.json` but no
+      `bundle*.js`, no `bundle*.css` and no `workbox*.js` - checked recursively - and item 3 means `BUILD_UI=ON` never
+      reaches npm to produce a good tree. So there are two working configurations (build the UI locally, or build with no
+      embedded UI) and one that reliably breaks (let it download).
    7. **What we actually did, stated plainly.** The build that produced every measurement in this branch passed the
       validator because `<build>/tools/ui/dist` held a real `_app/` tree taken from the engine's build tree plus three
       placeholder files written to match the patterns: `bundle.stub.js` (18 B), `bundle.stub.css` (9 B), `workbox.stub.js`
