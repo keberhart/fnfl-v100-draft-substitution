@@ -4462,6 +4462,65 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
             params.fnfl.cascade_min_order = value;
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    // FNFL (J12): adaptive speculative depth from the lagging accept-rate stream (STATUS §14; the policy
+    // core is fn/runtime/adaptive_depth.h). 0 off: the fixed --fnfl-spec-d semantics, bit-identical.
+    add_opt(common_arg(
+        {"--fnfl-adaptive-d"}, "N",
+        "FNFL (J12): 0 off (default: the fixed --fnfl-spec-d, the behaviour without the switch exactly) | "
+        "1 on: the lagging accept-rate controller adjusts the speculative depth around --fnfl-spec_d "
+        "(AIMD shape, bounds 1..4, per-slot, host-side only; see --fnfl-adaptive-window/cooldown/margin)",
+        [](common_params & params, int value) {
+            if (value != 0 && value != 1) {
+                throw std::invalid_argument("--fnfl-adaptive-d is 0|1");
+            }
+            params.fnfl.adaptive_d = value == 1;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
+        {"--fnfl-adaptive-window"}, "N",
+        "FNFL (J12): the controller's accept-rate / per-position EMA time constant in speculative steps "
+        "(8..512; default: 64)",
+        [](common_params & params, int value) {
+            if (value < 8 || value > 512) {
+                throw std::invalid_argument("--fnfl-adaptive-window is 8..512");
+            }
+            params.fnfl.adaptive_window = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
+        {"--fnfl-adaptive-cooldown"}, "N",
+        "FNFL (J12): speculative steps the controller must wait between policy changes, the anti-flapping "
+        "cooldown (4..512; default: 64)",
+        [](common_params & params, int value) {
+            if (value < 4 || value > 512) {
+                throw std::invalid_argument("--fnfl-adaptive-cooldown is 4..512");
+            }
+            params.fnfl.adaptive_cooldown = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
+        {"--fnfl-adaptive-margin"}, "N",
+        "FNFL (J12): the EV hysteresis band a depth change must clear, per-mille of accepted tokens a step "
+        "(0..400; coarse by the anti-overfit law; default: 50)",
+        [](common_params & params, int value) {
+            if (value < 0 || value > 400) {
+                throw std::invalid_argument("--fnfl-adaptive-margin is 0..400");
+            }
+            params.fnfl.adaptive_margin = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
+        {"--fnfl-cascade-adaptive"}, "N",
+        "FNFL (J12): 0 off (default: --fnfl-cascade-min-order stays fixed) | 1 on: the substitution gate's "
+        "min-order couples to the hit-quality / fired-rate EMAs, held or moved one notch within 2..4 "
+        "(loosen on strong hits, tighten on weak; host-side integer compares only)",
+        [](common_params & params, int value) {
+            if (value != 0 && value != 1) {
+                throw std::invalid_argument("--fnfl-cascade-adaptive is 0|1");
+            }
+            params.fnfl.cascade_adaptive = value == 1;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
     // FNFL (MUP1 piece 3): small reads beside writers in one step
     add_opt(
         common_arg(

@@ -20,6 +20,7 @@
 // with its message and forgets the checkpoints; the next prefill resets the slot (target::reset) and re-prefills.
 
 #include "fn/kernels/samp/samp.h"
+#include "fn/runtime/adaptive_depth.h" // J12
 #include "fn/runtime/cascade_ngram.h"
 #include "fn/runtime/joint.h"
 #include "fn/runtime/pace.h"
@@ -155,6 +156,16 @@ struct engine_config {
     int32_t cascade_mode      = 1;
     int32_t cascade_lead      = 2;
     int32_t cascade_min_order = 2;
+    // J12 (--fnfl-adaptive-d 0|1 default 0, --fnfl-adaptive-window N spec steps, --fnfl-adaptive-cooldown M,
+    // --fnfl-adaptive-margin per-mille EV band, --fnfl-cascade-adaptive 0|1 default 0): the lagging
+    // accept-rate controller for spec_d and the substitution gate coupling (fn/runtime/adaptive_depth.h).
+    // Off is the behaviour without the switches exactly: depth_or / order_or return the config values
+    // above and the controllers are never observed.
+    bool     adaptive_d       = false;
+    int32_t  adaptive_window   = 64;  // 8..512, the EMA time constant in spec steps
+    int32_t  adaptive_cooldown = 64;  // 4..512, spec steps between allowed changes
+    int32_t  adaptive_margin   = 50; // 0..400, per-mille
+    bool     cascade_adaptive  = false;
     // ME3 (--ex-executor, --fnfl-expert-executor): false, the graph executor (the default, cached or not, one device
     // or two); true, the eager paired enqueue (the explicit diagnostic and ME3's base arm). experts, when set, makes
     // the routed experts' service (fn/runtime/expert_cache.h) after every other allocation of the engine, which then
@@ -557,6 +568,9 @@ class engine {
         int64_t casc_cursor = 0; // ledger tokens whose transitions are already in casc
         int32_t casc_widened = 0, casc_hit = 0;
         int32_t casc_sub = 0, casc_sub_hit = 0; // J10-C substitute mode: fired steps, fired-and-committed ones
+        // J12: the slot's adaptive controllers (both off: never observed, the config values pass through)
+        adaptive_depth   adapt_d;
+        adaptive_cascade adapt_c;
         pf_run_stats pf_stats;
         std::string phase_line;
         // ME4: the target's submissions at the request's prefill entry and at decode-ready

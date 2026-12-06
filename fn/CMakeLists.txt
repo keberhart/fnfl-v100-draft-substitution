@@ -173,6 +173,16 @@ add_dependencies(fnfl-link fnfl-check-includes)
 # test hooks compiled in (FNFL_LIFETIME, FNFL_TEST_HOOKS; never in serving). FNFL_SANITIZE on its own build directory:
 # address (ASan + UBSan, use-after-scope and use-after-return instrumented) or thread (TSan)
 set(FNFL_SANITIZE "" CACHE STRING "fnfl-safety's sanitizer: address, thread or empty")
+# J12: the adaptive-depth controller's CPU-only unit test (no GPU, no model, no llama libs: the policy
+# core is header-only pure integer logic, fn/runtime/adaptive_depth.h). Streams calibrated from the live
+# soak (out/20261203-live-soak/soak.json) and the census §6 marginals; generated table, see
+# tools/adaptive-sim/gen_test.py
+add_executable(fnfl-adaptive-test EXCLUDE_FROM_ALL
+    runtime/adaptive_depth_test.cpp
+    runtime/adaptive_depth.h
+)
+target_include_directories(fnfl-adaptive-test PRIVATE "${CMAKE_SOURCE_DIR}")  # the test includes by repo-root path
+
 add_executable(fnfl-safety EXCLUDE_FROM_ALL
     tools/fnfl_safety.cpp
     xchg/life.cpp
