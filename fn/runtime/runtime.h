@@ -20,6 +20,7 @@
 // with its message and forgets the checkpoints; the next prefill resets the slot (target::reset) and re-prefills.
 
 #include "fn/kernels/samp/samp.h"
+#include "fn/runtime/cascade_ngram.h"
 #include "fn/runtime/joint.h"
 #include "fn/runtime/pace.h"
 #include "fn/runtime/prefill.h"
@@ -71,12 +72,22 @@ struct step_info {
     // catch-up; bootstrap and generate: their one round
     double to_draft_s = -1, to_verify_s = -1, to_catchup_s = -1, to_one_s = -1;
     bool joint = false; // FMU2: the verify round was a joint round's lane (step_joint)
+    // J10-T5b: prop[d - 1] was the cascade lookup's row, not an MTP draft (off: always false)
+    bool cascade = false;
+    // J10-C (substitute): the fired candidate's key order and lead (0 when the step has no cascade token)
+    int32_t cascade_order = 0, cascade_lead = 0;
     // TTTS1 (engine_config::record_hash): the step's decision hash (the sampler record's, fn/kernels/samp/samp.h)
     uint64_t hash  = 0;
 };
 
 // between a speculative step's draft step and its verify round (fnfl-drive spec's recorded rounds); r: the draft step's
 using after_draft_fn = std::function<bool(const round_result & r)>;
+
+// J10-C (cascade substitute): run right after a speculative step's draft filled its proposals (step_propose, after
+// after_draft): the engine's hook consults the slot's cascade table with a key built from the ledger tail plus the
+// prefix s.prop[0 .. s.d - 2] and on a gated hit writes the candidate into s.prop[s.d - 1] with s.d unchanged
+// (engine::cascade_subst, fn/runtime/cascade_ngram.h)
+using draft_subst_fn = std::function<void(target & t, step_info & s)>;
 
 // a prompt from empty state: reset, then forced rounds over it at B <= 4 (the last the remainder), each followed by
 // the draft's catch-up of its rows
@@ -86,9 +97,12 @@ bool extend(target & t, const int32_t * tokens, int32_t n, std::string & err);
 // extend's first part (PF1's pure extension): the draft caught up to N, the processed tokens kept and tokens appended
 bool extend_ledger(target & t, const int32_t * tokens, int32_t n, std::string & err);
 // one step of at most budget (>= 1) tokens (above); d: the drafts a speculative step proposes (SP2: 1..4);
-// eog: the end-of-generation IDs; think (GLFL16 thinking budget, null: none): the proposals cut by think_cut
-bool step(target & t, int32_t budget, int32_t d, const std::vector<int32_t> & eog, step_info & s, std::string & err,
-          const after_draft_fn * after_draft = nullptr, const fn::think::tracker * think = nullptr);
+// eog: the end-of-generation IDs; think (GLFL16 thinking budget, null: none): the proposals cut by think_cut;
+// cascade_token (J10-T5b, -1 off): a lookup row appended after the MTP chain while a row is free; subst
+// (J10-C, null off): a hook allowed to replace the chain's last draft slot after the draft filled the chain
+bool step(target & t, int32_t budget, int32_t d_max, const std::vector<int32_t> & eog, step_info & s,
+          std::string & err, const after_draft_fn * after_draft = nullptr, int32_t cascade_token = -1,
+          const draft_subst_fn * subst = nullptr, const fn::think::tracker * think = nullptr);
 // GLFL16 thinking budget. draft_level: the draft caught up to N when a generate round left it behind (a step of the
 // budget's boundary or its forced close; the next draft step drafts from N). think_cut: s.d cut so the verify round
 // emits no position the budget forces (fn::think::tracker::cap; 0: no proposal left). step_rest: the step after
@@ -96,14 +110,15 @@ bool step(target & t, int32_t budget, int32_t d, const std::vector<int32_t> & eo
 // next catch-up), else the verify round of the s.d proposals and step_close
 bool draft_level(target & t, std::string & err);
 void think_cut(const fn::think::tracker & think, step_info & s);
-bool step_rest(target & t, int32_t budget, const std::vector<int32_t> & eog, std::chrono::steady_clock::time_point t0,
-               step_info & s, std::string & err);
+bool step_rest(target & t, int32_t budget, const std::vector<int32_t> & eog,
+               std::chrono::steady_clock::time_point t0, step_info & s, std::string & err);
 // a speculative step's halves around its verify round (FMU2: the joint round's members take theirs in between):
 // step_propose, the draft step's min(d, budget - 1) proposals into s (from s.n_before, set by the caller, and the
 // step's start t0); step_close, from the verify round's result rv the step's tokens, the end-of-generation cut and the
 // draft's catch-up
-bool step_propose(target & t, int32_t budget, int32_t d, std::chrono::steady_clock::time_point t0, step_info & s,
-                  std::string & err, const after_draft_fn * after_draft = nullptr);
+bool step_propose(target & t, int32_t budget, int32_t d_max, std::chrono::steady_clock::time_point t0, step_info & s,
+                  std::string & err, const after_draft_fn * after_draft = nullptr, int32_t cascade_token = -1,
+                  const draft_subst_fn * subst = nullptr);
 bool step_close(target & t, const std::vector<int32_t> & eog, const round_result & rv,
                 std::chrono::steady_clock::time_point t0, step_info & s, std::string & err);
 // step_close's halves (FMS2 build item 2: a joint catch-up's members take theirs in between): step_cut, the step's
@@ -130,6 +145,16 @@ struct engine_config {
     float top_p = 0.95f;
     float min_p = 0.05f;
     int32_t spec_d = spec_d_default; // SP2: the drafts a speculative step proposes, 1..4 (--fnfl-spec-d)
+    // J10-T5b (--fnfl-cascade-ngram, --fnfl-cascade-cap): the cascade lookup draft after the MTP chain
+    // (fn/runtime/cascade_ngram.h). 0 off (the default): today's behaviour exactly, no table is built
+    int32_t cascade_ngram = 0;
+    int32_t cascade_cap   = 150000;
+    // J10-C (--fnfl-cascade-mode, --fnfl-cascade-lead, --fnfl-cascade-min-order): 1 append (default: the T5b/w203
+    // line, a candidate row while one is free), 2 substitute (the gated candidate replaces the chain's last draft
+    // slot: s.d unchanged, the verify rows stay the d + 1 already paid), 0 off even with an order named
+    int32_t cascade_mode      = 1;
+    int32_t cascade_lead      = 2;
+    int32_t cascade_min_order = 2;
     // ME3 (--ex-executor, --fnfl-expert-executor): false, the graph executor (the default, cached or not, one device
     // or two); true, the eager paired enqueue (the explicit diagnostic and ME3's base arm). experts, when set, makes
     // the routed experts' service (fn/runtime/expert_cache.h) after every other allocation of the engine, which then
@@ -197,6 +222,9 @@ struct joint_step_out {
     uint32_t think_forced = 0;
     run_status st = run_status::ok;
     std::string why; // the failure's reason (the engine's error() for this slot)
+    // J11-M (draft telemetry): the step's draft stats (kind 2 only: drafts proposed / accepted; 0 otherwise)
+    int32_t d = 0;
+    int32_t a = 0;
 };
 
 // a request's options (fnfl_set_sampling)
@@ -330,7 +358,8 @@ class engine {
                                      const std::vector<prompt_image> * images   = nullptr);
     // out holds max_step_tokens tokens. MU1: the slot's next cells mapped first (the KV pool; an idle slot reclaimed
     // when the pool is full; no_context when it stays full)
-    run_status step(int32_t slot, int32_t * out, int32_t & n_out, bool & end);
+    run_status step(int32_t slot, int32_t * out, int32_t & n_out, bool & end, int32_t * d_out = nullptr,
+                    int32_t * a_out = nullptr);
     // FMU2: one step of each of n distinct slots (1..4), as step each: the slots whose step is a speculative one at
     // d = 4 take their verify rounds as one joint round (fn/runtime/joint.h) when two or more do, between their own
     // draft steps and catch-ups; every other slot's step runs alone. res[k] is slots[k]'s (step's outputs and status)
@@ -523,6 +552,11 @@ class engine {
         double t_span_s = 0;                           // from it to the last step's end
         request_summary sum;
         std::string sum_line, cache_line;
+        // J10-T5b: the slot's cascade lookup draft (off: unused, empty) and its per-request account
+        cascade_lookup casc;
+        int64_t casc_cursor = 0; // ledger tokens whose transitions are already in casc
+        int32_t casc_widened = 0, casc_hit = 0;
+        int32_t casc_sub = 0, casc_sub_hit = 0; // J10-C substitute mode: fired steps, fired-and-committed ones
         pf_run_stats pf_stats;
         std::string phase_line;
         // ME4: the target's submissions at the request's prefill entry and at decode-ready
@@ -547,9 +581,17 @@ class engine {
     run_status failed(run_status s, const std::string & what);
     // step's halves around its rounds: the checks and cells (b: the budget), and the record of a step that ran or not
     run_status step_enter(int32_t slot, const int32_t * out, int32_t & b);
-    run_status step_leave(int32_t slot, bool ran, const step_info & s, int32_t * out, int32_t & n_out, bool & end);
+    run_status step_leave(int32_t slot, bool ran, const step_info & s, int32_t * out, int32_t & n_out, bool & end,
+                          int32_t * d_out = nullptr, int32_t * a_out = nullptr);
     // the slot's open request's closing check and summary (ended: why it ended)
     void finish(slot_rt & x, const char * ended);
+    // J10-T5b: bring the slot's cascade table up to its ledger (off: does nothing; a shrunken ledger rebuilds from
+    // token 1; the observing is windowed so the host cost per step stays bounded)
+    void cascade_sync(slot_rt & x);
+    // J10-C (substitute): the substitution decision for one proposed step: cascade_sync, then the gated lookup on a
+    // key built from the slot's ledger tail plus the draft prefix s.prop[0 .. s.d - 2]; a gated hit rewrites
+    // s.prop[s.d - 1] (s.d unchanged) and reports the fired key's order/lead in s (null-safe: s.d < 2 stands)
+    void cascade_subst(slot_rt & x, target & t, step_info & s);
     int32_t budget(const slot_rt & x) const;
     // GLFL16 thinking budget: the step's token budget b limited by the slot's reasoning budget (1 when its first
     // token is forced; inside reasoning, no more than the positions before the boundary)

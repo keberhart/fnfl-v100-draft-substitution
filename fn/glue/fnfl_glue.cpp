@@ -417,6 +417,11 @@ fnfl_engine * fnfl_load(const fnfl_load_params & params, fnfl_model_meta & meta,
     // SP2's switch: dense (DA-TC) unless the server names sparse
     c.draft.attention = params.config.draft_attention.empty() ? "dense" : params.config.draft_attention;
     c.spec_d = params.config.spec_d;
+    c.cascade_ngram = params.config.cascade_ngram; // J10-T5b
+    c.cascade_cap   = params.config.cascade_cap;
+    c.cascade_mode      = params.config.cascade_mode;      // J10-C
+    c.cascade_lead      = params.config.cascade_lead;
+    c.cascade_min_order = params.config.cascade_min_order;
     c.small_read_rows = params.config.small_read_rows;  // MUP1
     c.draft.subset = params.config.draft_subset.empty() ? default_subset : params.config.draft_subset;
     c.eog = params.eog_ids;
@@ -791,7 +796,6 @@ fnfl_status fnfl_state_adopt(fnfl_engine * engine, int32_t slot, const void * sr
     }
     return st;
 }
-}
 
 fnfl_status fnfl_step(fnfl_engine * engine, int32_t slot, fnfl_step_result & result) {
     result = fnfl_step_result();
@@ -807,10 +811,13 @@ fnfl_status fnfl_step(fnfl_engine * engine, int32_t slot, fnfl_step_result & res
         }
         result.n_tokens = out.n_out;
         result.end      = out.end;
-        think_of(engine, slot, result);
+        think_of(engine, slot, result);  // GLFL16 (upstream)
+        result.d        = out.d; // J11-M (0 on the split: group_end's wire record carries no draft stats yet)
+        result.a        = out.a;
         return to_status(out.st);
     }
-    const fnfl_status st = to_status(engine->rt.step(slot, result.tokens, result.n_tokens, result.end));
+    const fnfl_status st = to_status(engine->rt.step(slot, result.tokens, result.n_tokens, result.end, &result.d,
+                                                     &result.a));
     think_of(engine, slot, result);
     return st;
 }
@@ -840,6 +847,8 @@ fnfl_status fnfl_step_joint(fnfl_engine * engine, const int32_t * slots, int32_t
         }
         results[k].n_tokens = out[k].n_out;
         results[k].end      = out[k].end;
+        results[k].d        = out[k].d; // J11-M
+        results[k].a        = out[k].a;
         status[k]           = to_status(out[k].st);
         errors[k]           = out[k].why;
         think_of(engine, slots[k], results[k]);
@@ -887,6 +896,8 @@ fnfl_status fnfl_step_pipe(fnfl_engine *      engine,
         }
         results[k].n_tokens = out[k].n_out;
         results[k].end = out[k].end;
+        results[k].d = out[k].d; // J11-M (0 on the split until the back's wire record carries the draft stats)
+        results[k].a = out[k].a;
         status[k] = to_status(out[k].st);
         errors[k] = out[k].why;
         think_of(engine, slots[k], results[k]);

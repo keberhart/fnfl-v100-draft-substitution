@@ -101,7 +101,8 @@ bool extend_ledger(target & t, const int32_t * tokens, int32_t n, std::string & 
 }
 
 bool step(target & t, int32_t budget, int32_t d_max, const std::vector<int32_t> & eog, step_info & s,
-          std::string & err, const after_draft_fn * after_draft, const fn::think::tracker * think) {
+          std::string & err, const after_draft_fn * after_draft, int32_t cascade_token,
+          const draft_subst_fn * subst, const fn::think::tracker * think) {
     s = step_info();
     const auto t0 = clk::now();
     s.n_before = t.slot().n;
@@ -133,7 +134,7 @@ bool step(target & t, int32_t budget, int32_t d_max, const std::vector<int32_t> 
         s.waits = 1;
         s.to_one_s = after(t0, r.t_done_s);
     } else {
-        if (!step_propose(t, budget, d_max, t0, s, err, after_draft)) {
+        if (!step_propose(t, budget, d_max, t0, s, err, after_draft, cascade_token, subst)) {
             return false;
         }
         if (think != nullptr) {
@@ -147,7 +148,8 @@ bool step(target & t, int32_t budget, int32_t d_max, const std::vector<int32_t> 
 }
 
 bool step_propose(target & t, int32_t budget, int32_t d_max, std::chrono::steady_clock::time_point t0, step_info & s,
-                  std::string & err, const after_draft_fn * after_draft) {
+                  std::string & err, const after_draft_fn * after_draft, int32_t cascade_token,
+                  const draft_subst_fn * subst) {
     round_result r;
     const int32_t d = std::min(d_max, budget - 1);
     if (!t.draft_step(d, r, err)) {
@@ -161,6 +163,20 @@ bool step_propose(target & t, int32_t budget, int32_t d_max, std::chrono::steady
     s.d = d;
     for (int32_t j = 0; j < d; ++j) {
         s.prop[j] = r.argmax[0][j];
+    }
+    // J10-T5b (cascade, append): the lookup's row joins only after the MTP prefix, and only while a row is free
+    // (s.d up to min(max_spec_d, budget - 1)). cascade_token -1 (off): this block never runs.
+    if (cascade_token >= 0 && d < std::min(max_spec_d, budget - 1)) {
+        s.prop[d] = cascade_token;
+        ++s.d;
+        s.cascade = true;
+    }
+    // J10-C (substitute): the engine's hook decides after the draft filled the chain, because the candidate's key
+    // needs the chain's own prefix (s.prop[0 .. s.d - 2]): on a gated hit it writes s.prop[s.d - 1] and s.d stays
+    // (the verify rows are the d + 1 already paid). Only one mode fires a step: the engine passes cascade_token
+    // (append) or subst (substitute), never both.
+    if (subst != nullptr) {
+        (*subst)(t, s);
     }
     return true;
 }
@@ -366,6 +382,19 @@ bool engine::init(std::unique_ptr<model::model> m, const engine_config & c, std:
     }
     s_.clear();
     s_.resize(size_t(n));
+    // J10-T5b: the cascade lookup draft's per-slot state (off: nothing built; init re-validates the shape)
+    for (slot_rt & x : s_) {
+        x.casc.order = c_.cascade_ngram;
+        x.casc.cap   = c_.cascade_cap;
+        x.casc.subst_min_order = c_.cascade_min_order; // J10-C
+        x.casc.subst_lead      = c_.cascade_lead;
+        x.casc.reset();
+        x.casc_cursor  = 0;
+        x.casc_widened = 0;
+        x.casc_hit     = 0;
+        x.casc_sub     = 0; // J10-C
+        x.casc_sub_hit = 0;
+    }
     for (int32_t i = 0; i < n; ++i) {
         o.slot = i;
         if (c_.stage != 0) {
@@ -477,20 +506,24 @@ std::string engine::settings() const {
         eog += (i ? "," : "") + std::to_string(c_.eog[i]);
     }
     const target * t = s_.empty() ? nullptr : s_[0].t.get();
-    char buf[1536];
+    char buf[1792];
     snprintf(buf, sizeof(buf),
              "FNFL settings: slots %d; cells %d; draft on, attention %s (SP2's switch), d %d, subset %s; "
              "end-of-generation IDs [%s]; launch sampler T %.2f top-k %d top-p %.2f min-p %.2f (per request: "
              "fnfl_set_sampling); decision variants captured: 2 (the second: %d graphs, %.3f s, %.1f / %.1f MiB on "
              "cards 0 / 1); test-fail-step %d (SV1 test switch, 0 off); step log %s (SV1 test switch); executor %s "
-             "(ME3; graphs %.1f / %.1f MiB on cards 0 / 1)",
+             "(ME3; graphs %.1f / %.1f MiB on cards 0 / 1); cascade lookup %s (J10-T5b: order %d, cap %d a order; "
+             "mode %s, substitute gate order >= %d, lead >= %d)",
              n_slots(), c_.n_ctx_slot, c_.draft.attention.c_str(), c_.spec_d, c_.draft.subset.c_str(), eog.c_str(),
              s_.empty() ? 0.0 : double(s_[0].req.sampling.temp), s_.empty() ? 0 : s_[0].req.sampling.top_k,
              s_.empty() ? 0.0 : double(s_[0].req.sampling.top_p), s_.empty() ? 0.0 : double(s_[0].req.sampling.min_p),
              t ? t->variant_captures() : 0, t ? t->variant_capture_s() : 0.0,
              t ? double(t->variant_bytes(0)) / 1048576.0 : 0.0, t ? double(t->variant_bytes(1)) / 1048576.0 : 0.0,
              c_.test_fail_step, c_.log_steps ? "on" : "off", t && t->graph_executor() ? "graph" : "eager",
-             t ? double(t->graph_bytes(0)) / 1048576.0 : 0.0, t ? double(t->graph_bytes(1)) / 1048576.0 : 0.0);
+             t ? double(t->graph_bytes(0)) / 1048576.0 : 0.0, t ? double(t->graph_bytes(1)) / 1048576.0 : 0.0,
+             c_.cascade_ngram > 0 ? "on" : "off", c_.cascade_ngram, c_.cascade_cap,
+             c_.cascade_mode == 2 ? "substitute" : c_.cascade_mode == 1 ? "append" : "off", c_.cascade_min_order,
+             c_.cascade_lead);
     std::string out = buf;
     if (n_slots() > 1) {
         // MU1: each slot's graphs (captured against its own frame)
@@ -543,6 +576,68 @@ const std::vector<int32_t> & engine::eog(int32_t slot) const {
     return slot_ok(slot) && s_[size_t(slot)].req.ignore_eos ? none : c_.eog;
 }
 
+// J10-T5b: bring the slot's cascade table up to its ledger (off: nothing; called once a step from engine::step).
+// The ledger's tok is exactly the committed sequence (verify_accept appends the accepted proposals and the
+// correction or bonus; target.cpp), so a window over the new tokens observes every new transition. A ledger that
+// shrank below the cursor (a checkpoint restore, a cut, a reset) restarts the observing from token 1; the table's
+// cap bounds the relearning. The window bounds the host cost a step (a 150k prompt seeds over several steps, a
+// few ms each, under the step's own GPU waits).
+void engine::cascade_sync(slot_rt & x) {
+    if (x.casc.order <= 0) {
+        return;
+    }
+    const ledger & l = x.t->slot();
+    const int64_t to = int64_t(l.tok.size());
+    if (x.casc_cursor > to) {
+        x.casc_cursor = 0;
+    }
+    if (to <= x.casc_cursor) {
+        return;
+    }
+    const int64_t from = std::max(x.casc_cursor, int64_t(1));
+    const int64_t upto = std::min(to, from + 20000);
+    x.casc.observe(l.tok.data(), from, upto, c_.eog);
+    x.casc_cursor = upto; // a window short of the ledger's end resumes at the observed part next step
+}
+
+// J10-C (substitute): the substitution decision for one proposed step (draft_subst_fn, installed by engine::step
+// and by step_joint_body when --fnfl-cascade-mode substitute). The candidate stands at the chain's last slot, so
+// its key is the committed ledger tail plus the MTP prefix the slot follows: s.prop[0 .. s.d - 2]. The table only
+// observes committed transitions (cascade_sync), which is exactly right: a key with speculative tokens in it has
+// entries only where that speculative continuation was itself verified and committed before - the lookup rides on
+// the MTP chain's proven continuations, never on unverified hopes. Gate: lookup_subst (key order >=
+// cascade_min_order and argmax lead >= cascade_lead). On a hit s.prop[s.d - 1] becomes the candidate and s.d
+// stays: the verify rows are the d + 1 already paid, and the out-of-subset free-accept (fn/kernels/samp/samp_ref
+// ref_q::at returning 0) applies to the candidate like to any verify token. Chains shorter than 2 drafts stand.
+void engine::cascade_subst(slot_rt & x, target & t, step_info & s) {
+    if (s.d < 2 || x.casc.order <= 0) {
+        return;
+    }
+    cascade_sync(x);
+    const ledger & l = t.slot();
+    if (l.pending < 0 || l.tok.empty()) {
+        return; // no pending token: the step is a front stage, the chain starts elsewhere
+    }
+    // the key's source sequence: the ledger's last cascade_ngram tokens (chronological) plus the chain prefix
+    std::vector<int32_t> tail;
+    tail.reserve(size_t(c_.cascade_ngram) + size_t(s.d));
+    const int32_t nled = std::min(c_.cascade_ngram, int32_t(l.tok.size()));
+    for (int32_t j = 0; j < nled; ++j) {
+        tail.push_back(l.tok[size_t(l.tok.size() - size_t(nled) + size_t(j))]);
+    }
+    for (int32_t j = 0; j + 1 < s.d; ++j) {
+        tail.push_back(s.prop[j]);
+    }
+    int32_t order = 0, lead = 0;
+    const int32_t tok = x.casc.lookup_subst(tail.data(), int32_t(tail.size()), &order, &lead);
+    if (tok >= 0) {
+        s.prop[s.d - 1] = tok;
+        s.cascade       = true;
+        s.cascade_order = order;
+        s.cascade_lead  = lead;
+    }
+}
+
 int32_t engine::budget(const slot_rt & x) const {
     const ledger & l = x.t->slot();
     const int64_t n_ctx = x.req.n_ctx > 0 ? std::min(x.req.n_ctx, c_.n_ctx_slot) : c_.n_ctx_slot;
@@ -593,6 +688,29 @@ void engine::finish(slot_rt & x, const char * ended) {
         }
     }
     x.unchecked = false;
+    // J10-T5b / J10-C: the cascade's per-request line (its own line, so every existing FNFL parser is untouched).
+    // It exists only with the switch on and only once the cascade joined a step (append: widened, substitute:
+    // fired). band: the request's census band (tools/census/census.py BANDS thresholds on its generated tokens).
+    if (c_.cascade_ngram > 0 && c_.cascade_mode != 0 && (x.casc_widened > 0 || x.casc_sub > 0)) {
+        int32_t spec_steps = 0;
+        for (const step_info & st : x.steps) {
+            spec_steps += st.kind == 2 ? 1 : 0;
+        }
+        const char * band = x.n_gen < 300 ? "short" : x.n_gen < 800 ? "mid" : x.n_gen < 1500 ? "deep" : "xdeep";
+        fprintf(stderr,
+                "FNFL cascade: mode %s; band %s; order %d; spec_d %d; %s steps %d of %d speculative; cascade tokens "
+                "accepted %d; table entries %lld of %d a order; table bytes ~%zu KiB\n",
+                c_.cascade_mode == 2 ? "substitute" : "append", band, c_.cascade_ngram, c_.spec_d,
+                c_.cascade_mode == 2 ? "substituted" : "widened",
+                c_.cascade_mode == 2 ? x.casc_sub : x.casc_widened, std::max(spec_steps, 1),
+                c_.cascade_mode == 2 ? x.casc_sub_hit : x.casc_hit,
+                static_cast<long long>(x.casc.entries()), c_.cascade_cap, x.casc.bytes() / 1024);
+        fflush(stderr);
+    }
+    x.casc_widened = 0;
+    x.casc_hit     = 0;
+    x.casc_sub     = 0;
+    x.casc_sub_hit = 0;
     request_summary s;
     s.ended = ended;
     std::vector<double> wall, ph[4];
@@ -1041,7 +1159,7 @@ run_status engine::step_enter(int32_t slot, const int32_t * out, int32_t & b) {
     return run_status::ok;
 }
 
-run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end) {
+run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end, int32_t * d_out, int32_t * a_out) {
     n_out = 0;
     end = false;
     const double     t0 = pace::clock_ms();
@@ -1053,9 +1171,38 @@ run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end
         return rs;
     }
     step_info s;
-    const bool ran = runtime::step(*s_[size_t(slot)].t, b, c_.spec_d, eog(slot), s, err_, nullptr,
-                                   &s_[size_t(slot)].think);
-    const run_status st   = step_leave(slot, ran, s, out, n_out, end);
+    // J10-T5b (cascade): off unless --fnfl-cascade-ngram names an order and --fnfl-cascade-mode is not off.
+    // append (mode 1, the T5b/w203 line): the candidate is worth a lookup only while the chain can still widen
+    // (budget beyond the MTP depth) and the slot has a pending token; it joins after the MTP chain as a new row.
+    // substitute (mode 2, J10-C): no candidate is looked up here (its key needs the draft's own prefix): the step
+    // carries the slot's substitution hook, run once the draft filled the chain (cascade_subst).
+    slot_rt & x = s_[size_t(slot)];
+    int32_t cascade_token = -1;
+    if (c_.cascade_ngram > 0 && c_.cascade_mode != 0) {
+        if (x.casc.order != c_.cascade_ngram) {
+            x.casc.order = c_.cascade_ngram;
+            x.casc.cap   = c_.cascade_cap;
+            x.casc.subst_min_order = c_.cascade_min_order;
+            x.casc.subst_lead      = c_.cascade_lead;
+            x.casc.reset();
+            x.casc_cursor = 0;
+        }
+        cascade_sync(x);
+        if (c_.cascade_mode == 1 && std::min(max_spec_d, b - 1) > std::min(c_.spec_d, b - 1)) {
+            const ledger & l = x.t->slot();
+            if (l.pending >= 0 && !l.tok.empty()) {
+                const int32_t k = std::min(c_.cascade_ngram, int32_t(l.tok.size()));
+                cascade_token = x.casc.lookup(l.tok.data() + l.tok.size() - size_t(k), k);
+            }
+        }
+    }
+    draft_subst_fn subst;
+    if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
+        subst = [this, &x](target & t, step_info & st) { cascade_subst(x, t, st); };
+    }
+    const bool ran = runtime::step(*s_[size_t(slot)].t, b, c_.spec_d, eog(slot), s, err_, nullptr, cascade_token,
+                                   subst ? &subst : nullptr, &x.think);
+    const run_status st   = step_leave(slot, ran, s, out, n_out, end, d_out, a_out);
     const bool       left = st != run_status::ok || end;
     pace_steps(&slot, 1, t0, &left);
     return st;
@@ -1099,12 +1246,20 @@ void engine::step_joint(const int32_t * slots, int32_t n, joint_step_out * res) 
     }
 }
 
-run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32_t * out, int32_t & n_out, bool & end) {
+run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32_t * out, int32_t & n_out, bool & end,
+                              int32_t * d_out, int32_t * a_out) {
     slot_rt & x = s_[size_t(slot)];
     x.think_forced = 0;
     for (int32_t j = 0; j < max_step_tokens; ++j) {
         x.think_add[j] = 0;
         x.think_extra[j] = 0;
+    }
+    // J11-M (draft telemetry): a step reports no drafts unless its record says otherwise
+    if (d_out != nullptr) {
+        *d_out = 0;
+    }
+    if (a_out != nullptr) {
+        *a_out = 0;
     }
     if (!ran) {
         const std::string what = "step: " + err_;
@@ -1129,6 +1284,31 @@ run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32
         x.think_add[j] = x.think.observe(s.out[j]);
         x.think_extra[j] = x.think.extra_n() - e0;
     }
+    // J11-M: the step's draft stats ride out (kind 2: the speculative step's d proposals, a accepted)
+    if (s.kind == 2) {
+        if (d_out != nullptr) {
+            *d_out = s.d;
+        }
+        if (a_out != nullptr) {
+            *a_out = s.a;
+        }
+    }
+    // J10-T5b / J10-C: the cascade's per-request account (its token is the chain's last draft; a hit counts only
+    // when the whole chain was accepted). append keeps the w203 definition (widened steps) for control parity;
+    // substitute counts fired steps and fired-and-committed ones (committed: the candidate survived an EOS cut).
+    if (s.cascade) {
+        if (c_.cascade_mode == 2) {
+            ++x.casc_sub;
+            if (s.a >= s.d && (!s.cut || s.n_out > s.d)) {
+                ++x.casc_sub_hit;
+            }
+        } else {
+            ++x.casc_widened;
+            if (s.a >= s.d) {
+                ++x.casc_hit;
+            }
+        }
+    }
     if (c_.record_hash && !x.t->stage_front()) {
         // TTTS1: the step's decision hash (spec run's records; a front stage's comes from the back)
         uint64_t    h = 0;
@@ -1152,8 +1332,8 @@ run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32
         for (int32_t j = 0; j < s.n_out; ++j) {
             fprintf(stderr, " %d", s.out[j]);
         }
-        fprintf(stderr, "%s%s; waits %d; %.3f ms\n", s.cut ? " (cut at end of generation)" : "", s.end ? " END" : "",
-                s.waits, s.wall_s * 1e3);
+        fprintf(stderr, "%s%s%s; waits %d; %.3f ms\n", s.cut ? " (cut at end of generation)" : "",
+                s.end ? " END" : "", s.cascade ? " cascade" : "", s.waits, s.wall_s * 1e3);
         fflush(stderr);
     }
     if (s.end) {
@@ -1206,7 +1386,7 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
         mem.clear();
     }
     const auto leave = [&](int32_t k, bool ran, const step_info & s) {
-        res[k].st = step_leave(slots[k], ran, s, res[k].out, res[k].n_out, res[k].end);
+        res[k].st = step_leave(slots[k], ran, s, res[k].out, res[k].n_out, res[k].end, &res[k].d, &res[k].a);
         res[k].why = res[k].st == run_status::ok ? std::string() : err_;
     };
     if (!mem.empty()) {
@@ -1244,12 +1424,24 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
                 for (int32_t j = 0; j < dd; ++j) {
                     s[k].prop[j] = rr[i].argmax[0][j];
                 }
+                // J10-C (substitute): the joint lane gets the substitution hook too - prod (-np 2) routes its
+                // generating slots through the joint/pipe paths, where the append line (mode 1) never fired
+                // (the w203 UNVERIFIED-concurrency suspicion). Only substitute mode extends here; append stays
+                // the untouched T5b/w203 control.
+                if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
+                    cascade_subst(s_[size_t(slots[k])], *dt[i], s[k]);
+                }
                 go.push_back(k);
             }
         }
         for (int32_t i = 0; i < nm && !drafted; ++i) {
             const int32_t k = mem[size_t(i)];
-            if (!step_propose(*dt[i], b[k], c_.spec_d, t0, s[k], err_)) {
+            // J10-C (substitute): the per-member fallback draft carries the same substitution hook as the joint one
+            draft_subst_fn subst;
+            if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
+                subst = [this, k, slots](target & t, step_info & st) { cascade_subst(s_[size_t(slots[k])], t, st); };
+            }
+            if (!step_propose(*dt[i], b[k], c_.spec_d, t0, s[k], err_, nullptr, -1, subst ? &subst : nullptr)) {
                 leave(k, false, s[k]);
                 continue;
             }
@@ -1355,8 +1547,13 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
     }
     for (int32_t k : alone) {
         step_info s;
-        slot_rt &  x   = s_[size_t(slots[k])];
-        const bool ran = runtime::step(*x.t, b[k], c_.spec_d, eog(slots[k]), s, err_, nullptr, &x.think);
+        // J10-C (substitute): the joint-off fallback gets the hook too (same reason as the joint lane)
+        draft_subst_fn subst;
+        if (c_.cascade_ngram > 0 && c_.cascade_mode == 2) {
+            subst = [this, k, slots](target & t, step_info & st) { cascade_subst(s_[size_t(slots[k])], t, st); };
+        }
+        const bool ran = runtime::step(*s_[size_t(slots[k])].t, b[k], c_.spec_d, eog(slots[k]), s, err_, nullptr, -1,
+                                       subst ? &subst : nullptr, &s_[size_t(slots[k])].think);
         leave(k, ran, s);
     }
 }

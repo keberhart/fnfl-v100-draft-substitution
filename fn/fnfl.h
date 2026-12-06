@@ -36,6 +36,16 @@ struct fnfl_config {
     // once loaded; it expires when the engineer decides lazy residency keeps the warm as its only path
     bool        ple_warm = true;
     int32_t spec_d = 2;       // SP2: the drafts a speculative step proposes, 1..4 (--fnfl-spec-d)
+    // J10-T5b (--fnfl-cascade-ngram 0..4, 0 off; --fnfl-cascade-cap): the cascade lookup draft after the MTP
+    // chain (fn/runtime/cascade_ngram.h). Off is the behaviour without the switch exactly.
+    int32_t cascade_ngram = 0;
+    int32_t cascade_cap   = 150000;
+    // J10-C (--fnfl-cascade-mode off|append|substitute; default append = the T5b/w203 line; --fnfl-cascade-lead
+    // 1..8 default 2, --fnfl-cascade-min-order 1..4 default 2): how a found candidate joins the step. 2
+    // substitute: the gated candidate REPLACES the chain's last draft slot (s.d unchanged, zero extra row).
+    int32_t cascade_mode      = 1;
+    int32_t cascade_lead      = 2;
+    int32_t cascade_min_order = 2;
     // MUP1 (--fnfl-small-read-rows N, 0 .. 8192; 0 off): beside writers a read of at most N rows runs in one step
     int32_t     small_read_rows = 512;
     // SP2's switch (--fnfl-draft-attention dense|sparse; empty: dense): the draft's attention over its cells; it
@@ -196,7 +206,8 @@ struct fnfl_model_meta {
 };
 
 // one step's result: the 1-5 accepted tokens (SP2), and whether the slot's generation ended (an end-of-generation
-// token)
+// token). J11-M (draft telemetry): d/a: the step's draft proposals and how many were accepted (a speculative step;
+// 0: a one-token step, or a path that carries no draft record yet - the split's pipe)
 struct fnfl_step_result {
     int32_t tokens[5] = {};
     int32_t n_tokens = 0;
@@ -207,7 +218,8 @@ struct fnfl_step_result {
     int32_t think_add[5] = {};
     uint32_t think_forced = 0;
     // IFR1 R3: the reasoning tokens tokens[i] added past the budget to finish a UTF-8 character (not counted in it)
-    int32_t think_extra[5] = {};
+    int32_t think_extra[5] = {};    int32_t d = 0;
+    int32_t a = 0;
 };
 
 // IFR1 R3: a token's entry in fnfl_sampling::think_utf8 from its bytes (as the shell renders it); 0 for whole UTF-8

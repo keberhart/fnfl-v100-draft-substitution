@@ -4397,6 +4397,71 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
             params.fnfl.spec_d = value;
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    // FNFL (J10-T5b): the cascade lookup draft after the MTP chain (fn/runtime/cascade_ngram.h)
+    add_opt(common_arg(
+        {"--fnfl-cascade-ngram"}, "N",
+        "FNFL (J10-T5b): after the MTP draft chain, extend the verified run with a host n-gram lookup of order N "
+        "(longest suffix key, argmax continuation, one extra verify row while a row is free; 0 off; default: 0; "
+        "off is the behaviour without the switch exactly)",
+        [](common_params & params, int value) {
+            if (value < 0 || value > 4) {
+                throw std::invalid_argument("--fnfl-cascade-ngram is 0..4");
+            }
+            params.fnfl.cascade_ngram = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
+        {"--fnfl-cascade-cap"}, "N",
+        "FNFL (J10-T5b): entries the cascade lookup table keeps per order (default: 150000)",
+        [](common_params & params, int value) {
+            if (value < 1000 || value > 1000000) {
+                throw std::invalid_argument("--fnfl-cascade-cap is 1000..1000000");
+            }
+            params.fnfl.cascade_cap = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    // FNFL (J10-C): how a cascade candidate joins the step, and the substitute gate (design: the candidate
+    // replaces the chain's last draft slot: the verify rows stay the d + 1 already paid)
+    add_opt(common_arg(
+        {"--fnfl-cascade-mode"}, "MODE",
+        "FNFL (J10-C): how the cascade candidate joins the speculative step once --fnfl-cascade-ngram is on: "
+        "off (no cascade at all) | append (J10-T5b's line, the default: one extra verify row while a row is free; "
+        "reproduces the w203 window) | substitute (the gated candidate replaces the MTP chain's last draft slot: "
+        "no extra verify row, the d + 1 rows stay paid)",
+        [](common_params & params, const std::string & value) {
+            if (value == "off") {
+                params.fnfl.cascade_mode = 0;
+            } else if (value == "append") {
+                params.fnfl.cascade_mode = 1;
+            } else if (value == "substitute") {
+                params.fnfl.cascade_mode = 2;
+            } else {
+                throw std::invalid_argument("--fnfl-cascade-mode is off|append|substitute");
+            }
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
+        {"--fnfl-cascade-lead"}, "N",
+        "FNFL (J10-C): substitute mode only: the successor lead (argmax margin) a lookup key must hold to replace "
+        "a paid MTP draft slot (default: 2)",
+        [](common_params & params, int value) {
+            if (value < 1 || value > 8) {
+                throw std::invalid_argument("--fnfl-cascade-lead is 1..8");
+            }
+            params.fnfl.cascade_lead = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
+        {"--fnfl-cascade-min-order"}, "N",
+        "FNFL (J10-C): substitute mode only: the shortest lookup key allowed to replace a paid MTP draft slot "
+        "(default: 2)",
+        [](common_params & params, int value) {
+            if (value < 1 || value > 4) {
+                throw std::invalid_argument("--fnfl-cascade-min-order is 1..4");
+            }
+            params.fnfl.cascade_min_order = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
     // FNFL (MUP1 piece 3): small reads beside writers in one step
     add_opt(
         common_arg(
