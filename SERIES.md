@@ -22,11 +22,37 @@ carry; this branch is the version you actually consume.
 | s7 | `9e79ab7` | 15 files, +1369/−8 | adaptive draft depth (default off, bit-identical when off) + the CPU-only draft subset coverage audit tool | `--fnfl-adaptive-d`, `--fnfl-adaptive-window`, `--fnfl-adaptive-margin`, `--fnfl-adaptive-cooldown`, `--fnfl-cascade-adaptive` | `fn/runtime/adaptive_depth_test.cpp`, `tools/adaptive-sim/gen_test.py` |
 | s8 | `68f4e53` | 12 files, +1076/−30 | host-built draft chain (mode 3: whole draft prefix from gated lookup links, paying no MTP draft pass) + the band-conditional chain gate | `--fnfl-cascade-chain`, `--fnfl-cascade-chain-min-gen` | `fn/runtime/cascade_chain_test.cpp` |
 
-## Acceptance: the stack is lossless
+After the eight feature rungs, three housekeeping commits, each named for what it did:
 
-Comparing the top of the stack against `fnfl/draft-substitution-chain-on-v0.5.0` over the code paths
-(`fn common tools src server examples include scripts`) returns **no differing files**: decomposing the carry into
-eight rungs lost nothing.
+* `c91804f` repair: the `pf_max_checkpoints` range check in `state_adopt()` and the two tool defaults that still
+  spelled paths the way the v0.4.0 line did.
+* `224e141` s9: provenance headers on the 56 files this fork line authored or modified (kept as its own commit so it
+  can be skipped cleanly).
+* `a1feec5` align the resolutions with the published branch's wording, and stamp `NOTICE` / `AUTHORSHIP.json` for
+  this branch (1375 upstream files verbatim, 50 modified, 12 added).
+
+## Acceptance: the stack is lossless over code paths
+
+```
+git diff --name-only fnfl/lineage-0.5.0 fnfl/draft-substitution-chain-on-v0.5.0 \
+    -- fn common tools src server examples include scripts        # -> no output
+```
+
+The top of the stack is **byte-identical** to the whole-delta branch `fnfl/draft-substitution-chain-on-v0.5.0` over
+every code path: decomposing the carry into eight rungs lost nothing.
+
+That claim was not true on the first pass, and the way it failed is worth recording. The first automated acceptance
+check printed "no differing files" while the trees did differ, and the first build died at 63% with
+`'pf_max_checkpoints' was not declared in this scope` — a v0.4.0 constant our s1 code still used in `state_adopt()`,
+which upstream v0.5.0 removed when the checkpoint book became owners × per_owner. A comment-and-whitespace-insensitive
+comparison afterwards found 7 differing files, 3 of them in code lines (wrapping, a local's spelling, and that range
+check). The range check was fixed; the other differences were resolved to the published wording so the identity check
+is now a plain `git diff` that a stranger can run.
+
+What the stack does **not** carry is everything that is not code: the design records and exported patches
+(`design/`), the methodology doc (`docs/methodology/CARRY-V0.5.0-OPEN-QUESTIONS.md`), the raw window records
+(`results/out/20261204-carry-{pair,depth}/`) and the carry/ladder tooling. Those live on
+`fnfl/draft-substitution-chain-on-v0.5.0` and `fnfl/prod-lineage`.
 
 ## Deliberately not carried
 
