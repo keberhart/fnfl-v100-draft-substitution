@@ -49,9 +49,13 @@ and `tools/harness/`, and the ledger - including what we tried that did **not** 
 
 ### What is in the diff
 
-- **draft substitution chain** - `--fnfl-cascade-ngram`, `--fnfl-cascade-mode off|append|substitute`,
-  `--fnfl-cascade-lead`, `--fnfl-cascade-min-order`, `--fnfl-cascade-chain-min-gen` (default 0, inert)
-- **prompt/state cache** - `--fnfl-pc`: engine state blob dump/adopt at the C API, RAM-budgeted
+> Flag spellings below are the canonical ones (rename merged 2026-12-06, ladder rung s10; the old
+> `--fnfl-cascade-*` / `--fnfl-adaptive-*` / `--fnfl-pc` spellings remain as deprecated aliases - see
+> NAMING.md). The already-submitted PR0a/0b are CMake-only and carry no flag names.
+
+- **draft substitution chain** - `--fnfl-draft-chain-ngram`, `--fnfl-draft-chain-mode off|append|substitute`,
+  `--fnfl-draft-chain-lead`, `--fnfl-draft-chain-min-order`, `--fnfl-draft-chain-min-gen` (default 0, inert)
+- **prompt/state cache** - `--fnfl-state-cache`: engine state blob dump/adopt at the C API, RAM-budgeted
   server prompt cache (`cache_ram_mib`), adopted depth published as the slot's held prefix
 - **checkpoint fair sharing** - a slot evicts its own oldest checkpoint before stealing another
   slot's; balance before self-cycling

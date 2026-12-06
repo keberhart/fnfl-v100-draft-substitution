@@ -1,5 +1,8 @@
 # fnfl-scheduling — STATUS
 
+> Note (2026-12-06): flag spellings in this dated record are pre-rename. `--fnfl-cascade-*` / `--fnfl-adaptive-*` / `--fnfl-pc` are now the canonical `--fnfl-draft-chain-*` / `--fnfl-draft-depth-*` / `--fnfl-state-cache` (ladder rung s10); the old spellings remain deprecated aliases - see docs/methodology/NAMING.md.
+
+
 **STATE: LIVE** | as_of: 2026-12-03 15:0x UTC | prod untouched this session (no windows run; window DRAFTED and HELD on operator hold).
 
 **RESUME / OPERATOR RULING 2026-12-03**: option **B** authorized — E1 (endpoint-heavy,

@@ -1,5 +1,8 @@
 # J17 — band-conditional prediction order (gate CHAIN drafting on continuation length)
 
+> Note (2026-12-06): flag spellings in this dated record are pre-rename. `--fnfl-cascade-*` / `--fnfl-adaptive-*` / `--fnfl-pc` are now the canonical `--fnfl-draft-chain-*` / `--fnfl-draft-depth-*` / `--fnfl-state-cache` (ladder rung s10); the old spellings remain deprecated aliases - see docs/methodology/NAMING.md.
+
+
 ## Why this exists (measured, not assumed)
 w229_knee_sweep (`<internal-notes>`) priced cascade CHAIN mode 3 against the
 live substitute control at four generation lengths, same prompts, same repeats, spec-d 3 constant, 3/1 gate constant:

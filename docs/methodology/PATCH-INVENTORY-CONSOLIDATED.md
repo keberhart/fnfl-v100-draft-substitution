@@ -1,5 +1,8 @@
 # PATCH-INVENTORY — consolidated, lineage-corrected (2026-12-04 rev2)
 
+> Note (2026-12-06): flag spellings in this dated record are pre-rename. `--fnfl-cascade-*` / `--fnfl-adaptive-*` / `--fnfl-pc` are now the canonical `--fnfl-draft-chain-*` / `--fnfl-draft-depth-*` / `--fnfl-state-cache` (ladder rung s10); the old spellings remain deprecated aliases - see docs/methodology/NAMING.md.
+
+
 **Why rev2:** rev1 (same date) mixed patches from three separate engine lineages. This revision is
 reconstructed bottom-up from the live production launcher (`~/config/llama-launch/flash-iq3.json`)
 and the engine git repo its binary points into, with every claim commit-verified (2026-12-04).

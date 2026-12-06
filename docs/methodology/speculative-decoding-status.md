@@ -1,5 +1,8 @@
 # STATUS — fnfl-speculative
 
+> Note (2026-12-06): flag spellings in this dated record are pre-rename. `--fnfl-cascade-*` / `--fnfl-adaptive-*` / `--fnfl-pc` are now the canonical `--fnfl-draft-chain-*` / `--fnfl-draft-depth-*` / `--fnfl-state-cache` (ladder rung s10); the old spellings remain deprecated aliases - see docs/methodology/NAMING.md.
+
+
 **STATE: LIVE — CUTOVER EXECUTED 2026-12-03 10:2xZ (operator direct-path ruling): launcher installed (v7751f339), prod serving candidate build-spec2 f57254d4 with gate R2 substitute(3,1); operator restart of llama-launch pending, post-restart verification = STATUS §18. Prior: verdict `SUBST PAYS` (§10).**
 
 as_of: 2026-12-03 10:30Z (UTC)

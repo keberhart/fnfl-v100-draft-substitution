@@ -77,6 +77,8 @@ Configure mirrors the production build (`gcc-13`/`g++-13`, `nvcc` with `CMAKE_CU
 - **Flag surface identical to production: 408 flags each, empty diff in both directions.** That is the
   cheap proof the carry dropped no feature: `--fnfl-cascade-ngram/-mode/-chain/-chain-min-gen/-lead/
   -min-order/-cap`, `--fnfl-adaptive-*`, `--fnfl-cascade-adaptive` and `--fnfl-pc` all exist on a v0.5.0 base.
+  (Spellings as measured then; since the 2026-12-06 rename (s10) these are deprecated aliases of the
+  canonical `--fnfl-draft-chain-*` / `--fnfl-draft-depth-*` / `--fnfl-state-cache` - see NAMING.md.)
 - Host-only regression suites (they are `EXCLUDE_FROM_ALL`, so they must be built explicitly):
   `fnfl-chain-test` **93 pass / 0 fail**, `fnfl-adaptive-test` **1645 pass / 0 fail**,
   `fnfl-safety safety-test all` **PASS (0 of 11 cases failed, including the thinking-budget wire case)**,

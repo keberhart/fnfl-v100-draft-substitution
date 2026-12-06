@@ -19,8 +19,8 @@ each public name to its codename, commits and flags.
 
 | feature | what it does | flags |
 |---|---|---|
-| `draft-substitution-chain` | n-gram lookup tokens substitute into draft positions the MTP draft pass would otherwise pay GPU time for; chain mode builds the whole draft prefix host-side with **zero** MTP draft passes; a band gate turns it on past a measured knee | `--fnfl-cascade-ngram`, `--fnfl-cascade-mode off\|append\|substitute`, `--fnfl-cascade-chain-min-gen` |
-| `prompt-state-cache` | engine state dump/adopt blob + RAM-budgeted server prompt cache: answered/evicted prompts resume by deepest-prefix match instead of re-prefilling (our prod traffic reuses ~92% of prompt tokens on an existing prefix) | `--fnfl-pc`, `cache_ram_mib` |
+| `draft-substitution-chain` | n-gram lookup tokens substitute into draft positions the MTP draft pass would otherwise pay GPU time for; chain mode builds the whole draft prefix host-side with **zero** MTP draft passes; a band gate turns it on past a measured knee | `--fnfl-draft-chain-ngram`, `--fnfl-draft-chain-mode off\|append\|substitute`, `--fnfl-draft-chain-min-gen` |
+| `prompt-state-cache` | engine state dump/adopt blob + RAM-budgeted server prompt cache: answered/evicted prompts resume by deepest-prefix match instead of re-prefilling (our prod traffic reuses ~92% of prompt tokens on an existing prefix) | `--fnfl-state-cache`, `cache_ram_mib` |
 | `checkpoint-fair-share` | with two server slots, a slot evicts its own oldest checkpoint before stealing another slot's — fixes a whole resume lineage getting flushed and the conversation re-prefilling from zero | — |
 | `vision-projector-host-streaming` | vision projector stays in host RAM and borrows GPU arena per image run, or one block stage at a time, so image input fits beside a full context | `--fnfl-mmproj-host`, `--fnfl-mmproj-host-stream` |
 | `vision-arena-leak-fixes` | borrow arenas freed/recorded correctly; long-running vision sessions stopped leaking VRAM | — |
@@ -57,6 +57,20 @@ each public name to its codename, commits and flags.
   positive across bands; acceptance census, adaptive-depth arms and VRAM forensics are in `results/`.
 - **Methodology is published, not asserted.** Every number above comes from paired windows
   ("pairgate") with a replay battery, so results are reproducible from `tools/` + `results/`.
+
+## Production binary provenance (tree state verified 2026-12-06)
+
+The binary production serves is carried into this publication **by git branches and commits, not by
+a directory copy**. The live source tree is `~/v100/fnfl-speculative/worktree-chain` (clone of gitea
+`papa/v100-fnfl`, branch `fnfl-spec/cascade-chain`, `build-chain/bin/llama-server` md5
+`50d9f463c38b804cbd1fc964cc65d0f6` - the incumbent). The publish dir under `~/v100/publish/`
+carries **no** copy of that tree (`ls -l ~/v100/publish/series-0.5.0/worktree*` is empty by design
+after the 2026-12-06 audit: a stale "directory copy" claim did not match the filesystem, and no
+move to a `113-fnfl-cascade-chain-integration` path was ever executed). What the published
+branches must match is the **commit lineage** - `fnfl/lineage-0.5.0` is the cherry-pickable re-cut
+of that same engine line onto `v0.5.0` - not the directory layout. Future carries continue to go
+through git; do not create a directory copy under `~/v100/publish/`, and do not relocate
+`worktree-chain`: the live launcher's `binary` path resolves through it.
 
 ## Attribution
 

@@ -1,5 +1,8 @@
 # J14 — cascade CHAIN mode (ngram-then-MTP drafting), mode 3
 
+> Note (2026-12-06): flag spellings in this dated record are pre-rename. `--fnfl-cascade-*` / `--fnfl-adaptive-*` / `--fnfl-pc` are now the canonical `--fnfl-draft-chain-*` / `--fnfl-draft-depth-*` / `--fnfl-state-cache` (ladder rung s10); the old spellings remain deprecated aliases - see docs/methodology/NAMING.md.
+
+
 ## Why (measured basis, STATUS §20)
 - `--fnfl-spec-d` sweeps the **MTP** side only: `step_propose` fills every draft slot from the draft model's
   argmax (`s.prop[j] = r.argmax[0][j]`, runtime.cpp:164-166) and the engine names the chain prefix

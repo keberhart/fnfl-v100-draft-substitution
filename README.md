@@ -17,7 +17,7 @@
 >   pass would otherwise pay GPU time for, up to whole draft prefixes built host-side with **zero**
 >   MTP draft passes, plus a band gate keyed on tokens generated so far. Ungated chain drafting beat
 >   a fixed 3-of-1 gate on paired windows (+9.98 mid band, +4.84 deep band, 12.26% shorter soak cycle).
-> - **prompt-state-cache** (`--fnfl-pc`) - engine state dump/adopt + RAM-budgeted server prompt cache,
+> - **prompt-state-cache** (`--fnfl-state-cache`, legacy alias `--fnfl-pc`) - engine state dump/adopt + RAM-budgeted server prompt cache,
 >   so answered or evicted conversations resume by prefix match instead of re-prefilling.
 > - **checkpoint-fair-share** - with two server slots, a slot evicts its own oldest checkpoint before
 >   stealing another slot's; fixes whole resume lineages getting flushed.

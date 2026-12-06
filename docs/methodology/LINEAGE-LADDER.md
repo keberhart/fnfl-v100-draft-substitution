@@ -1,5 +1,8 @@
 # Lineage ladder: reviewable branches, one per feature
 
+> Note (2026-12-06): flag spellings in this dated record are pre-rename. `--fnfl-cascade-*` / `--fnfl-adaptive-*` / `--fnfl-pc` are now the canonical `--fnfl-draft-chain-*` / `--fnfl-draft-depth-*` / `--fnfl-state-cache` (ladder rung s10); the old spellings remain deprecated aliases - see docs/methodology/NAMING.md.
+
+
 `fnfl/prod-lineage` carries the whole production line as a handful of large commits. Honest, but
 hard to review feature by feature. These branches replay the same work as the **real commit series**
 - one commit per measured step, in the order it actually happened - starting from upstream's own
