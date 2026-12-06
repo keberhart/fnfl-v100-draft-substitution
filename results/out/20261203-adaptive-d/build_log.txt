@@ -9,7 +9,7 @@ CMAKE_BUILD_TYPE=Release
 -- Found CUDAToolkit: /usr/include (found version "12.4.131")
 -- Configuring done (0.5s)
 -- Generating done (0.1s)
--- Build files have been written to: <internal-notes>/worktree-adaptive/build-spec3
+-- Build files have been written to: <internal-notes>/the adaptive build tree/build-spec3
 [1/309] Building CXX object ggml/src/CMakeFiles/ggml-base.dir/ggml-threading.cpp.o
 [2/309] Building CXX object ggml/src/CMakeFiles/ggml-base.dir/ggml.cpp.o
 [3/309] Building CXX object ggml/src/CMakeFiles/ggml.dir/ggml-backend-dl.cpp.o
@@ -42,49 +42,49 @@ CMAKE_BUILD_TYPE=Release
 [30/309] Building CXX object src/CMakeFiles/llama.dir/unicode.cpp.o
 [31/309] Linking CXX shared library bin/libllama.so.0.4.1
 [32/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_gu_q8_0.cu.o
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
    98 | inline constexpr expert_profile expert_profiles[] = {
       |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
 [33/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_gu_q2_0.cu.o
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
    98 | inline constexpr expert_profile expert_profiles[] = {
       |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
 [34/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_gu_q4_k.cu.o
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
    98 | inline constexpr expert_profile expert_profiles[] = {
       |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
 [35/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_gu_q5_k.cu.o
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
    98 | inline constexpr expert_profile expert_profiles[] = {
       |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
 [36/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_share.cu.o
 [37/309] Building CXX object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_cpu.cpp.o
 [38/309] Building CXX object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/cpu_iq_avx2.cpp.o
@@ -94,44 +94,44 @@ CMAKE_BUILD_TYPE=Release
 [42/309] Building CXX object fn/CMakeFiles/fnfl-borrowed.dir/borrowed/gguf_meta.cpp.o
 [43/309] Building CXX object fn/CMakeFiles/fnfl-borrowed.dir/borrowed/gguf_tensors.cpp.o
 [44/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_gu_body_q4_k.cu.o
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
    98 | inline constexpr expert_profile expert_profiles[] = {
       |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
 [45/309] Building CUDA object fn/CMakeFiles/fnfl-xchg.dir/xchg/prompt_xchg.cu.o
 [46/309] Building CUDA object fn/CMakeFiles/fnfl-xchg.dir/xchg/layer_xchg.cu.o
 [47/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-act.dir/kernels/act/act.cu.o
 [48/309] Building CUDA object fn/CMakeFiles/fnfl-xchg.dir/xchg/xchg.cu.o
 [49/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_gu_body_q5_k.cu.o
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
    98 | inline constexpr expert_profile expert_profiles[] = {
       |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
 [50/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts-ladder.dir/kernels/experts/experts_ladder.cu.o
 [51/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-qsa.dir/kernels/qsa/qsa.cu.o
 [52/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts.cu.o
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
    98 | inline constexpr expert_profile expert_profiles[] = {
       |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
 [53/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-dense.dir/kernels/dense/dense_prompt.cu.o
 [54/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-dense.dir/kernels/dense/dense_ladder.cu.o
 [55/309] Building CXX object fn/CMakeFiles/fnfl-kernels-draft.dir/kernels/draft/draft_eh.cpp.o
@@ -147,16 +147,16 @@ CMAKE_BUILD_TYPE=Release
 [65/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_prompt.cu.o
 [66/309] Linking CUDA static library fn/libfnfl-kernels-qsa.a
 [67/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_gu_lanes.cu.o
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
    98 | inline constexpr expert_profile expert_profiles[] = {
       |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
 [68/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-qsa-attn.dir/kernels/qsa/kv_tier.cu.o
 [69/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-dense.dir/kernels/dense/dense_ladder_iq.cu.o
 [70/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-qsa-attn.dir/kernels/qsa/qsa_prompt_attn.cu.o
@@ -183,17 +183,17 @@ CMAKE_BUILD_TYPE=Release
 [91/309] Building CXX object fn/CMakeFiles/fnfl-model.dir/model/pass.cpp.o
 [92/309] Building CXX object fn/CMakeFiles/fnfl-link.dir/xchg/life.cpp.o
 [93/309] Building CXX object fn/CMakeFiles/fnfl-model.dir/model/layer.cpp.o
-In file included from <internal-notes>/worktree-adaptive/fn/model/layer.cpp:7:
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+In file included from <internal-notes>/the adaptive build tree/fn/model/layer.cpp:7:
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
   104 | };
       | ^
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:104:1: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
 [94/309] Building CXX object fn/CMakeFiles/fnfl-link.dir/xchg/slow.cpp.o
 [95/309] Linking CUDA static library fn/libfnfl-kernels-gdn.a
 [96/309] Linking CUDA static library fn/libfnfl-kernels-qsa-attn.a
@@ -282,14 +282,14 @@ In file included from <internal-notes>/worktree-adaptive/fn/model/layer.cpp:7:
 [179/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/runtime/expert_cache.cpp.o
 [180/309] Building CXX object fn/CMakeFiles/fnfl-loader.dir/runtime/prompt_share.cpp.o
 [181/309] Provisioning UI assets
-FAILED: [code=1] tools/ui/CMakeFiles/llama-ui-assets tools/ui/ui.cpp tools/ui/ui.h <internal-notes>/worktree-adaptive/build-spec3/tools/ui/CMakeFiles/llama-ui-assets <internal-notes>/worktree-adaptive/build-spec3/tools/ui/ui.cpp <internal-notes>/worktree-adaptive/build-spec3/tools/ui/ui.h 
-cd <internal-notes>/worktree-adaptive/build-spec3/tools/ui && /usr/bin/cmake -DUI_SOURCE_DIR=<internal-notes>/worktree-adaptive/tools/ui -DUI_BINARY_DIR=<internal-notes>/worktree-adaptive/build-spec3/tools/ui -DLLAMA_SOURCE_DIR=<internal-notes>/worktree-adaptive -DLLAMA_BUILD_NUMBER=40 -DHF_BUCKET=ggml-org/llama-ui -DHF_VERSION=b40 -DHF_ENABLED=ON -DBUILD_UI=OFF -DLLAMA_UI_GZIP=ON -DLOCAL_ARCHIVE= -DLOCAL_SHA256= -P <internal-notes>/worktree-adaptive/scripts/ui-assets.cmake
+FAILED: [code=1] tools/ui/CMakeFiles/llama-ui-assets tools/ui/ui.cpp tools/ui/ui.h <internal-notes>/the adaptive build tree/build-spec3/tools/ui/CMakeFiles/llama-ui-assets <internal-notes>/the adaptive build tree/build-spec3/tools/ui/ui.cpp <internal-notes>/the adaptive build tree/build-spec3/tools/ui/ui.h 
+cd <internal-notes>/the adaptive build tree/build-spec3/tools/ui && /usr/bin/cmake -DUI_SOURCE_DIR=<internal-notes>/the adaptive build tree/tools/ui -DUI_BINARY_DIR=<internal-notes>/the adaptive build tree/build-spec3/tools/ui -DLLAMA_SOURCE_DIR=<internal-notes>/the adaptive build tree -DLLAMA_BUILD_NUMBER=40 -DHF_BUCKET=ggml-org/llama-ui -DHF_VERSION=b40 -DHF_ENABLED=ON -DBUILD_UI=OFF -DLLAMA_UI_GZIP=ON -DLOCAL_ARCHIVE= -DLOCAL_SHA256= -P <internal-notes>/the adaptive build tree/scripts/ui-assets.cmake
 -- UI: downloading from b40: https://huggingface.co/buckets/ggml-org/llama-ui/resolve/b40/dist.tar.gz
 -- UI: download dist.tar.gz.sha256 from b40 failed: "HTTP response code said error"
 -- UI: downloading from latest: https://huggingface.co/buckets/ggml-org/llama-ui/resolve/latest/dist.tar.gz
 -- UI: archive verified and extracted
 -- UI: HF download succeeded, stamp updated (ggml-org/llama-ui|b40, resolved: latest)
-CMake Error at <internal-notes>/worktree-adaptive/scripts/ui-assets.cmake:139 (message):
+CMake Error at <internal-notes>/the adaptive build tree/scripts/ui-assets.cmake:139 (message):
   UI: current asset files:
 
       _app/immutable/assets/0.BbPb9Azb.css
@@ -594,10 +594,10 @@ CMake Error at <internal-notes>/worktree-adaptive/scripts/ui-assets.cmake:139 (m
       workbox[hash].js
 
   UI: hint: try cleaning your build directory:
-  <internal-notes>/worktree-adaptive/build-spec3/tools/ui/dist
+  <internal-notes>/the adaptive build tree/build-spec3/tools/ui/dist
 Call Stack (most recent call first):
-  <internal-notes>/worktree-adaptive/scripts/ui-assets.cmake:198 (ui_validate_assets)
-  <internal-notes>/worktree-adaptive/scripts/ui-assets.cmake:623 (emit_files)
+  <internal-notes>/the adaptive build tree/scripts/ui-assets.cmake:198 (ui_validate_assets)
+  <internal-notes>/the adaptive build tree/scripts/ui-assets.cmake:623 (emit_files)
 
 
 [182/309] Building CXX object fn/CMakeFiles/fnfl-glue.dir/glue/fnfl_glue.cpp.o
@@ -605,27 +605,27 @@ Call Stack (most recent call first):
 [184/309] Building CXX object tools/server/CMakeFiles/server-context.dir/server-queue.cpp.o
 [185/309] Building CXX object tools/server/CMakeFiles/server-context.dir/server-task.cpp.o
 [186/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_gu_iq3.cu.o
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
    98 | inline constexpr expert_profile expert_profiles[] = {
       |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
 [187/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-experts.dir/kernels/experts/experts_gu_iq2.cu.o
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
    98 | inline constexpr expert_profile expert_profiles[] = {
       |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
-<internal-notes>/worktree-adaptive/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
+<internal-notes>/the adaptive build tree/fn/kernels/experts/profiles.h:98:609: warning: missing initializer for member ‘fn::experts::expert_profile::map_hint’ [-Wmissing-field-initializers]
 [188/309] Building CUDA object fn/CMakeFiles/fnfl-kernels-dense.dir/kernels/dense/dense.cu.o
 ninja: build stopped: subcommand failed.
 BUILD_RC=1
@@ -639,7 +639,7 @@ CMAKE_BUILD_TYPE=Release
 -- OpenSSL found: 3.5.5
 -- Configuring done (0.6s)
 -- Generating done (0.1s)
--- Build files have been written to: <internal-notes>/worktree-adaptive/build-spec3
+-- Build files have been written to: <internal-notes>/the adaptive build tree/build-spec3
 [1/138] FNFL: the build stamp
 [2/138] Building CXX object src/CMakeFiles/llama.dir/llama.cpp.o
 [3/138] Building CXX object vendor/hash/CMakeFiles/vendor-hash.dir/hash.cpp.o
@@ -663,19 +663,19 @@ CMAKE_BUILD_TYPE=Release
 [21/138] Building C object vendor/hash/CMakeFiles/vendor-hash.dir/xxhash/xxhash.c.o
 [22/138] Building CXX object tools/server/CMakeFiles/server-context.dir/server-common.cpp.o
 FAILED: [code=1] tools/server/CMakeFiles/server-context.dir/server-common.cpp.o 
-ccache /usr/bin/g++-13 -DGGML_SHARED -DLLAMA_SHARED -DLLAMA_SUBPROCESS -I<internal-notes>/worktree-adaptive/tools/server -I<internal-notes>/worktree-adaptive/build-spec3/tools/server -I<internal-notes>/worktree-adaptive -I<internal-notes>/worktree-adaptive/common/. -I<internal-notes>/worktree-adaptive/vendor/nlohmann/.. -I<internal-notes>/worktree-adaptive/vendor/sheredom/.. -I<internal-notes>/worktree-adaptive/src/../include -I<internal-notes>/worktree-adaptive/ggml/src/../include -isystem ~/opt/cudart-12.8/include -O3 -DNDEBUG -fPIC -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -MD -MT tools/server/CMakeFiles/server-context.dir/server-common.cpp.o -MF tools/server/CMakeFiles/server-context.dir/server-common.cpp.o.d -o tools/server/CMakeFiles/server-context.dir/server-common.cpp.o -c <internal-notes>/worktree-adaptive/tools/server/server-common.cpp
-<internal-notes>/worktree-adaptive/tools/server/server-common.cpp: In member function ‘json server_slot_stats::to_json() const’:
-<internal-notes>/worktree-adaptive/tools/server/server-common.cpp:104:9: error: ‘fnfl_adaptive_d_hist’ was not declared in this scope
+ccache /usr/bin/g++-13 -DGGML_SHARED -DLLAMA_SHARED -DLLAMA_SUBPROCESS -I<internal-notes>/the adaptive build tree/tools/server -I<internal-notes>/the adaptive build tree/build-spec3/tools/server -I<internal-notes>/the adaptive build tree -I<internal-notes>/the adaptive build tree/common/. -I<internal-notes>/the adaptive build tree/vendor/nlohmann/.. -I<internal-notes>/the adaptive build tree/vendor/sheredom/.. -I<internal-notes>/the adaptive build tree/src/../include -I<internal-notes>/the adaptive build tree/ggml/src/../include -isystem ~/opt/cudart-12.8/include -O3 -DNDEBUG -fPIC -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -MD -MT tools/server/CMakeFiles/server-context.dir/server-common.cpp.o -MF tools/server/CMakeFiles/server-context.dir/server-common.cpp.o.d -o tools/server/CMakeFiles/server-context.dir/server-common.cpp.o -c <internal-notes>/the adaptive build tree/tools/server/server-common.cpp
+<internal-notes>/the adaptive build tree/tools/server/server-common.cpp: In member function ‘json server_slot_stats::to_json() const’:
+<internal-notes>/the adaptive build tree/tools/server/server-common.cpp:104:9: error: ‘fnfl_adaptive_d_hist’ was not declared in this scope
   104 |     if (fnfl_adaptive_d_hist[1] + fnfl_adaptive_d_hist[2] + fnfl_adaptive_d_hist[3] + fnfl_adaptive_d_hist[4] > 0) {
       |         ^~~~~~~~~~~~~~~~~~~~
-<internal-notes>/worktree-adaptive/tools/server/server-common.cpp:109:47: error: ‘fnfl_adaptive_changes’ was not declared in this scope
+<internal-notes>/the adaptive build tree/tools/server/server-common.cpp:109:47: error: ‘fnfl_adaptive_changes’ was not declared in this scope
   109 |         base["fnfl_adaptive_changes_total"] = fnfl_adaptive_changes;
       |                                               ^~~~~~~~~~~~~~~~~~~~~
 [23/138] Building CXX object tools/fnfl-splice-test/CMakeFiles/fnfl-splice-test.dir/fnfl-splice-test.cpp.o
 [24/138] Linking CXX shared library bin/libllama.so.0.4.1
 [25/138] Linking CXX static library fn/libfnfl-kernels-experts.a
 [26/138] Provisioning UI assets
--- UI: gzip compression applied (<internal-notes>/worktree-adaptive/build-spec3/tools/ui/ui-gzip/_gzip)
+-- UI: gzip compression applied (<internal-notes>/the adaptive build tree/build-spec3/tools/ui/ui-gzip/_gzip)
 -- UI: embedded 76 assets
 [27/138] Building CXX object tools/server/CMakeFiles/server-context.dir/server-stream.cpp.o
 [28/138] Building CXX object tools/server/CMakeFiles/server-context.dir/server-tools.cpp.o

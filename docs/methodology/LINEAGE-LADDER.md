@@ -51,6 +51,6 @@ internal paths, and 0 build-output files.
 ## Redaction note
 
 Both the ladder and the publication tree use the same redaction pass, which also rewrites internal
-worktree and notes directory references inside code comments and design records to `<internal-notes>`
+internal build-tree and notes directory references inside code comments and design records to `<internal-notes>`
 (53 files corrected on 2026-12-04). Ladder tip and `fnfl/prod-lineage` are byte-identical on the
 engine source.

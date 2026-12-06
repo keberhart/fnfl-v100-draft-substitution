@@ -4,12 +4,12 @@ Child sa-0-e45ce1fd, 2026-12-03. Design-only: no builds, no GPU, no prod contact
 All file:line anchors at `8d20584` (= prod engine tip on `leakhunt-borrow`) unless marked
 `[branch]` = at my prototype branch lines. Anything unverified is labeled UNVERIFIED.
 
-## Branches / commits produced (repo operator/v100-fnfl via ~/workspace/llms/forks/fnfl-v100)
+## Branches / commits produced (private repo, clone path withheld)
 
 | Branch | Base | Commits | What |
 |---|---|---|---|
-| `fnfl-spec/cascade-subst` (worktree `<internal-notes>`) | 8d20584 | `0e45560`+`088d524` (clean cherry-picks of cascade-t5b `9833570`+`28ea287`, **zero conflicts**), `d501935` (J10-C substitution variant), `f230af0` (B stacked) | C + B-on-C |
-| `fnfl-spec/metrics-fill` (worktree `<internal-notes>`) | 8d20584 | `123f220` | standalone B (69+, 8-, 5 files) |
+| `fnfl-spec/cascade-subst` (`<internal-notes>`) | 8d20584 | `0e45560`+`088d524` (clean cherry-picks of cascade-t5b `9833570`+`28ea287`, **zero conflicts**), `d501935` (J10-C substitution variant), `f230af0` (B stacked) | C + B-on-C |
+| `fnfl-spec/metrics-fill` (`<internal-notes>`) | 8d20584 | `123f220` | standalone B (69+, 8-, 5 files) |
 
 Host-only verification: `g++ -fsyntax-only -std=c++17` clean on `fn/runtime/runtime.cpp`,
 `fn/glue/fnfl_glue.cpp`, `tools/server/server-context.cpp` **on both branches**. Full build,

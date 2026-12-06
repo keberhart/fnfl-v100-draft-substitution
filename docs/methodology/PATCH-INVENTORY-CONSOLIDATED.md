@@ -4,15 +4,15 @@
 
 
 **Why rev2:** rev1 (same date) mixed patches from three separate engine lineages. This revision is
-reconstructed bottom-up from the live production launcher (`~/config/llama-launch/flash-iq3.json`)
+reconstructed bottom-up from the live production launcher (the prod launcher config)
 and the engine git repo its binary points into, with every claim commit-verified (2026-12-04).
 
 ---
 
 ## The lineage map (verified from the production server path backwards)
 
-Prod launcher -> binary `.../fnfl-speculative/worktree-chain/build-chain/bin/llama-server`
-(md5 `50d9f463c38b`) -> engine repo **`v100-fnfl.git`** (one repo, many clones/worktrees; gitea) ->
+Prod launcher -> binary the prod-lineage build of the engine on the serving box
+(md5 `50d9f463c38b`) -> engine repo the private engine repo (one repo, many clones) ->
 branch `fnfl-spec/cascade-chain` @ `8d733e7`, 47 commits, whose **root is upstream
 `bitexploder/fnfl-v100` @ `2fc45b8` (FNFL v0.4.0)** — merge-base verified live.
 
@@ -28,7 +28,7 @@ Ctx-retention P1a (slices `fccd47f`, `30b3f11`) and P1b `--fnfl-pc` (`4e46403`) 
 prod's ancestry** (contained in `cascade-chain`) — rev1 wrongly described them as
 research-branch-only.
 Prod eras on this lineage (launcher snapshots, verified): FNFL cutover 2026-11-25 (`build-iq3e`)
--> Route B stream @ `-c 376832` (`build-routeb`) -> leakhunt (`build-leakhunt`) -> cascade
+-> Route B stream @ `-c 376832` (the routeb build) -> leakhunt (the leakhunt build) -> cascade
 substitution -> **chain-3 ungated (live)**. Model-file era: `GSQ-RCO-Q8PLE` + shared-Q8_0 MTP.
 
 **Lineage B — pentacoxian/warabii llama.cpp (donor + FORMER prod, NOT fnfl work).**

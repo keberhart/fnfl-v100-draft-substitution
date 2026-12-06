@@ -5,8 +5,8 @@
   "refs": {
     "baseline": "leakhunt-borrow engine tip 8d20584",
     "branches": {
-      "fnfl-spec/cascade-subst": "8d20584 + 0e45560 + 088d524 (clean cherry-picks of cascade-t5b 9833570+28ea287, zero conflicts) + d501935 (J10-C substitution) + f230af0 (B stacked); worktree <internal-notes>",
-      "fnfl-spec/metrics-fill": "8d20584 + 123f220 (standalone B, +69/-8, 5 files); worktree <internal-notes>"
+      "fnfl-spec/cascade-subst": "8d20584 + 0e45560 + 088d524 (clean cherry-picks of cascade-t5b 9833570+28ea287, zero conflicts) + d501935 (J10-C substitution) + f230af0 (B stacked); <internal-notes>",
+      "fnfl-spec/metrics-fill": "8d20584 + 123f220 (standalone B, +69/-8, 5 files); <internal-notes>"
     },
     "verification": "g++ -fsyntax-only -std=c++17 clean on fn/runtime/runtime.cpp, fn/glue/fnfl_glue.cpp, tools/server/server-context.cpp on BOTH branches (host-only; full build/tests are the parent's)"
   },
@@ -32,7 +32,7 @@
       "implication": "head covers the frequent low-ID core; out-of-subset exposure concentrates in the ~183k middle band"
     },
     "audit_tool": {
-      "path": "tools/subset-audit/subset_audit.py (worktree; py_compile clean; composition + windows-harvest modes smoke-tested)",
+      "path": "tools/subset-audit/subset_audit.py (in-tree; py_compile clean; composition + windows-harvest modes smoke-tested)",
       "routes": "POST /tokenize on live prod one-request-at-a-time (--max-requests 200 --sleep 0.3, w203 precedent, vocab-only CPU call) OR offline HF transformers --tokenizer; refuses to run without a real tokenizer route (exit 3)",
       "outputs": "subset_composition.json, coverage.json (overall + census bands short/mid/deep/xdeep per tools/census/census.py:30-33), coverage.tsv, out_of_subset.tsv (top 60)",
       "unverified": "response-side (generated tokens) coverage needs post-B window metrics or an authorized /completion echo"

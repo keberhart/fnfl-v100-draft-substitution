@@ -17,7 +17,7 @@ to the fnfl-speculative project dir)
 import json, pathlib, random, statistics
 
 HERE = pathlib.Path(__file__).resolve()
-ROOT = HERE.parents[2]                    # worktree-adaptive/
+ROOT = HERE.parents[2]                    # repo root (sim harness)
 OUT = ROOT.parent / "out" / "20261203-adaptive-d" / "sim_results.json"
 SOAK = ROOT.parent / "out" / "20261203-live-soak" / "soak.json"
 

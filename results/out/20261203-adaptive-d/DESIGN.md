@@ -1,9 +1,9 @@
 # J12: adaptive speculative depth + substitution-gate coupling — design & delivery
 
 Branch `fnfl-spec/adaptive-d` (local only, no push), forked from `fnfl-spec/cascade-subst` tip
-`fd04ea5`. Worktree `<internal-notes>/worktree-adaptive`, build dir `build-spec3` there.
+`fd04ea5`. Worktree `<internal-notes>/the adaptive build tree`, build dir `build-spec3` there.
 Hard rules honoured throughout: prod `:<prod-port>` untouched, no window/orch2 dispatch, no push, all
-compiles under `nice -n 19`, existing worktrees (`worktree`, `worktree-metrics`) untouched.
+compiles under `nice -n 19`, existing private clones (main + metrics) untouched.
 Host-side/CPU-side only: zero device allocations added anywhere (the controller is integer state
 on `slot_rt`; the substitution path's zero-device-alloc property is untouched).
 
@@ -143,10 +143,10 @@ the row-price table indexing, and single-sample EMA seeding causing start-transi
 the gate coupling additionally needs 3 time constants of fired samples).
 
 ## 7. Build
-`build-spec3` in `worktree-adaptive`, configured with the STATUS §7 quartet verbatim (gcc-13/g++-13,
+`build-spec3` in `the adaptive build tree`, configured with the STATUS §7 quartet verbatim (gcc-13/g++-13,
 nvcc + g++-13 host, arch 70, cudart-12.8 trio, ninja from 1cat-llm venv) **plus** the critical
 `-DCMAKE_CXX_FLAGS="-isystem ~/opt/cudart-12.8/include"` **plus the pinned UI archive rails**
-`-DLLAMA_UI_ARCHIVE=~/workspace/llms/forks/fnfl-v100/build-fnfl/tools/ui/dist.tar.gz`
+`-DLLAMA_UI_ARCHIVE=<internal-notes>/build-fnfl/tools/ui/dist.tar.gz`
 (sha256 `42ba6aeead25733fcf328f03d014776cb41857121ca6c7400bd35336ac28bb22` verified)
 `-DLLAMA_UI_ARCHIVE_SHA256=42ba6aee...` `-DLLAMA_UI_HF_BUCKET=`; the UI asset gate reddened take 1 (STANDARD §7
 first-red rule as predicted), then the dist tree was staged from the pinned archive **and the stub trio +
@@ -155,10 +155,10 @@ version.json seeded** (`bundle.stub.css`, `bundle.stub.js`, `workbox.stub.js`, `
 Result (final takes, `build_log.txt` in this dir): take 1 reddened exactly as §7 predicts (asset gate,
 HF download path); reconfigured with the pinned archive rails, staged + seeded dist, rebuild →
 `BUILD_RC=0`; `UI: embedded 76 assets`; binary `build-spec3/bin/llama-server` (shared-lib layout, same as
-build-spec2's prod binary); `--help` lists all five J12 knobs; registered cmake target
+prod-build-2's prod binary); `--help` lists all five J12 knobs; registered cmake target
 `cmake --build build-spec3 --target fnfl-adaptive-test` compiles, links and runs 934/934 green
 (needed a `target_include_directories(... ${CMAKE_SOURCE_DIR})` — repo-root include path, second commit
-`e4f8bba`). Prod (`:<prod-port>`, build-spec2, worktree, worktree-metrics) untouched throughout; nothing pushed.
+`e4f8bba`). Prod (`:<prod-port>`, prod-build-2, private clones) untouched throughout; nothing pushed.
 
 ## 8. Deliverables map
 - controller: `fn/runtime/adaptive_depth.h` (new)

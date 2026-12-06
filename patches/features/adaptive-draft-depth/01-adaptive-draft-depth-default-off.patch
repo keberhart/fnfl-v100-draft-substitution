@@ -780,7 +780,7 @@ index 0000000..c67fe29
 +import json, pathlib
 +
 +HERE = pathlib.Path(__file__).resolve()
-+ROOT = HERE.parents[2]  # worktree root (tools/adaptive-sim/gen_test.py)
++ROOT = HERE.parents[2]  # repo root (tools/adaptive-sim/gen_test.py)
 +SOAK = ROOT.parent / "out" / "20261203-live-soak" / "soak.json"
 +OUT = ROOT / "fn" / "runtime" / "adaptive_depth_test.cpp"
 +
@@ -1008,7 +1008,7 @@ index 0000000..1163ed5
 +import json, pathlib, random, statistics
 +
 +HERE = pathlib.Path(__file__).resolve()
-+ROOT = HERE.parents[2]                    # worktree-adaptive/
++ROOT = HERE.parents[2]                    # repo root (sim harness)
 +OUT = ROOT.parent / "out" / "20261203-adaptive-d" / "sim_results.json"
 +SOAK = ROOT.parent / "out" / "20261203-live-soak" / "soak.json"
 +

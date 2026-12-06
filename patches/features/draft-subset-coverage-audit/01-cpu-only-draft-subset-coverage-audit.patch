@@ -42,12 +42,12 @@ index 0000000..abbc208
 +All file:line anchors at `8d20584` (= prod engine tip on `leakhunt-borrow`) unless marked
 +`[branch]` = at my prototype branch lines. Anything unverified is labeled UNVERIFIED.
 +
-+## Branches / commits produced (repo operator/v100-fnfl via ~/workspace/llms/forks/fnfl-v100)
++## Branches / commits produced (private repo, clone path withheld)
 +
 +| Branch | Base | Commits | What |
 +|---|---|---|---|
-+| `fnfl-spec/cascade-subst` (worktree `<internal-notes>/worktree`) | 8d20584 | `0e45560`+`088d524` (clean cherry-picks of cascade-t5b `9833570`+`28ea287`, **zero conflicts**), `d501935` (J10-C substitution variant), `f230af0` (B stacked) | C + B-on-C |
-+| `fnfl-spec/metrics-fill` (worktree `<internal-notes>/worktree-metrics`) | 8d20584 | `123f220` | standalone B (69+, 8-, 5 files) |
++| `fnfl-spec/cascade-subst` (`<internal-notes>`) | 8d20584 | `0e45560`+`088d524` (clean cherry-picks of cascade-t5b `9833570`+`28ea287`, **zero conflicts**), `d501935` (J10-C substitution variant), `f230af0` (B stacked) | C + B-on-C |
++| `fnfl-spec/metrics-fill` (`<internal-notes>`) | 8d20584 | `123f220` | standalone B (69+, 8-, 5 files) |
 +
 +Host-only verification: `g++ -fsyntax-only -std=c++17` clean on `fn/runtime/runtime.cpp`,
 +`fn/glue/fnfl_glue.cpp`, `tools/server/server-context.cpp` **on both branches**. Full build,
@@ -2589,9 +2589,9 @@ index 0000000..2e25277
 +- `standalone-B/0001-*.patch` + `B_standalone_vs_8d20584.diff` — the **recommended first window**:
 +  metrics fill alone at 8d20584 = branch `fnfl-spec/metrics-fill` commit `123f220`
 +  (+69/−8, 5 files). Independent of cascade; STATUS §8 queues B before C.
-+- Branches exist locally in `~/workspace/llms/forks/fnfl-v100` (object store shared by all clones):
++- Branches exist locally in the private tree path (object store shared by all clones):
 +  `fnfl-spec/cascade-subst` (tip `f230af0`), `fnfl-spec/metrics-fill` (tip `123f220`). Nothing
-+  pushed. Worktrees: `<internal-notes>/worktree` and `<internal-notes>/worktree-metrics`.
++  pushed. Worktrees: two private trees.
 +- `../DESIGN.md` — full design with file:line anchors, semantics decisions, EV math, window plan.
 +- `../../tools/subset-audit/subset_audit.py` — Task A CPU-only audit (see DESIGN.md §A for the runbook).
 diff --git a/design/patches/standalone-B/0001-J11-M-draft-1-B-fill-the-server-s-draft-telemetry-fr.patch b/design/patches/standalone-B/0001-J11-M-draft-1-B-fill-the-server-s-draft-telemetry-fr.patch
@@ -2854,8 +2854,8 @@ index 0000000..ce089cf
 +  "refs": {
 +    "baseline": "leakhunt-borrow engine tip 8d20584",
 +    "branches": {
-+      "fnfl-spec/cascade-subst": "8d20584 + 0e45560 + 088d524 (clean cherry-picks of cascade-t5b 9833570+28ea287, zero conflicts) + d501935 (J10-C substitution) + f230af0 (B stacked); worktree <internal-notes>/worktree",
-+      "fnfl-spec/metrics-fill": "8d20584 + 123f220 (standalone B, +69/-8, 5 files); worktree <internal-notes>/worktree-metrics"
++      "fnfl-spec/cascade-subst": "8d20584 + 0e45560 + 088d524 (clean cherry-picks of cascade-t5b 9833570+28ea287, zero conflicts) + d501935 (J10-C substitution) + f230af0 (B stacked); <internal-notes>",
++      "fnfl-spec/metrics-fill": "8d20584 + 123f220 (standalone B, +69/-8, 5 files); <internal-notes>"
 +    },
 +    "verification": "g++ -fsyntax-only -std=c++17 clean on fn/runtime/runtime.cpp, fn/glue/fnfl_glue.cpp, tools/server/server-context.cpp on BOTH branches (host-only; full build/tests are the parent's)"
 +  },
@@ -2881,7 +2881,7 @@ index 0000000..ce089cf
 +      "implication": "head covers the frequent low-ID core; out-of-subset exposure concentrates in the ~183k middle band"
 +    },
 +    "audit_tool": {
-+      "path": "tools/subset-audit/subset_audit.py (worktree; py_compile clean; composition + windows-harvest modes smoke-tested)",
++      "path": "tools/subset-audit/subset_audit.py (in-tree; py_compile clean; composition + windows-harvest modes smoke-tested)",
 +      "routes": "POST /tokenize on live prod one-request-at-a-time (--max-requests 200 --sleep 0.3, w203 precedent, vocab-only CPU call) OR offline HF transformers --tokenizer; refuses to run without a real tokenizer route (exit 3)",
 +      "outputs": "subset_composition.json, coverage.json (overall + census bands short/mid/deep/xdeep per tools/census/census.py:30-33), coverage.tsv, out_of_subset.tsv (top 60)",
 +      "unverified": "response-side (generated tokens) coverage needs post-B window metrics or an authorized /completion echo"
@@ -2928,11 +2928,11 @@ index 0000000..ce089cf
 +    "response-side subset coverage unmeasured until post-B window or authorized /completion echo"
 +  ],
 +  "artifacts": {
-+    "DESIGN.md": "<internal-notes>/worktree/design/DESIGN.md",
-+    "patches": "<internal-notes>/worktree/design/patches/ (0001-0004, C_full_vs_8d20584.diff, B_standalone_vs_8d20584.diff, standalone-B/0001, README.md)",
-+    "audit_tool": "<internal-notes>/worktree/tools/subset-audit/subset_audit.py",
++    "DESIGN.md": "<internal-notes>/design/DESIGN.md",
++    "patches": "<internal-notes>/design/patches/ (0001-0004, C_full_vs_8d20584.diff, B_standalone_vs_8d20584.diff, standalone-B/0001, README.md)",
++    "audit_tool": "<internal-notes>/tools/subset-audit/subset_audit.py",
 +    "audit_output_smoke": "<internal-notes>/out/subset-audit-test/subset_composition.json",
-+    "report": "<internal-notes>/worktree/design/report.json",
++    "report": "<internal-notes>/design/report.json",
 +    "scratch_diffs": "~/.hermes/cache/scratch/fnflspec/{cascade-t5b-full.diff, prod-drift.diff}"
 +  }
 +}
@@ -2966,7 +2966,7 @@ index 0000000..1b8f63b
 +"""
 +import argparse, collections, glob, json, os, re, sys, time, urllib.request
 +
-+DEFAULT_SUBSET = os.path.expanduser("~/workspace/llms/forks/fnfl-v100/models/draft-vocab-qwen3.8-flash-next.txt")
++DEFAULT_SUBSET = os.path.expanduser(os.environ.get("FNFL_DRAFT_VOCAB", "models/draft-vocab-qwen3.8-flash-next.txt"))
 +N_VOCAB, N_SUBSET = 248320, 65536                      # fn/kernels/head/head.h constants (STATUS.md §5.2)
 +BANDS = [("short", 0, 301), ("mid", 301, 801), ("deep", 801, 1501), ("xdeep", 1501, 10**9)]  # tools/census/census.py:30-33
 +

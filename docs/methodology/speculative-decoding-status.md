@@ -3,17 +3,17 @@
 > Note (2026-12-06): flag spellings in this dated record are pre-rename. `--fnfl-cascade-*` / `--fnfl-adaptive-*` / `--fnfl-pc` are now the canonical `--fnfl-draft-chain-*` / `--fnfl-draft-depth-*` / `--fnfl-state-cache` (ladder rung s10); the old spellings remain deprecated aliases - see docs/methodology/NAMING.md.
 
 
-**STATE: LIVE — CUTOVER EXECUTED 2026-12-03 10:2xZ (operator direct-path ruling): launcher installed (v7751f339), prod serving candidate build-spec2 f57254d4 with gate R2 substitute(3,1); operator restart of llama-launch pending, post-restart verification = STATUS §18. Prior: verdict `SUBST PAYS` (§10).**
+**STATE: LIVE — CUTOVER EXECUTED 2026-12-03 10:2xZ (operator direct-path ruling): launcher installed (v7751f339), prod serving candidate prod-build-2 f57254d4 with gate R2 substitute(3,1); operator restart of llama-launch pending, post-restart verification = STATUS §18. Prior: verdict `SUBST PAYS` (§10).**
 
 as_of: 2026-12-03 10:30Z (UTC)
 
 > **RESUME HERE if your context was compacted or you are a new session on this project:** read §9
 > (approved plan + build rails) and §10 (window VERDICT SUBST PAYS + ladder awaiting lab decision);
-> check live state with `~/bin/runstat -a`
+> check live state with the box's run-status tool
 > and
 > `cat ~/logs/_misc/waitfor-RESUME.md ~/logs/task-RESULTS/*.md 2>/dev/null`, and `git -C
-> <internal-notes> log --oneline -5` + `git -C <internal-notes>/worktree status`
-> (worktree = branch `fnfl-spec/cascade-subst` if it exists). Never re-do steps marked DONE.
+> <internal-notes> log --oneline -5` + `git -C <internal-notes> log --oneline -1`
+> (private tree = branch `fnfl-spec/cascade-subst` if it exists). Never re-do steps marked DONE.
 
 ## 1. Worktree setup (2026-12-03)
 
@@ -48,14 +48,14 @@ as_of: 2026-12-03 10:30Z (UTC)
 
 ## 3. Engine baseline — corrected lineage map (archaeology 2026-12-03, operator prompt)
 
-**There is ONE git repo (`gitea operator/v100-fnfl.git`) with several clones, each worktree parked on
+**There is ONE git repo (`the private git host (repo name withheld)`) with several clones, each clone parked on
 a different lineage point. "The engine clone" is meaningless without naming the branch.** Verified
 live 2026-12-03 (merge-base/rev-list arithmetic across the clones):
 
 * **PROD BASELINE = branch `leakhunt-borrow`, engine tip `8d20584`** (+"leakhunt 2/2"); binary
-  `~/workspace/llms/forks/fnfl-routeb/build-leakhunt/bin/llama-server` md5
+  the leakhunt build binary md5
   `6cd623243a94bbb1ccf273d625a51da6` (verified by md5sum on disk; matches START-HERE). Clone
-  `fnfl-routeb` worktree: `67c0268` = `8d20584` + chore(.hermes.md).
+  `fnfl-routeb` clone: `67c0268` = `8d20584` + chore(.hermes.md).
 * The prod lineage **is reachable from every clone** (`leakhunt-borrow` ref present everywhere;
   same hashes). Prod's ancestry (oldest→newest): upstream main `2fc45b8` (FNFL v0.4.0) → IQ3E
   dispatch + **draft head Q6_K output.weight** `e1caf9c`/`0b25f00` → prod checkpoint
@@ -74,13 +74,13 @@ live 2026-12-03 (merge-base/rev-list arithmetic across the clones):
 * **Prior spec-adjacent work to inventory first: branch `cascade-t5b`** (`28ea287`, 2 ahead of
   `09e18b8`, NOT in prod): `9833570` "J10-T5b: cascade lookup draft after the MTP chain
   (--fnfl-cascade-ngram, default off)" — an n-gram cascade drafter chained after the MTP head
-  already exists on a branch; its live worktree is `~/workspace/llms/forks/fnfl-ppl`
+  already exists on a branch; its live clone is `<internal-notes>`
   (`ckpt-book-j11` @ `cbd850c`). fnfl-speculative's first job may be to resurrect/finish this.
-* Clone/worktree parking as found 2026-12-03: fnfl-v100 worktree on `prod/iq3e-lineage` (+64
+* Clone parking as found 2026-12-03: fnfl-v100 clone on `prod/iq3e-lineage` (+64
   dirty build files; note: its `4a21df7` chore commit duplicates routeb's `67c0268` and is
   unpushed), fnfl-routeb on `leakhunt-borrow` (prod tip + chore), fnfl-ppl on `ckpt-book-j11`,
   fnfl-looped on `feat/looped-qwen4exp`. Do not check out branches in these clones (others'
-  worktrees); read other branches via `git show`/`git diff` or your own worktree.
+  clones); read other branches via `git show`/`git diff` or your own clone.
 * llama.cpp-level speculative machinery (generic `--spec-*`/draft options in `common/arg.cpp`,
   `tools/server/*`) is present in the tree; full option inventory vs the PROD tree specifically:
   pending Phase-0 exploration record (§5).
@@ -136,7 +136,7 @@ commit (engine code identical); prod binary md5 matches.
   commit copy-free; "one graph serves every depth". Acceptance telemetry SHIPPED: Prometheus
   `llamacpp:spec_decode_num_accepted_tokens_per_pos_total` (`server-task.cpp:1649-1654`) + unconditional
   `FNFL request:` line.
-* **Prod reference** (`~/config/llama-launch/flash-iq3.json`): build-leakhunt, Q8PLE model, `-np 2 -c 376832`,
+* **Prod reference** (the prod launcher config): the leakhunt build, Q8PLE model, `-np 2 -c 376832`,
   `-md mtp-...-shared-Q8_0.gguf`, `--fnfl-draft-subset`, **`--fnfl-spec-d 3`** (promoted by w202), **sparse**
   draft attention, temp 1.0 top-k 20; VRAM 31,760/32,768 MiB/card (override bar 32,100) ≈ 1.0 GiB/card
   headroom; host mlock 50.66 GiB.
@@ -223,7 +223,7 @@ labelled from its own launch header (`binary: ... git:<branch>@<sha>`), per the 
 
 Child sa-0-e45ce1fd delivered branches `fnfl-spec/metrics-fill @ 123f220` (B, +69/-8, 5 files) and
 `fnfl-spec/cascade-subst @ e5ef0a3` (C: clean cherry-picks of cascade-t5b + `d501935` substitution
-variant + B stacked), design docs + patch exports in `worktree/design/`. Parent review verdicts:
+variant + B stacked), design docs + patch exports in the design dir. Parent review verdicts:
 
 * **B: APPROVED after read-through.** `fnfl_step_result.d/a` carried through all three glue paths
   (step, step_joint, step_pipe; split honestly 0 — wire record lacks d/a); `step_leave` reports
@@ -260,7 +260,7 @@ variant + B stacked), design docs + patch exports in `worktree/design/`. Parent 
   **and seed the stub trio + root version.json (`bundle.stub.{js,css}`, `workbox.stub.js`,
   `version.json`) from `build-iq3e/tools/ui/dist` after the first UI-gate red** (STANDARD §7
   first-red-take rule). Configure green for
-  `worktree-metrics/build-spec1` (log `~/logs/build/20261203-spec1-configure.log`).
+  `the metrics build dir` (log `<internal-notes>`).
 
 ## 10. w223 take-2 VERDICT: SUBST PAYS (rc=0, 2026-12-03 08:23Z; run `out/20261203-081520-w223_cascade_subst/`)
 
@@ -317,8 +317,8 @@ the launcher's own 32768 ceiling with ~600 MiB to spare, but it erodes the overr
 
 ## 20. J12 ADAPTIVE-DEPTH implemented (child `sa-0-d08fbdea` + full parent gate, 2026-12-03 11:2xZ)
 
-Branch `fnfl-spec/adaptive-d` (fork `fd04ea5`, tip `e4f8bba`, PUSHED to gitea operator/v100-fnfl) in
-`worktree-adaptive`, build `build-spec3` md5 032d17bc7b07. Controller `fn/runtime/adaptive_depth.h`
+Branch `fnfl-spec/adaptive-d` (fork `fd04ea5`, tip `e4f8bba`, PUSHED to the private remote) in
+`the adaptive build tree`, build `build-spec3` md5 032d17bc7b07. Controller `fn/runtime/adaptive_depth.h`
 (190 lines, header-only, per-mille integers, zero device alloc - parent-verified by grep + full read):
 * Economics rule (no magic thresholds): row j pays iff reach[j] > k_delta_ms[j]·(1000+ema_acc)/ema_wall;
   down-first, up needs full-runway (>=950‰) + next-row EV + probe-once-remember memory; warmup = 1 time
@@ -331,7 +331,7 @@ Branch `fnfl-spec/adaptive-d` (fork `fd04ea5`, tip `e4f8bba`, PUSHED to gitea op
   -window 64, -cooldown 64, -margin 50, --fnfl-cascade-adaptive 0. Telemetry: `FNFL adaptive:` per-request
   line + fnfl_adaptive_d_hist{1..4} + changes_total in /metrics.
 * Parent re-runs: unit test recompiled+re-executed = 934 pass/0 fail (matches claim); sim 45-grid/15-robust
-  structure verified; build md5 recorded; prod worktree + binary md5 f57254d4 untouched (child honored rules).
+  structure verified; build md5 recorded; prod clone + binary md5 f57254d4 untouched (child honored rules).
 * Two real defects caught+fixed by the child's own tests (row-price off-by-one; EMA-seed flap -> warmup gate) -
   evidence the test suite bites.
 Calibrated defaults sit on the robust plateau (anti-overfit law): 14/17 neighbors robust; margin 25 kept as variant.
@@ -356,10 +356,10 @@ harvest + all 8 verdict branches unit-exercised on synthetic real-format logs. Q
 bash 5.3 unbraced `$ARR[0]` expansion, jq 1.8.1 `.args = (del(...))` mis-nest, one fixture group-index slip.
 Window INSTALLS NOTHING (w225's install machinery stripped; handback note tells the parent to write the §20
 verdict). Soak continues meanwhile as third witness. Dispatch line (canonical, only on operator go):
-`~/bin/runbg w226 -- bash -c 'cd <internal-notes> && export PATH="/usr/bin:$PATH" WH_PROD_DOWN_DEADLINE=2700
+the box's runbg tool: `runbg w226 -- bash -c 'cd <internal-notes> && export PATH="/usr/bin:$PATH" WH_PROD_DOWN_DEADLINE=2700
 WH_IDENTITY_ALLOW_MISSING="blk.48." WH_IDENTITY_ALLOW_SLOWER=1 WH_IDENTITY_CANDIDATE_EXTRA=~/models/
 flash-next/test-xxs-q8tbl/Qwen3.8-Flash-Next-GSQ-RCO-Q8PLE-00002-of-00002.gguf DEEP_TOKENS=900 &&
-`./orch2.sh $PWD/w226_adaptive_pair.sh'` then `~/bin/waitfor w226 -t 3600` in the same call.
+`./orch2.sh $PWD/w226_adaptive_pair.sh'` then `waitfor w226 -t 3600` in the same call.
 
 TAKE-1 RESULT (dispatched 11:55Z pid 61202, rc=1 at 12:05Z, 631s; prod handed back CLEAN - pid 75555,
 exe md5 f57254d4, R2 flags live, health ok): the metrics gate did its job and exposed an ENGINE DEFECT.
@@ -378,20 +378,20 @@ band, rep4 993.62 bit-identical across all three arms, wall law clean (max |Δto
 CONFIRMED SAFE-but-INERT at prod shape until the wiring is fixed. Off-invariance holds at every level
 (R0: zero adaptive lines, no fnfl_adaptive /metrics rows). FIX (CPU-side, next): wire `adapt_d.on/window/
 cooldown/margin` + `adapt_c.on` from engine_config at the slot-controller bind + regression test asserting
-armed-from-config and off-invariance; build-spec4; w226 take-2 on the SAME script (gates unchanged -
+armed-from-config and off-invariance; prod-build-4; w226 take-2 on the SAME script (gates unchanged -
 strict adapt_* cells will arm the proof). Prod-down for take-2 requires a fresh lab decision.
 
-ARMING FIX DONE + GATED (engine child 403b579 on fnfl-spec/adaptive-d, parent-reviewed and pushed to gitea):
+ARMING FIX DONE + GATED (engine child 403b579 on fnfl-spec/adaptive-d, parent-reviewed and pushed to the private remote):
 `fnfl_arm_adaptive()` (adaptive_depth.h) copies the five config adaptive values into both slot controllers;
 bound at engine::init slot loop beside the cascade bind (runtime.cpp:366) and re-armed on config drift in
 step() beside the cascade rebind (:1147); lagging memory (EMAs/reach/cooldown) survives rebinds;
 off-invariance by construction. Regression section 7 in adaptive_depth_test.cpp drives the REAL helper:
 off-config reproduces take-1's all-zero inert shape; on-config flows observations (d_used[3]==steps - the
 defect guard); rebind preserves memory. Suite **1645/0** parent-reproduced (was 934). New candidate
-**build-spec4**: llama-server a27f2893647e540ebdce83b5350a60fc (impl 88b8d6ef, llama 171bbeb2, common
+**prod-build-4**: llama-server a27f2893647e540ebdce83b5350a60fc (impl 88b8d6ef, llama 171bbeb2, common
 4c26d29f, ggml 6c1c9415, ggml-base 6c745e1a, fnfl-drive abf206bb); --help carries all five knobs; ldd
 clean. Build-rail datum: configure MUST pin `-DCUDA_cudart_LIBRARY=$HOME/opt/cudart-12.8/lib/libcudart.so`
-(system 12.4 reddens fnfl-drive's cudaGetDriverEntryPointByVersion link). w226 repinned to build-spec4 (windows 9b52e68/de4e191; `_selftest` rc=0 re-run after repin). TAKE-2 dispatch = same canonical line,
+(system 12.4 reddens fnfl-drive's cudaGetDriverEntryPointByVersion link). w226 repinned to prod-build-4 (windows 9b52e68/de4e191; `_selftest` rc=0 re-run after repin). TAKE-2 dispatch = same canonical line,
 awaits fresh operator prod-down ruling.
 
 TAKE-2 RESULT (dispatched 12:22Z pid 87264, rc=1 at 12:33Z under the strict adapt_changes cell, 631s; prod handed
@@ -453,7 +453,7 @@ flat-positive, step wall unchanged in all bands (engine-side cost flat, consiste
 reading). mid/deep medians sit slightly below baseline; with n=54/22 and a different content mix this is
 within observational noise, NOT a revert-tier trigger. Watch continues; causal verdict belongs to w226.
 
-Post-restart battery GREEN: pid 9367 serving build-spec2 (md5 f57254d4); header git:fnfl-spec/cascade-subst@fd04ea5;
+Post-restart battery GREEN: pid 9367 serving prod-build-2 (md5 f57254d4); header git:fnfl-spec/cascade-subst@fd04ea5;
 `cascade lookup on ... mode substitute, substitute gate order >= 3, lead >= 1`; settings slots 2 / d 3 / sparse kept;
 /metrics fill live (24.8k draft / 17.3k accepted). FIRST REAL TRAFFIC: xdeep leg (24,576-token Hermes turn!) fired
 3095/7942 spec steps substituted (39 %, 2264 cascade-accepted tokens); mid 47/201; step-wall medians 14.16-14.58 ms
@@ -482,8 +482,8 @@ Window protocol retired for this cutover after 5 prod-downs taught us the candid
 install plumbing carries harness quirks (w225 take-2 `installed config failed validation` - unreproducible
 standalone; take-1 was a false DEFER from note-parsing; both left prod untouched via the fail-closed law).
 DIRECT INSTALL (CPU-side, no prod-down):
-* Launcher `~/config/llama-launch/flash-iq3.json` v7751f339 (was 3ea150ff): .binary ->
-  build-spec2/bin/llama-server (candidate f57254d4), args 64->72 (+ `--fnfl-cascade-ngram 4
+* Launcher the prod launcher config v7751f339 (was 3ea150ff): .binary ->
+  prod-build-2/bin/llama-server (candidate f57254d4), args 64->72 (+ `--fnfl-cascade-ngram 4
   --fnfl-cascade-mode substitute --fnfl-cascade-min-order 3 --fnfl-cascade-lead 1`), note updated with
   provenance + rollback point. Validated before mv (binary/flags/numactl/spec-d all present).
 * Rollback point: `flash-iq3.json.pre-cascade-20261203-w225` (md5 3ea150ff = exact baseline config).
@@ -491,14 +491,14 @@ DIRECT INSTALL (CPU-side, no prod-down):
   exact baseline (binary 6cd62324 too).
 * PENDING: maintainer restarts `llama-launch flash-iq3` in tmux (infra restart is operator-run).
 * INCIDENT (10:3xZ, recovered, prod never went down): first install pointed .binary at
-  `~/workspace/llms/forks/fnfl-speculative/...` - does not exist: `~/workspace` = swift-build tree,
-  `~/v100` = SEPARATE dir (build-leakhunt's workspace spelling misled me). llama-launch's `-x` check
+  a tree path that does not exist: the private workspace root and `~/v100` are separate directories,
+  (the build tool's workspace spelling misled me). llama-launch's `-x` check
   refused to start (correct fail-closed); the operator's rollback attempt stopped the old prod process
-  but relaunch kept it alive - prod verified serving build-leakhunt (pid 6281, health ok) throughout.
-  Launcher re-installed with REAL path `<internal-notes>/worktree/build-spec2/bin/llama-server`;
+  but relaunch kept it alive - prod verified serving the leakhunt build (pid 6281, health ok) throughout.
+  Launcher re-installed with REAL path `<internal-notes>/prod-build-2/bin/llama-server`;
   `llama-launch --dry-run` GREEN (binary sha256 5a6ec158..., git:fnfl-spec/cascade-subst@fd04ea5, model ok).
   Lesson banked to memory+skill: never assume path aliases on this box; dry-run every launcher edit.
-* PARENT VERIFICATION after restart (checklist): :<prod-port> health ok; serving binary path = build-spec2 (md5
+* PARENT VERIFICATION after restart (checklist): :<prod-port> health ok; serving binary path = prod-build-2 (md5
   f57254d4); server.log header git fnfl-spec/cascade-subst; FNFL settings line `cascade lookup on ...
   mode substitute ... order >= 3, lead >= 1`; live /metrics spec counters non-zero + per-position rows 3;
   then a real-traffic soak watch (census bands) for fired/hit rates + tok/s vs §6 baselines (short 228.5,
@@ -555,7 +555,7 @@ primary short +0.027/+2.28(R1)/+2.34(R2); deep +0.097/+9.42 (R1), **+0.111/+8.03
 VRAM: **the CONTROL arm itself peaked 32168** (>32100 bar) — warm-page-cache boot transient, identical to
 the ON arms' (32126/32168). Proof the transient class is a property of prod shape + boot state, NOT of
 cascade-ON. KEEP decision correctly DEFERRED on vrambar FAIL; launcher byte-identical (md5 3ea150ff…, no
-snapshot, prod verified on build-leakhunt healthy).
+snapshot, prod verified on the leakhunt build healthy).
 BAR AMENDMENT (windows 42df8cf, parent): three-tier law — HARD ceiling 32400 any probe (600 MiB above
 every peak ever seen in this family); attribution FAIL only when an ON arm breaches 32100 while R0 does
 not; BAR-CALIBRATION note when R0 also breaches. Offline replay of take-2 data under the new law:
@@ -609,13 +609,13 @@ all arms (drafts ~18k, accepted 15.6k-15.8k); prod handed back healthy.
   keep/revert bar = per-band tok/s non-negative AND deep-band accept delta >= +0.097.
 
 **STEP 3 PROPOSAL (lab decision required to dispatch): `w224_cascade_cutover`**
-w220-class protocol: prod DOWN -> candidate (`build-spec2`, md5 f57254d4…, branch fnfl-spec/cascade-subst)
+w220-class protocol: prod DOWN -> candidate (`prod-build-2`, md5 f57254d4…, branch fnfl-spec/cascade-subst)
 boots ONCE with launcher bits + `--fnfl-cascade-ngram 4 --fnfl-cascade-mode substitute
 --fnfl-cascade-min-order 3 --fnfl-cascade-lead 1` -> full measurement pack (identity/anchor pack vs family
 anchor; no OFF arm needed — OFF economics are now established by w223 takes 2-3) -> if keep-bars hold,
 launcher flips the three cascade flags (backup file + rollback line in the JSON, the mmproj-host precedent)
 -> prod relaunched on candidate binary -> post-cutover handback proof (:<prod-port> identity, health, metrics fill).
-Revert path: launcher flags off returns to exact baseline economics; binary rollback to build-leakhunt pin.
+Revert path: launcher flags off returns to exact baseline economics; binary rollback to the leakhunt build pin.
 Draft lives at <internal-notes>/w224_cascade_cutover.sh.draft; parent-gated as always; NOT dispatched without
 an explicit operator prod-down + keep-decision ruling.
 
@@ -648,8 +648,8 @@ break-even arithmetic on paper before dispatch.
 | step | what | kind | status |
 |---|---|---|---|
 | A | Draft-subset coverage audit: subset semantics in the engine (does the 65k head restrict drafted tokens), subset file composition, coverage of real token traffic | CPU-only | **DONE** — §7: subset covers 99.28% of traffic tokens; not the bottleneck (response-side coverage deferred to post-B telemetry) |
-| B | Metrics fill: fork candidate branch off `8d20584`; fill `n_accepted_per_pos`/`n_draft_*` from the engine step ledger (fill-site design from step A's forensics) | branch + build (no prod) | **BUILD GREEN** `fnfl-spec/metrics-fill @ 123f220`, `build-spec1/bin/llama-server` md5 `31cb6d06e681722c9d9ea7dd1ce4808f` (sha256 `5e6efaf24e5e…`); takes: 1 UI gate (seeded stub trio), 2 kv_pool isystem gap (fixed in configure), 3 green. Proof of fill = window 0. |
-| C | J10 REOPEN authorized: cascade **substitution** variant (lookup token REPLACES the last MTP draft slot, zero row cost — the variant named-but-not-dispatched by the 2026-11-26 ruling), rebased onto `8d20584` (merge-base `09e18b8` is in prod lineage); design gate from step A/C census data | branch + build + window | **BUILD GREEN** `fnfl-spec/cascade-subst` (code tip `f230af0`), `build-spec2/bin/llama-server` md5 `f57254d47bd1ffab7ac6f92897914334`; flags live in `--help` (mode default `append` = w203 parity control); subst hooks verified parent-side on all 3 lanes (`runtime.cpp:1127-1129` step, `1345+1353-1355` joint, `1451-1453` pipe). Window draft in progress. |
+| B | Metrics fill: fork candidate branch off `8d20584`; fill `n_accepted_per_pos`/`n_draft_*` from the engine step ledger (fill-site design from step A's forensics) | branch + build (no prod) | **BUILD GREEN** `fnfl-spec/metrics-fill @ 123f220`, `prod-build-1/bin/llama-server` md5 `31cb6d06e681722c9d9ea7dd1ce4808f` (sha256 `5e6efaf24e5e…`); takes: 1 UI gate (seeded stub trio), 2 kv_pool isystem gap (fixed in configure), 3 green. Proof of fill = window 0. |
+| C | J10 REOPEN authorized: cascade **substitution** variant (lookup token REPLACES the last MTP draft slot, zero row cost — the variant named-but-not-dispatched by the 2026-11-26 ruling), rebased onto `8d20584` (merge-base `09e18b8` is in prod lineage); design gate from step A/C census data | branch + build + window | **BUILD GREEN** `fnfl-spec/cascade-subst` (code tip `f230af0`), `prod-build-2/bin/llama-server` md5 `f57254d47bd1ffab7ac6f92897914334`; flags live in `--help` (mode default `append` = w203 parity control); subst hooks verified parent-side on all 3 lanes (`runtime.cpp:1127-1129` step, `1345+1353-1355` joint, `1451-1453` pipe). Window draft in progress. |
 | D | Window 1 (combined): paired A/B on candidate build — arms baseline vs substitution (vs metrics-only if separable), clone of `w203_cascade_flag_pair.sh` rails, break-even gate from §5.3 embedded | window (authorized via this ruling) | **DISPATCHED 2026-12-03 (w223_cascade_subst)** — parent gate 8/8 GREEN: clone provenance vs w221 (190 cascade/metrics additions, guards intact); selftest rc=0 reproduced; MY external mutant (CASC[0] injected) -> `CASC/CASC_GATE DESYNC REJECTED` rc=1; 12/12 pins re-hashed live MATCH; arm arrays lockstep (BIN/CFG/CASC/CASC_GATE x3, single binary); canonical bits sourced from LIVE launcher at runtime (port pinned 8943, deadline 2700, dispatch env from w221/w220 verbatim); out/ clean; prod health `ok` pre-dispatch. Ratified: numactl `--preferred=1` parity (= live launcher); VRAM bar 32100/card (= launcher's own override bar, w220 precedent — w221's 30500 was text-only fit-shape calibration). Deep/xdeep bands empty at default legs (mid-band priced); 8 embedded py blocks compile; draft md5 `0a99dc31…`. |
 | E | Adapt step: read window verdict; if substitution pays, propose promotion ladder; if not, decide between rank-4 dense-vs-sparse A/B and closing the cascade line for good | decision | **VERDICT: `SUBST PAYS`** (w223 take 2 rc=0, 2026-12-03 08:23Z) — see §10; promotion ladder proposed, awaiting lab decision (VRAM asterisk open) |
 
@@ -668,7 +668,7 @@ take 2 re-dispatched. PARTIAL DATUMS survive from take 1 and are PROMISING:
 * **VRAM watch**: R2 card1 peaked 32126 MiB in take 1 — 26 over the ratified 32100 per-card bar. Bar NOT moved;
   if take 2 reddens on it for R2 that is itself the datum (borderline arm at prod headroom); R0/R1 harvest stands.
 
-Working branch designated: `fnfl-spec/cascade-subst` off `8d20584`, worktree `<internal-notes>/worktree`
+Working branch designated: `fnfl-spec/cascade-subst` off `8d20584`, `<internal-notes>`
 (child creates it; parent reviews + commits + builds there). Build rails (skill `v100-window-ops` ->
 `references/fork-build-recovery.md`, loaded 2026-12-03): configure quartet `-DCMAKE_CUDA_ARCHITECTURES=70`,
 gcc-13/g++-13 pinned (g++-15 breaks the link), cudart set + `~/opt/cudart-12.8`; UI asset gate (pin
@@ -676,14 +676,14 @@ gcc-13/g++-13 pinned (g++-15 breaks the link), cudart set + `~/opt/cudart-12.8`;
 common.h -> arg.cpp -> fnfl_glue -> fnfl_config field + server-context copy line (BOTH structs) +
 SETTINGS-line print; new telemetry on its OWN stderr line (never widen `FNFL request:`); standalone
 host-side unit before full build; commit to the named branch before dispatching the build (build scripts
-refuse a dirty tree); build dir `build-spec1` beside the prod builds in the worktree checkout path.
+refuse a dirty tree); build dir `prod-build-1` beside the prod builds in the checkout path.
 
 Subagent doctrine: one live child at a time; child does research/design/CPU audit only (no builds,
-no prod, no checkouts in others' worktrees); parent builds, reviews child patches line-by-line
+no prod, no checkouts in others' clones); parent builds, reviews child patches line-by-line
 (`bash -n`/`py_compile`/read), dispatches windows.
 
 SOAK-ARMED OBSERVATION STAGED (12:5xZ): launcher edit DONE per operator go - flash-iq3.json 673a6278 ->
-7ac8b2c1: binary build-spec4 a27f2893 (adaptive-d@403b579; R0 arm = prod-shape proven identical) + cfg VERBATIM
+7ac8b2c1: binary prod-build-4 a27f2893 (adaptive-d@403b579; R0 arm = prod-shape proven identical) + cfg VERBATIM
 from take-2 proven cfg-R0 (R2 cascade) + --fnfl-adaptive-d 1 (coupling OFF), numactl/env/model unchanged,
 dry-run OK; snapshot pre-adaptive-20261203 (673a6278). LIVE TRAP found+fixed en route: launcher file had
 drifted to pre-cutover shape while pid 101464 serves cascade-live shape (next handback would have un-promoted
@@ -721,7 +721,7 @@ quality + 62% fired + MTP draft passes are the GPU-expensive half of every spec 
 J15 (deprioritized): extension of substitution to the 38% never-fired steps = the phase-B gate-coupling knob,
 already measured NEGATIVE (-0.33).
 
-J13 WINDOW DRAFTED (w227_depth_resweep.sh, windows repo): 3 arms on the LIVE build-spec4 binary, ALL
+J13 WINDOW DRAFTED (w227_depth_resweep.sh, windows repo): 3 arms on the LIVE prod-build-4 binary, ALL
 ARMS ADAPTIVE-DARK (the launcher's --fnfl-adaptive-d 1 is STRIPPED from every arm cfg - a live controller
 would confound the fixed depth); R0 = d3 verbatim control, R1 = d4, R2 = d2; adaptive-dark law gates the
 census (any adaptive line = ADAPTIVE-DARK-VIOLATION); LOSSLESS LAW gate: greedy md5 must be IDENTICAL
@@ -746,7 +746,7 @@ strip verified against the live launcher's --fnfl-adaptive-d 1). ECONOMIC CLOSED
 (d3 + substitute) harvests the whole speculative economics; adaptive depth (J12) and slot management
 (J13) are BOTH redundant ON TOP of substitution - your hypothesis is now measured, not just consistent.
 NEXT AND ONLY BIG UNTRIED AXIS: J14 PREDICTION ORDER (ngram-then-MTP, mode 3).
-Prod relaunched build-spec4 a27f2893 d3 adaptive-ON (pid 233746) - soak continues untouched.
+Prod relaunched prod-build-4 a27f2893 d3 adaptive-ON (pid 233746) - soak continues untouched.
 
 KNOB ATTRIBUTION (operator pushback 2026-12-03, code-verified): J12/J13 swept the MTP side ONLY -
 s.prop[j]=draft argmax (runtime.cpp:164; the engine names s.prop[0..d-2] "the MTP prefix", :578). The ngram
@@ -767,20 +767,20 @@ further development and testing because of positive outcomes you are GO for thos
 negative results HOLD, let the system idle and shutdown and I will reassess after I wake and reapply power."
 Operator is ASLEEP and unavailable to support: no escalation path, so on any negative or abnormal outcome
 stop - no retries, no re-dispatch, no launcher edits, leave prod and the box clean and idle for reassessment.
-DESIGN: docs/J14-mode3-chain.md (worktree-chain, branch fnfl-spec/cascade-chain @ 4f0ef70, forked from
+DESIGN: docs/J14-mode3-chain.md (the chain build tree, branch fnfl-spec/cascade-chain @ 4f0ef70, forked from
 adaptive-d 403b579). Mode 3 "chain": gated ngram links drafted HOST-SIDE as a prefix (stop at first miss),
 draft_step NOT called (legal because draft_step writes speculative cells WITHOUT advancing draft_n() -
 target.h:399-400 - and step_close's draft_catchup advances it by the accepted rows). New knob
 --fnfl-cascade-chain 1..4 (default 3, only meaningful with --fnfl-cascade-mode 3). Deliberately excluded:
 MTP-after-chain hybrid (would draft from unverified links), adaptive depth / gate coupling (arms run DARK).
-Implementation child sa-0-095961df (CPU-only, worktree-chain only, no GPU, no prod, local commits) - parent
-gates diff + suites, then builds build-chain, then drafts w228 (w227 lineage: R0 = live substitute control,
+Implementation child sa-0-095961df (CPU-only, the chain build tree only, no GPU, no prod, local commits) - parent
+gates diff + suites, then builds the chain build, then drafts w228 (w227 lineage: R0 = live substitute control,
 R1 = chain 3, R2 = chain 1 = the depth response of the side that never had a depth; PAIRGATE-CHAIN with the
 observation-not-activity INERT rule, lossless greedy-identity law, adaptive-dark zero law, transient vrambar
 law verbatim). Watch-shape corrected (SKILL.md step 5 + dispatch-supervision environment clause): dispatch as
 its own call, brief file, then waitfor as its OWN background+notify call, end turn.
 
-J14 DEVELOPED (2026-12-03 ~17:00Z). Engine: branch fnfl-spec/cascade-chain @ f0ea19d (pushed gitea; forked
+J14 DEVELOPED (2026-12-03 ~17:00Z). Engine: branch fnfl-spec/cascade-chain @ f0ea19d (pushed to the private remote; forked
 from adaptive-d 403b579). Cascade CHAIN mode 3: gated ngram links are proposed HOST-SIDE as a prefix (stop at
 first miss/gate failure) and the step then runs NO MTP draft passes - legal because draft_step writes
 speculative cells WITHOUT advancing draft_n() (target.h:394-401) while step_close's draft_catchup advances it by
@@ -789,9 +789,9 @@ the accepted rows. New knob --fnfl-cascade-chain 1..4 (default 3, only meaningfu
 mtp passes avoided p' (absent when off), /metrics fnfl_chain_* rows, settings line 'mode chain, chain length L
 (gate order >= X, lead >= Y)'. Suites at build: fnfl-chain-test 64/0 (drives the REAL wiring helper
 fnfl_arm_cascade_chain, incl. the J12 take-1 dark-unless-armed guard), fnfl-adaptive-test 1645/0 unchanged.
-Candidate family build-chain: llama-server bb3dcf876bf211489da46effbf8d8485 (reproduced by an independent
+Candidate family the chain build dir: llama-server bb3dcf876bf211489da46effbf8d8485 (reproduced by an independent
 ninja run), impl 1ee6f2ba, llama 6e804ec6, common 01fe2ca0, ggml 46ba4747, ggml-base 4e4b34b3, fnfl-drive
-4d6ed899. Prod remains build-spec4 a27f2893 @ 403b579, untouched.
+4d6ed899. Prod remains prod-build-4 a27f2893 @ 403b579, untouched.
 WINDOW: <internal-notes>/w228_cascade_chain.sh (port 8947, cloned from w227 lineage): R0 = substitute control,
 R1 = chain 3, R2 = chain 1; spec-d 3 CONSTANT on every arm (depth-constant guard), 3/1 gate parity guard,
 adaptive-dark on all arms, FAMILY-DISJOINTNESS guard replaces w227's identity guard, lossless law
@@ -812,7 +812,7 @@ battery 12/12 (w227 depth battery still 8/8, w226 adaptive battery still 9/9), D
 mode/chain delta on the candidate binary.
 
 J14 MEASURED - **CHAIN COSTS** (w228, era 20261203-165429, rc 0, 630 s, prod restored 200 pid 293289, family
-untouched a27f2893). Arms all booted the J14 candidate (build-chain f0ea19d); the ONLY delta was cascade
+untouched a27f2893). Arms all booted the J14 candidate (the chain build dir f0ea19d); the ONLY delta was cascade
 mode/chain (spec-d 3 constant, gate 3/1 constant, adaptive dark). Both mode-3 arms FIRED (real measurements,
 not INERT): R1 mode chain 3 and R2 mode chain 1 both produced chain steps; settings line proved mode + chain
 length per arm; greedy md5 identical across all three arms == the family anchor (lossless law held);
@@ -831,7 +831,7 @@ tokens with a shallow host-side guess; (c) the ONE counter-signal is chain 3 on 
 with acceptance also up (+0.181/step) - by far the largest single-band gain measured in this campaign, and it
 is exactly where a long continuation has the most boilerplate for the lookup chain to cover. It does not
 qualify under the law (the primary band must pay, and R1.short breaches the wall), so it is recorded, not
-promoted. Prod UNTOUCHED: substitute 3/1, spec-d 3, adaptive-ON dark controller, build-spec4 family.
+promoted. Prod UNTOUCHED: substitute 3/1, spec-d 3, adaptive-ON dark controller, prod-build-4 family.
 HOLD per the operator's negative-result ruling: no further J14 development, no re-dispatch, no launcher edits.
 
 J14 STATISTICAL CORRECTION (operator prompt, 2026-12-04, paired re-analysis of the w228 arm logs - the law's
@@ -882,7 +882,7 @@ depth in play. Traffic-weighted on the soak mix (195/195/80/84): ~+19 tok/s for 
 
 Datum status: the knee is between the short band and mid (~200-256 generated tokens) and chain 3's gain grows
 monotonically with continuation length. Next step is J17 (band-conditional chain: `--fnfl-cascade-chain-min-gen`,
-design in worktree-chain `docs/J17-band-conditional-chain.md`), then a window over {0, 256, 512}. The knee is a
+design in the chain build tree `docs/J17-band-conditional-chain.md`), then a window over {0, 256, 512}. The knee is a
 design datum, NOT a promotion.
 
 ## 22. J17 BAND GATE (w230_band_gate) — the gate works, and it is not free
@@ -1102,9 +1102,9 @@ SURVEY RETURNED + INTEGRATED (2026-12-04, subagent sa-0-b936aaee, ~45 papers abs
 
 ## 28. CHAIN-3 CUTOVER STAGED (lab decision 2026-12-04): launcher flipped to ungated chain 3; restart pending
 
-- Operator asked "we're already running chain-3?" — verified live that prod was still **substitute 3/1** on build-spec4 (a27f2893) — chain mode is not compiled into the adaptive-d family. Ruling given to promote anyway. Full install record + rollback: `HUB/LEDGER/20261204-chain3-cutover-staged.md`.
-- Launcher now: build-chain 50d9f463c38b @ cascade-chain 8d733e7 (pushed, verified on gitea), `mode chain, chain 3, gate 3/1, NO min-gen` (w233 paired winner), adaptive family REMOVED (winner arms were adaptive-dark). Dry-run GREEN. Rollback snapshot `flash-iq3.json.pre-chain-20261204-w233` (7ac8b2c1 = exact substitute shape).
+- Operator asked "we're already running chain-3?" — verified live that prod was still **substitute 3/1** on prod-build-4 (a27f2893) — chain mode is not compiled into the adaptive-d family. Ruling given to promote anyway. Full install record + rollback: `HUB/LEDGER/20261204-chain3-cutover-staged.md`.
+- Launcher now: the chain build dir 50d9f463c38b @ cascade-chain 8d733e7 (pushed, verified on the private remote), `mode chain, chain 3, gate 3/1, NO min-gen` (w233 paired winner), adaptive family REMOVED (winner arms were adaptive-dark). Dry-run GREEN. Rollback snapshot `flash-iq3.json.pre-chain-20261204-w233` (7ac8b2c1 = exact substitute shape).
 - AWAITING OPERATOR RESTART (tmux llama-launch). Post-restart checklist: :<prod-port> serving md5 50d9f463c38b; settings line `mode chain, chain length 3 (gate order >= 3, lead >= 1)` + `adaptive depth off`; /metrics `fnfl_chain_*` non-zero + chain witness request lines; soak census bands vs baselines (expect mid/deep gains per w229-w233 ordering; short inside noise floor). Revert tier (a): restore snapshot + restart.
 
-CUTOVER VERIFIED LIVE (operator restart 2026-12-04 08:48Z, era 20261204-084841): pid 264207 serves build-chain md5 50d9f463c38b, header `git:fnfl-spec/cascade-chain@8d733e7`; settings line `cascade lookup on ... mode chain, chain length 3 (gate order >= 3, lead >= 1), min-gen 0); adaptive depth off`; /metrics `fnfl_chain_*` live with `gated_total 0`, `gate_min_gen 0`, no adaptive rows; first request witnesses `FNFL chain: steps 88, links 1:25 2:9 3:54 4:0; committed 140; mtp passes avoided 264; gate N_gen 12; gated-out steps 0` — ungated confirmed (chained from the first eligible step), majority of steps chaining at full depth 3. Health ok. Soak census watch continues (band tok/s vs §6 baselines 228.5/214.4/211.8/209.8 and §19 substitute-era numbers; revert tier (a) = restore snapshot on anomaly).
+CUTOVER VERIFIED LIVE (operator restart 2026-12-04 08:48Z, era 20261204-084841): pid 264207 serves the chain build dir md5 50d9f463c38b, header `git:fnfl-spec/cascade-chain@8d733e7`; settings line `cascade lookup on ... mode chain, chain length 3 (gate order >= 3, lead >= 1), min-gen 0); adaptive depth off`; /metrics `fnfl_chain_*` live with `gated_total 0`, `gate_min_gen 0`, no adaptive rows; first request witnesses `FNFL chain: steps 88, links 1:25 2:9 3:54 4:0; committed 140; mtp passes avoided 264; gate N_gen 12; gated-out steps 0` — ungated confirmed (chained from the first eligible step), majority of steps chaining at full depth 3. Health ok. Soak census watch continues (band tok/s vs §6 baselines 228.5/214.4/211.8/209.8 and §19 substitute-era numbers; revert tier (a) = restore snapshot on anomaly).
 - Consequences to watch: (1) adaptive harvest cron will report zero adaptive lines (by design); (2) J12 controller now OUT of prod — drift insurance is gone, re-armable via launcher flags on the chain binary (the family carries the adaptive code); (3) future windows must re-derive prod-shape gates from the live launcher; (4) paper §Production-status line must update after handback proof (substitute = era 20261203-103602…pre-chain; chain-3 ungated = live from restart).

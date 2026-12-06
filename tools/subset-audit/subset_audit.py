@@ -26,7 +26,7 @@ Exit codes: 0 ok; 2 bad subset file; 3 no tokenizer route.
 """
 import argparse, collections, glob, json, os, re, sys, time, urllib.request
 
-DEFAULT_SUBSET = os.path.expanduser("~/workspace/llms/forks/fnfl-v100/models/draft-vocab-qwen3.8-flash-next.txt")
+DEFAULT_SUBSET = os.path.expanduser(os.environ.get("FNFL_DRAFT_VOCAB", "models/draft-vocab-qwen3.8-flash-next.txt"))
 N_VOCAB, N_SUBSET = 248320, 65536                      # fn/kernels/head/head.h constants (STATUS.md §5.2)
 BANDS = [("short", 0, 301), ("mid", 301, 801), ("deep", 801, 1501), ("xdeep", 1501, 10**9)]  # tools/census/census.py:30-33
 

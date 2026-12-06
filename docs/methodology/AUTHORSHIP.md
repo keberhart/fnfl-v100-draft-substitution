@@ -38,7 +38,7 @@ python3 tools/authorship-stamp/verify_published_tree.py --engine <your engine ch
 
 ## Verified provenance (what the checks returned)
 
-Recorded on 2026-12-04, with `--engine` pointed at the worktree that builds the binary actually
+Recorded on 2026-12-04, with `--engine` pointed at the private build tree that builds the binary actually
 serving production (see `AUTHORSHIP.json` `published_head` for the branch tip these numbers belong
 to; they move only when the change set moves, not when documentation moves):
 
@@ -60,7 +60,7 @@ Plain reading of those lines:
   `v0.4.0` to our tip is our work, and upstream's history is shared, not paraphrased.
 - Applying `patches/cumulative/` onto a clean `v0.4.0` reproduces the engine source we run,
   **54 of 73 files byte-identical**; the 19 exceptions are publication redactions (private
-  hostnames, ports, scratch paths, internal worktree references in comments) - the list is in
+  hostnames, ports, scratch paths, internal path references in comments) - the list is in
   `AUTHORSHIP.json` under `redaction_only_differences_vs_engine`. No logic differs.
 - In the published branch, stripping the 4-line disclosure header from each stamped file gives
   content byte-identical to the production engine for **44** files, 12 differ only by those same

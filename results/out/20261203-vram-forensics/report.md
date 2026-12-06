@@ -1,7 +1,7 @@
 # Card-1 VRAM transient — forensic report (w223/w224 cascade-substitution windows, 2026-12-03)
 
 READ-ONLY investigation. Sources: the four completed run dirs under `<internal-notes>/out/`, the engine
-tree `<internal-notes>/worktree` (branch `fnfl-spec/cascade-subst`, read via `cat`/`grep`/`git show`),
+tree `<internal-notes>` (branch `fnfl-spec/cascade-subst`, read via `cat`/`grep`/`git show`),
 prior leak-hunt commits `b29e186` / `8d20584` (leakhunt-borrow), and the w203 append-mode window.
 Machine-readable companion: `analysis.json` (same directory).
 

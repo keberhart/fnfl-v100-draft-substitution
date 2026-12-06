@@ -17,7 +17,7 @@ further explicit ruling.
 |---|---|---|---|
 | E1 | Baseline CPU-spin vs GPU-wait split of inter-token time from prod server-log request lines + census tool (era-gated, banded) | RUNNING parent-side §4 | No (read-only) |
 | E2 | Draft branch `fnfl-sched/wait-policy` off adaptive-d@403b579: knobbed wait-backoff on the 2-card path (default-off, off==prod exactly), unit + build + arming tests | **LANDED+GATED §5** (gate flaw ruled: drop ex_service term; fix rides follow-up commit) | No (build/CPU only) |
-| E3-followup | One child: ex_service gate fix + `--fnfl-engine-node`/`--fnfl-http-node` knobs (§6.1 design) on same branch, rebuild, tests | **LANDED+GATED §7** (deeefec on gitea; mechanism live-proven CPU-side via tools/numa-probe) | No |
+| E3-followup | One child: ex_service gate fix + `--fnfl-engine-node`/`--fnfl-http-node` knobs (§6.1 design) on same branch, rebuild, tests | **LANDED+GATED §7** (deeefec on the private remote; mechanism live-proven CPU-side via tools/numa-probe) | No |
 | E3 | NUMA: bind ENGINE threads to node1 CPUs; RAM policy stays `prefer:1` (overflow-tolerant). **OPERATOR ENDORSED E3b SHAPE 2026-12-03** ("exactly the correct shape"): engine threads -> node1, HTTP pool -> node0. Launcher `--cpunodebind=1` DEMOTED (see §6): blanket mask + engine pins proven to escape it | **LANDED+GATED §7** (knobs on `fnfl-sched/wait-policy`) | engine knob = windowed; no prod change without ruling |
 | W-A | Option-A window draft: `w227_sched_pair.sh.draft` (R0 control / R1 node split / R2 wait backoff) + PAIRGATE-SCHED law + `pairgate-sched-replay.sh` battery | **DRAFTED+GATED §9; HELD** - lab decision required to promote/dispatch | Planned ~25-35 min; **NOT dispatched** |
 | E4/E5 | Expert-pool LLC sub-pools / tree wake-ups | PARKED until cache-on shape | — |
@@ -30,9 +30,9 @@ further explicit ruling.
   spin/futex + tree wake-ups; atomic work-stealing chunking; CUDA stream vruntime prioritization)
   with C/C++ sketches; its own priority order: instrument first, then #2+#1, then #3, then #4.
   Full digest in README; per-mechanism engine mapping pending §3 (exploration child running).
-* Engine clone: `~/workspace/llms/forks/fnfl-v100` (branch `prod/iq3e-lineage` checked out per
+* Engine clone: `<internal-notes>` (branch `prod/iq3e-lineage` checked out per
   census-era drift note; verified `git log` tip `4a21df7`). Production serves
-  `<internal-notes>/worktree-adaptive/build-spec4` @ `fnfl-spec/adaptive-d@403b579`
+  `<internal-notes>` (private build dir) @ `fnfl-spec/adaptive-d@403b579`
   (md5 `a27f2893647e540ebdce83b5350a60fc`) per `~/HUB/START-HERE.md` 2026-12-03 13:03Z.
 * Box ground facts for this project (from START-HERE, verify live before use): 2 NUMA nodes,
   both V100s on node 1; prod launched `numactl --preferred=1`; prod shape `-np 2 -c 376832`;
@@ -89,7 +89,7 @@ or `node*/cpulist`). Only observable when the expert pool/service is active. `nu
 
 ### 3.3 Build facts (verified from both CMakeCaches)
 
-build-spec4 (prod binary md5 a27f2893... verified on disk) and build-leakhunt (md5 6cd62324...
+the prod build dir (binary md5 a27f2893... verified on disk) and the leakhunt build (md5 6cd62324...
 verified): `CMAKE_BUILD_TYPE=Release`, `GGML_OPENMP=ON` (quantizer loops only, offline),
 `CMAKE_CUDA_ARCHITECTURES=70`, `GGML_CPU_ALL_VARIANTS=OFF`. **Neither cache contains any
 NUMA/affinity option; upstream `--numa` machinery is not even in the source** — NUMA placement is
@@ -168,7 +168,7 @@ Child sa-0-a1380dfa (deleg_e9109347, 16m48s) submitted; **every load-bearing cla
 parent-side 2026-12-03**:
 
 - Branch `fnfl-sched/wait-policy` tip `eaac730` on base `403b579` (merge-base verified), clean
-  tree, 13 files +356/-8 in worktree `<internal-notes>/worktree-sched`.
+  tree, 13 files +356/-8 in `<internal-notes>`.
 - Knobs: `--fnfl-wait-backoff 0|1` (def 0), `--fnfl-wait-spin-iters 1..100000` (64),
   `--fnfl-wait-sleep-floor-us 1..1000` (5), `--fnfl-wait-sleep-cap-us 1..100000` (50). Both
   config structs + glue + server copy line + engine arming verified by git grep (common.h:457,
@@ -289,8 +289,8 @@ Follow-up child sa-0-37535ebb (deleg_64ddbe8f, 10m51s) submitted commit `deeefec
 - Tests re-run parent-side: `fnfl-wait-test` PASS (with gate matrix), `fnfl-node-test` PASS
   (selection + sandwich semantics), `fnfl-adaptive-test` **1645/0**, CLI guards fired on
   `5/2/-3`, include guard clean. New build md5s: llama-server `01eb1e41d436045d1f362f8d837e840f`,
-  impl `b6fc1e880a6041ba90f27a0ed3299088`. Branch pushed to gitea `operator/v100-fnfl` (remote is named
-  `gitea`, not `origin`; `ls-remote` shows `deeefec refs/heads/fnfl-sched/wait-policy`).
+  impl `b6fc1e880a6041ba90f27a0ed3299088`. Branch pushed to the private remote (repo name withheld; remote is named
+  it, not `origin`; `ls-remote` shows `deeefec refs/heads/fnfl-sched/wait-policy`).
 
 **Mechanism upgraded from source-verified to LIVE-proven** (CPU-only, no GPU/prod): new drawer
 `tools/numa-probe/` (README + run.sh + two probes). `run.sh` verdict PASS —
