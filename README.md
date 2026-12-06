@@ -1,3 +1,11 @@
+> **fnfl-lab fork line — 0.5.0 production lineage.** This branch is a ten-rung ladder carrying our
+> speculative-decoding work onto upstream FNFL `v0.5.0` (`765d857`): rungs `s1`-`s10`, each a real buildable
+> state with its own delta, flags, and shipped test (see `SERIES.md`). It is the published form of the engine
+> lineage that powers our production serving box today (cutover 2026-12-06; the build verified through a
+> gated install-verify window). Methodology, provenance, and authorship disclosure: `docs/`, `NOTICE`,
+> `AUTHORSHIP.json`. The earlier 0.4.0-era published line remains on `fnfl/prod-lineage` until the repo owner
+> flips the default branch to this one.
+
 <p align="center">
 <img src="media/fnfl-logo.jpg" alt="FNFL logo: a mascot in a cowboy hat riding a Tesla V100 like a rocket" width="480">
 </p>
