@@ -58,19 +58,23 @@ each public name to its codename, commits and flags.
 - **Methodology is published, not asserted.** Every number above comes from paired windows
   ("pairgate") with a replay battery, so results are reproducible from `tools/` + `results/`.
 
-## Production binary provenance (tree state verified 2026-12-06)
+## Production binary provenance (tree state verified 2026-12-06; UPDATED same day after the w242 cutover)
 
 The binary production serves is carried into this publication **by git branches and commits, not by
-a directory copy**. The live source tree is `~/v100/fnfl-speculative/worktree-chain` (clone of gitea
-`papa/v100-fnfl`, branch `fnfl-spec/cascade-chain`, `build-chain/bin/llama-server` md5
-`50d9f463c38b804cbd1fc964cc65d0f6` - the incumbent). The publish dir under `~/v100/publish/`
-carries **no** copy of that tree (`ls -l ~/v100/publish/series-0.5.0/worktree*` is empty by design
+a directory copy**. Since the 20261206 w242 cutover (program STATUS J6), production (`:8888`) serves
+`~/workspace/llms/forks/fnfl-v100/build-series/bin/llama-server` md5 `e37f4ebb9f2db8c7482c886d3afbb4db` -
+the 0.5.0-lineage build, i.e. `llama.cpp v0.5.0 + the ten-rung fork stack` (`fnfl/lineage-0.5.0`), built from
+the `~/workspace/llms/forks/fnfl-v100` worktree. The PRE-cutover incumbent was `~/v100/fnfl-speculative/worktree-chain`
+(clone of gitea `papa/v100-fnfl`, branch `fnfl-spec/cascade-chain`, `build-chain/bin/llama-server` md5
+`50d9f463c38b804cbd1fc964cc65d0f6`), still reachable via the rollback snapshot
+`~/config/llama-launch/flash-iq3.json.pre-cutover050-20261206-151456`. The publish dir under `~/v100/publish/`
+carries **no** copy of either tree (`ls -l ~/v100/publish/series-0.5.0/worktree*` is empty by design
 after the 2026-12-06 audit: a stale "directory copy" claim did not match the filesystem, and no
 move to a `113-fnfl-cascade-chain-integration` path was ever executed). What the published
 branches must match is the **commit lineage** - `fnfl/lineage-0.5.0` is the cherry-pickable re-cut
-of that same engine line onto `v0.5.0` - not the directory layout. Future carries continue to go
-through git; do not create a directory copy under `~/v100/publish/`, and do not relocate
-`worktree-chain`: the live launcher's `binary` path resolves through it.
+of the engine line onto `v0.5.0`, and the live production binary is now a build of that lineage - not the
+directory layout. Future carries continue to go through git; do not create a directory copy under
+`~/v100/publish/`, and do not relocate `worktree-chain`: the rollback lineage's `binary` path resolves through it.
 
 ## Attribution
 
