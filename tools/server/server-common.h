@@ -474,6 +474,15 @@ struct server_metrics {
     // changes seen from the step ledger (host-side telemetry; zero while --fnfl-adaptive-d 0)
     uint64_t fnfl_adaptive_d_hist[5] = {0, 0, 0, 0, 0};
     uint64_t fnfl_adaptive_changes   = 0;
+    // J14 (cascade chain): the chain census of the finished requests - chain steps run, their link lengths 1..4,
+    // and the committed links (host-side telemetry; zero unless --fnfl-cascade-mode chain actually ran chain steps)
+    uint64_t fnfl_chain_steps       = 0;
+    uint64_t fnfl_chain_len_hist[5] = {0, 0, 0, 0, 0};
+    uint64_t fnfl_chain_hits        = 0;
+    // J17 (band gate): chain-eligible steps refused by --fnfl-cascade-chain-min-gen, and the gate value the
+    // window ran with (gauge, the configured knob; both zero unless mode 3 actually ran)
+    uint64_t fnfl_chain_gated       = 0;
+    uint64_t fnfl_chain_gate_min_gen = 0;
 
     void init() {
         t_start = ggml_time_us();

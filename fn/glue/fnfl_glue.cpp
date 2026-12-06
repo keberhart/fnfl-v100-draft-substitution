@@ -419,7 +419,9 @@ fnfl_engine * fnfl_load(const fnfl_load_params & params, fnfl_model_meta & meta,
     c.spec_d = params.config.spec_d;
     c.cascade_ngram = params.config.cascade_ngram; // J10-T5b
     c.cascade_cap   = params.config.cascade_cap;
-    c.cascade_mode      = params.config.cascade_mode;      // J10-C
+    c.cascade_mode      = params.config.cascade_mode;      // J10-C (J14: 3 = chain)
+    c.cascade_chain     = params.config.cascade_chain;     // J14 (--fnfl-cascade-chain)
+    c.cascade_chain_min_gen = params.config.cascade_chain_min_gen; // J17 (--fnfl-cascade-chain-min-gen)
     c.cascade_lead      = params.config.cascade_lead;
     c.cascade_min_order = params.config.cascade_min_order;
     c.adaptive_d        = params.config.adaptive_d;        // J12 (adaptive depth, STATUS fnfl-speculative §14)
@@ -822,7 +824,8 @@ fnfl_status fnfl_step(fnfl_engine * engine, int32_t slot, fnfl_step_result & res
         return to_status(out.st);
     }
     const fnfl_status st = to_status(engine->rt.step(slot, result.tokens, result.n_tokens, result.end, &result.d,
-                                                     &result.a));
+                                                     &result.a, &result.chain, &result.chain_committed,
+                                                     &result.chain_gated)); // J14 (chain census rides out too; J17: the gate refusal too)
     think_of(engine, slot, result);
     return st;
 }
@@ -854,6 +857,9 @@ fnfl_status fnfl_step_joint(fnfl_engine * engine, const int32_t * slots, int32_t
         results[k].end      = out[k].end;
         results[k].d        = out[k].d; // J11-M
         results[k].a        = out[k].a;
+        results[k].chain    = out[k].chain;            // J14 (chain census)
+        results[k].chain_committed = out[k].chain_committed;
+        results[k].chain_gated     = out[k].chain_gated; // J17 (band gate census)
         status[k]           = to_status(out[k].st);
         errors[k]           = out[k].why;
         think_of(engine, slots[k], results[k]);

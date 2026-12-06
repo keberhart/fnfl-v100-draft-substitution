@@ -124,6 +124,14 @@ struct server_slot {
     uint64_t adaptive_changes   = 0;
     int32_t  adaptive_prev_d    = 0;
 
+    // J14 (cascade chain): this slot's chain census for the request (chain steps run + link lengths 1..4 +
+    // committed links, from the engine's step record; zero unless cascade is on and mode is chain). Merged
+    // into metrics.fnfl_chain_* on reset, the J12 precedent
+    uint64_t chain_steps      = 0;
+    uint64_t chain_len_hist[5] = {0, 0, 0, 0, 0};
+    uint64_t chain_committed  = 0;
+    uint64_t chain_gated      = 0; // J17: chain-eligible steps this slot had refused by --fnfl-cascade-chain-min-gen
+
     std::function<void(int /* id_slot */)>   callback_on_release;
     std::function<void(const server_slot &)> callback_on_reset; // called before reset()
     // PC1: server_context installs this to snapshot the slot's engine state before a release resets it
@@ -159,6 +167,12 @@ struct server_slot {
         }
         adaptive_changes = 0;
         adaptive_prev_d  = 0;
+        chain_steps = 0; // J14: flushed the same way
+        for (auto & v : chain_len_hist) {
+            v = 0;
+        }
+        chain_committed = 0;
+        chain_gated = 0; // J17
 
         n_predict_max = -1;
     }
@@ -720,7 +734,9 @@ private:
         lp.config.spec_d         = params_base.fnfl.spec_d;
         lp.config.cascade_ngram  = params_base.fnfl.cascade_ngram; // J10-T5b
         lp.config.cascade_cap    = params_base.fnfl.cascade_cap;
-        lp.config.cascade_mode   = params_base.fnfl.cascade_mode;      // J10-C
+        lp.config.cascade_mode   = params_base.fnfl.cascade_mode;      // J10-C (J14: 3 = chain)
+        lp.config.cascade_chain  = params_base.fnfl.cascade_chain;     // J14 (--fnfl-cascade-chain)
+        lp.config.cascade_chain_min_gen = params_base.fnfl.cascade_chain_min_gen; // J17 (--fnfl-cascade-chain-min-gen)
         lp.config.cascade_lead   = params_base.fnfl.cascade_lead;
         lp.config.cascade_min_order = params_base.fnfl.cascade_min_order;
         lp.config.adaptive_d        = params_base.fnfl.adaptive_d;        // J12 (adaptive depth, §14)
@@ -2144,6 +2160,21 @@ private:
                 }
                 slot.adaptive_prev_d = r.d;
             }
+            // J14: the chain mode's census, filled only while it is armed (cascade on AND mode chain; the engine
+            // carries r.chain 0 otherwise, so the fnfl_chain_* /metrics lines never appear off or in modes
+            // append/substitute - the zero-histogram guard for a chain window).
+            // J17: the gate's census rides the same armed guard: r.chain_gated is 1 on a chain-eligible step the
+            // min-gen gate refused (0 with min_gen 0 - the gate never fires - and 0 off or in modes append/substitute)
+            if (params_base.fnfl.cascade_ngram > 0 && params_base.fnfl.cascade_mode == 3) {
+                if (r.chain > 0) {
+                    ++slot.chain_steps;
+                    slot.chain_len_hist[(size_t) r.chain]++;
+                    slot.chain_committed += (uint64_t) r.chain_committed;
+                }
+                if (r.chain_gated > 0) {
+                    ++slot.chain_gated;
+                }
+            }
         }
 
         // the engine state now holds every token but the last of this step, which the next step feeds
@@ -3109,6 +3140,16 @@ private:
             metrics.fnfl_adaptive_d_hist[i] += slot.adaptive_d_hist[i];
         }
         metrics.fnfl_adaptive_changes += slot.adaptive_changes;
+        // J14: the chain census of the finished request (host-side only)
+        metrics.fnfl_chain_steps += slot.chain_steps;
+        for (int i = 1; i <= 4; ++i) {
+            metrics.fnfl_chain_len_hist[i] += slot.chain_len_hist[i];
+        }
+        metrics.fnfl_chain_hits += slot.chain_committed;
+        metrics.fnfl_chain_gated += slot.chain_gated; // J17 (band gate census)
+        // J17: the gate value the window ran with (a gauge: the configured knob, host-side only)
+        metrics.fnfl_chain_gate_min_gen =
+            (uint64_t) std::max(0, params_base.fnfl.cascade_chain_min_gen);
     }
 };
 
