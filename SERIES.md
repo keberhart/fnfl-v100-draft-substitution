@@ -22,6 +22,9 @@ carry; this branch is the version you actually consume.
 | s7 | `9e79ab7` | 15 files, +1369/−8 | adaptive draft depth (default off, bit-identical when off) + the CPU-only draft subset coverage audit tool | `--fnfl-adaptive-d`, `--fnfl-adaptive-window`, `--fnfl-adaptive-margin`, `--fnfl-adaptive-cooldown`, `--fnfl-cascade-adaptive` | `fn/runtime/adaptive_depth_test.cpp`, `tools/adaptive-sim/gen_test.py` |
 | s8 | `68f4e53` | 12 files, +1076/−30 | host-built draft chain (mode 3: whole draft prefix from gated lookup links, paying no MTP draft pass) + the band-conditional chain gate | `--fnfl-cascade-chain`, `--fnfl-cascade-chain-min-gen` | `fn/runtime/cascade_chain_test.cpp` |
 
+| s9 | provenance headers | 56 files, +224 | a four-line authored-or-modified notice at the head of every file this fork line touched | (none) | (n/a) |
+| s10 | flag rename | `common/arg.cpp`, `common/fnfl_flag_test.cpp` | our switches speak upstream's vocabulary; the old spellings stay accepted as deprecated aliases | `--fnfl-draft-chain-*`, `--fnfl-draft-depth-*`, `--fnfl-state-cache` | `fnfl-flag-test` |
+
 After the eight feature rungs, three housekeeping commits, each named for what it did:
 
 * `c91804f` repair: the `pf_max_checkpoints` range check in `state_adopt()` and the two tool defaults that still
@@ -97,3 +100,39 @@ bucket (see `docs/methodology/CARRY-V0.5.0-OPEN-QUESTIONS.md`).
 `tools/lineage-ladder/rebuild_series.py` (on `fnfl/prod-lineage`) regenerates it: it cherry-picks each rung's own
 commits onto its historical parent, diff3-merges that delta onto the growing series tree, refuses to commit conflict
 markers, and finishes with the lossless check above. `--dry` shows the rung plan without touching anything.
+
+## Renamed switches (s10)
+
+Our options were renamed onto upstream's vocabulary so a reader meets one dialect. The old spellings stay accepted,
+each alias generated from the canonical option's own handler (same validation, same `params.fnfl` field), and each use
+prints one line: `FNFL: --fnfl-cascade-ngram is deprecated, use --fnfl-draft-chain-ngram (same effect, same
+validation)`.
+
+| old (still accepted) | canonical |
+|---|---|
+| `--fnfl-cascade-ngram` | `--fnfl-draft-chain-ngram` |
+| `--fnfl-cascade-cap` | `--fnfl-draft-chain-cap` |
+| `--fnfl-cascade-mode` | `--fnfl-draft-chain-mode` |
+| `--fnfl-cascade-chain` | `--fnfl-draft-chain-depth` |
+| `--fnfl-cascade-chain-min-gen` | `--fnfl-draft-chain-min-gen` |
+| `--fnfl-cascade-lead` | `--fnfl-draft-chain-lead` |
+| `--fnfl-cascade-min-order` | `--fnfl-draft-chain-min-order` |
+| `--fnfl-cascade-adaptive` | `--fnfl-draft-chain-adaptive` |
+| `--fnfl-adaptive-d` | `--fnfl-draft-depth-max` |
+| `--fnfl-adaptive-window` | `--fnfl-draft-depth-window` |
+| `--fnfl-adaptive-cooldown` | `--fnfl-draft-depth-cooldown` |
+| `--fnfl-adaptive-margin` | `--fnfl-draft-depth-margin` |
+| `--fnfl-pc` | `--fnfl-state-cache` |
+
+`--fnfl-mmproj-host`, `--fnfl-mmproj-host-stream` and `--fnfl-mmproj-host-chunk` were left alone: no collision, no
+better spelling available.
+
+`fnfl-flag-test` (host only, no card, no model) parses both spellings of all 13 and compares the field, then checks
+that a value the canonical option rejects the alias rejects too. Result: `PASS: 0 failure(s)` over 13 parity cases and
+6 validation cases.
+
+One deviation from the plan worth knowing: the approved map said "hidden deprecated aliases". This arg API has no
+hidden mechanism - `common/arg.h`'s `common_arg` filters by example (`set_examples` / `set_exclude`), and an option not
+valid for the current example is not parsed either. So the aliases are visible in `--help` with a `[deprecated: use
+...]` prefix, which is the pattern upstream itself uses. The measured surface: `--help` lists 299 options (was 286)
+and 513 distinct `--option` tokens (was 478).

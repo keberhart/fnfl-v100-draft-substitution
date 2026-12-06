@@ -1232,6 +1232,13 @@ static utf8_argv make_utf8_argv() {
 }
 #endif
 
+// this fork line's renamed switches: the v0.4.0-line spellings stay accepted as deprecated aliases, each one
+// generated from the canonical option's own handler (see the FNFL block in common_params_parse below), so the
+// validation an option had before the rename is the validation its alias has
+static void fnfl_flag_deprecated(const char * old, const char * now) {
+    LOG_WRN("FNFL: %s is deprecated, use %s (same effect, same validation)\n", old, now);
+}
+
 bool common_params_parse(int argc, char ** argv, common_params & params, llama_example ex, void(*print_usage)(int, char **)) {
 #ifdef _WIN32
     auto utf8 = make_utf8_argv();
@@ -4403,23 +4410,23 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
     // FNFL (J10-T5b): the cascade lookup draft after the MTP chain (fn/runtime/cascade_ngram.h)
     add_opt(common_arg(
-        {"--fnfl-cascade-ngram"}, "N",
+        {"--fnfl-draft-chain-ngram"}, "N",
         "FNFL (J10-T5b): after the MTP draft chain, extend the verified run with a host n-gram lookup of order N "
         "(longest suffix key, argmax continuation, one extra verify row while a row is free; 0 off; default: 0; "
         "off is the behaviour without the switch exactly)",
         [](common_params & params, int value) {
             if (value < 0 || value > 4) {
-                throw std::invalid_argument("--fnfl-cascade-ngram is 0..4");
+                throw std::invalid_argument("--fnfl-draft-chain-ngram is 0..4");
             }
             params.fnfl.cascade_ngram = value;
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
-        {"--fnfl-cascade-cap"}, "N",
+        {"--fnfl-draft-chain-cap"}, "N",
         "FNFL (J10-T5b): entries the cascade lookup table keeps per order (default: 150000)",
         [](common_params & params, int value) {
             if (value < 1000 || value > 1000000) {
-                throw std::invalid_argument("--fnfl-cascade-cap is 1000..1000000");
+                throw std::invalid_argument("--fnfl-draft-chain-cap is 1000..1000000");
             }
             params.fnfl.cascade_cap = value;
         }
@@ -4428,12 +4435,12 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
     // replaces the chain's last draft slot: the verify rows stay the d + 1 already paid). J14: chain (mode 3):
     // ngram-then-MTP drafting - the whole draft prefix is built from gated ngram lookups, host-side, NO draft passes
     add_opt(common_arg(
-        {"--fnfl-cascade-mode"}, "MODE",
-        "FNFL (J10-C): how the cascade candidate joins the speculative step once --fnfl-cascade-ngram is on: "
+        {"--fnfl-draft-chain-mode"}, "MODE",
+        "FNFL (J10-C): how the cascade candidate joins the speculative step once --fnfl-draft-chain-ngram is on: "
         "off (no cascade at all) | append (J10-T5b's line, the default: one extra verify row while a row is free; "
         "reproduces the w203 window) | substitute (the gated candidate replaces the MTP chain's last draft slot: "
         "no extra verify row, the d + 1 rows stay paid) | chain (J14, ngram-then-MTP: the step's WHOLE draft "
-        "prefix is built host-side from gated n-gram lookups - up to --fnfl-cascade-chain links, the substitution "
+        "prefix is built host-side from gated n-gram lookups - up to --fnfl-draft-chain-depth links, the substitution "
         "gate per link, the chain stops at the first miss; the step runs NO MTP draft passes; k 0: the step is "
         "the plain MTP step unchanged)",
         [](common_params & params, const std::string & value) {
@@ -4446,25 +4453,25 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
             } else if (value == "chain") {
                 params.fnfl.cascade_mode = 3;
             } else {
-                throw std::invalid_argument("--fnfl-cascade-mode is off|append|substitute|chain");
+                throw std::invalid_argument("--fnfl-draft-chain-mode is off|append|substitute|chain");
             }
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
-        {"--fnfl-cascade-chain"}, "N",
-        "FNFL (J14): chain mode (--fnfl-cascade-mode chain) only: the max gated ngram links a chain step "
+        {"--fnfl-draft-chain-depth"}, "N",
+        "FNFL (J14): chain mode (--fnfl-draft-chain-mode chain) only: the max gated ngram links a chain step "
         "proposes (1..4, default: 3; never more verify rows than the plain step's, and a step with a chain miss "
         "drafts as configured - the knob is meaningless in modes off/append/substitute, where it arms nothing)",
         [](common_params & params, int value) {
             if (value < 1 || value > 4) {
-                throw std::invalid_argument("--fnfl-cascade-chain is 1..4");
+                throw std::invalid_argument("--fnfl-draft-chain-depth is 1..4");
             }
             params.fnfl.cascade_chain = value;
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
-        {"--fnfl-cascade-chain-min-gen"}, "N",
-        "FNFL (J17): chain mode (--fnfl-cascade-mode chain) only: the band gate on chain drafting - a step may "
+        {"--fnfl-draft-chain-min-gen"}, "N",
+        "FNFL (J17): chain mode (--fnfl-draft-chain-mode chain) only: the band gate on chain drafting - a step may "
         "draft through the chain only once its completion has already generated >= N tokens (default: 0, the gate "
         "open everywhere - today's chain behavior; the w229 knee says the chain win is on long completions and "
         "flat-to-negative on short ones; operating candidates 256, 512). A gated-out step takes the arm's incumbent "
@@ -4472,29 +4479,29 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         "off/append/substitute, where it arms nothing",
         [](common_params & params, int value) {
             if (value < 0 || value > 1000000) {
-                throw std::invalid_argument("--fnfl-cascade-chain-min-gen is 0..1000000");
+                throw std::invalid_argument("--fnfl-draft-chain-min-gen is 0..1000000");
             }
             params.fnfl.cascade_chain_min_gen = value;
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
-        {"--fnfl-cascade-lead"}, "N",
+        {"--fnfl-draft-chain-lead"}, "N",
         "FNFL (J10-C): substitute mode only: the successor lead (argmax margin) a lookup key must hold to replace "
         "a paid MTP draft slot (default: 2)",
         [](common_params & params, int value) {
             if (value < 1 || value > 8) {
-                throw std::invalid_argument("--fnfl-cascade-lead is 1..8");
+                throw std::invalid_argument("--fnfl-draft-chain-lead is 1..8");
             }
             params.fnfl.cascade_lead = value;
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
-        {"--fnfl-cascade-min-order"}, "N",
+        {"--fnfl-draft-chain-min-order"}, "N",
         "FNFL (J10-C): substitute mode only: the shortest lookup key allowed to replace a paid MTP draft slot "
         "(default: 2)",
         [](common_params & params, int value) {
             if (value < 1 || value > 4) {
-                throw std::invalid_argument("--fnfl-cascade-min-order is 1..4");
+                throw std::invalid_argument("--fnfl-draft-chain-min-order is 1..4");
             }
             params.fnfl.cascade_min_order = value;
         }
@@ -4502,58 +4509,58 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
     // FNFL (J12): adaptive speculative depth from the lagging accept-rate stream (STATUS §14; the policy
     // core is fn/runtime/adaptive_depth.h). 0 off: the fixed --fnfl-spec-d semantics, bit-identical.
     add_opt(common_arg(
-        {"--fnfl-adaptive-d"}, "N",
+        {"--fnfl-draft-depth-max"}, "N",
         "FNFL (J12): 0 off (default: the fixed --fnfl-spec-d, the behaviour without the switch exactly) | "
         "1 on: the lagging accept-rate controller adjusts the speculative depth around --fnfl-spec_d "
-        "(AIMD shape, bounds 1..4, per-slot, host-side only; see --fnfl-adaptive-window/cooldown/margin)",
+        "(AIMD shape, bounds 1..4, per-slot, host-side only; see --fnfl-draft-depth-window/cooldown/margin)",
         [](common_params & params, int value) {
             if (value != 0 && value != 1) {
-                throw std::invalid_argument("--fnfl-adaptive-d is 0|1");
+                throw std::invalid_argument("--fnfl-draft-depth-max is 0|1");
             }
             params.fnfl.adaptive_d = value == 1;
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
-        {"--fnfl-adaptive-window"}, "N",
+        {"--fnfl-draft-depth-window"}, "N",
         "FNFL (J12): the controller's accept-rate / per-position EMA time constant in speculative steps "
         "(8..512; default: 64)",
         [](common_params & params, int value) {
             if (value < 8 || value > 512) {
-                throw std::invalid_argument("--fnfl-adaptive-window is 8..512");
+                throw std::invalid_argument("--fnfl-draft-depth-window is 8..512");
             }
             params.fnfl.adaptive_window = value;
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
-        {"--fnfl-adaptive-cooldown"}, "N",
+        {"--fnfl-draft-depth-cooldown"}, "N",
         "FNFL (J12): speculative steps the controller must wait between policy changes, the anti-flapping "
         "cooldown (4..512; default: 64)",
         [](common_params & params, int value) {
             if (value < 4 || value > 512) {
-                throw std::invalid_argument("--fnfl-adaptive-cooldown is 4..512");
+                throw std::invalid_argument("--fnfl-draft-depth-cooldown is 4..512");
             }
             params.fnfl.adaptive_cooldown = value;
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
-        {"--fnfl-adaptive-margin"}, "N",
+        {"--fnfl-draft-depth-margin"}, "N",
         "FNFL (J12): the EV hysteresis band a depth change must clear, per-mille of accepted tokens a step "
         "(0..400; coarse by the anti-overfit law; default: 50)",
         [](common_params & params, int value) {
             if (value < 0 || value > 400) {
-                throw std::invalid_argument("--fnfl-adaptive-margin is 0..400");
+                throw std::invalid_argument("--fnfl-draft-depth-margin is 0..400");
             }
             params.fnfl.adaptive_margin = value;
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
-        {"--fnfl-cascade-adaptive"}, "N",
-        "FNFL (J12): 0 off (default: --fnfl-cascade-min-order stays fixed) | 1 on: the substitution gate's "
+        {"--fnfl-draft-chain-adaptive"}, "N",
+        "FNFL (J12): 0 off (default: --fnfl-draft-chain-min-order stays fixed) | 1 on: the substitution gate's "
         "min-order couples to the hit-quality / fired-rate EMAs, held or moved one notch within 2..4 "
         "(loosen on strong hits, tighten on weak; host-side integer compares only)",
         [](common_params & params, int value) {
             if (value != 0 && value != 1) {
-                throw std::invalid_argument("--fnfl-cascade-adaptive is 0|1");
+                throw std::invalid_argument("--fnfl-draft-chain-adaptive is 0|1");
             }
             params.fnfl.cascade_adaptive = value == 1;
         }
@@ -4609,11 +4616,183 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         [](common_params & params) { params.fnfl.check_state = true; }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
-        {"--fnfl-pc"},
+        {"--fnfl-state-cache"},
         "FNFL PC1: keep each answered or evicted prompt's engine state blob in RAM (budgeted by --fit \"cache\" /"
         " cache_ram_mib MiB, -1: no limit) and adopt it when a later prompt extends it, resuming instead of"
         " re-prefilling (default off)",
         [](common_params & params) { params.fnfl.prompt_cache = true; }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    // FNFL deprecated spellings (kept so a launcher written against the old names still loads):
+add_opt(common_arg(
+        {"--fnfl-cascade-ngram"}, "N",
+        "[deprecated: use --fnfl-draft-chain-ngram] FNFL (J10-T5b): after the MTP draft chain, extend the verified run with a host n-gram lookup of order N "
+        "(longest suffix key, argmax continuation, one extra verify row while a row is free; 0 off; default: 0; "
+        "off is the behaviour without the switch exactly)",
+        [](common_params & params, int value) {
+        fnfl_flag_deprecated("--fnfl-cascade-ngram", "--fnfl-draft-chain-ngram");
+            if (value < 0 || value > 4) {
+                throw std::invalid_argument("--fnfl-cascade-ngram is 0..4");
+            }
+            params.fnfl.cascade_ngram = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+add_opt(common_arg(
+        {"--fnfl-cascade-cap"}, "N",
+        "[deprecated: use --fnfl-draft-chain-cap] FNFL (J10-T5b): entries the cascade lookup table keeps per order (default: 150000)",
+        [](common_params & params, int value) {
+        fnfl_flag_deprecated("--fnfl-cascade-cap", "--fnfl-draft-chain-cap");
+            if (value < 1000 || value > 1000000) {
+                throw std::invalid_argument("--fnfl-cascade-cap is 1000..1000000");
+            }
+            params.fnfl.cascade_cap = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+add_opt(common_arg(
+        {"--fnfl-cascade-mode"}, "MODE",
+        "[deprecated: use --fnfl-draft-chain-mode] FNFL (J10-C): how the cascade candidate joins the speculative step once --fnfl-cascade-ngram is on: "
+        "off (no cascade at all) | append (J10-T5b's line, the default: one extra verify row while a row is free; "
+        "reproduces the w203 window) | substitute (the gated candidate replaces the MTP chain's last draft slot: "
+        "no extra verify row, the d + 1 rows stay paid) | chain (J14, ngram-then-MTP: the step's WHOLE draft "
+        "prefix is built host-side from gated n-gram lookups - up to --fnfl-cascade-chain links, the substitution "
+        "gate per link, the chain stops at the first miss; the step runs NO MTP draft passes; k 0: the step is "
+        "the plain MTP step unchanged)",
+        [](common_params & params, const std::string & value) {
+        fnfl_flag_deprecated("--fnfl-cascade-mode", "--fnfl-draft-chain-mode");
+            if (value == "off") {
+                params.fnfl.cascade_mode = 0;
+            } else if (value == "append") {
+                params.fnfl.cascade_mode = 1;
+            } else if (value == "substitute") {
+                params.fnfl.cascade_mode = 2;
+            } else if (value == "chain") {
+                params.fnfl.cascade_mode = 3;
+            } else {
+                throw std::invalid_argument("--fnfl-cascade-mode is off|append|substitute|chain");
+            }
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+add_opt(common_arg(
+        {"--fnfl-cascade-chain"}, "N",
+        "[deprecated: use --fnfl-draft-chain-depth] FNFL (J14): chain mode (--fnfl-cascade-mode chain) only: the max gated ngram links a chain step "
+        "proposes (1..4, default: 3; never more verify rows than the plain step's, and a step with a chain miss "
+        "drafts as configured - the knob is meaningless in modes off/append/substitute, where it arms nothing)",
+        [](common_params & params, int value) {
+        fnfl_flag_deprecated("--fnfl-cascade-chain", "--fnfl-draft-chain-depth");
+            if (value < 1 || value > 4) {
+                throw std::invalid_argument("--fnfl-cascade-chain is 1..4");
+            }
+            params.fnfl.cascade_chain = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+add_opt(common_arg(
+        {"--fnfl-cascade-chain-min-gen"}, "N",
+        "[deprecated: use --fnfl-draft-chain-min-gen] FNFL (J17): chain mode (--fnfl-cascade-mode chain) only: the band gate on chain drafting - a step may "
+        "draft through the chain only once its completion has already generated >= N tokens (default: 0, the gate "
+        "open everywhere - today's chain behavior; the w229 knee says the chain win is on long completions and "
+        "flat-to-negative on short ones; operating candidates 256, 512). A gated-out step takes the arm's incumbent "
+        "path (draft + substitute as configured), never a half-chain state; the knob is meaningless in modes "
+        "off/append/substitute, where it arms nothing",
+        [](common_params & params, int value) {
+        fnfl_flag_deprecated("--fnfl-cascade-chain-min-gen", "--fnfl-draft-chain-min-gen");
+            if (value < 0 || value > 1000000) {
+                throw std::invalid_argument("--fnfl-cascade-chain-min-gen is 0..1000000");
+            }
+            params.fnfl.cascade_chain_min_gen = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+add_opt(common_arg(
+        {"--fnfl-cascade-lead"}, "N",
+        "[deprecated: use --fnfl-draft-chain-lead] FNFL (J10-C): substitute mode only: the successor lead (argmax margin) a lookup key must hold to replace "
+        "a paid MTP draft slot (default: 2)",
+        [](common_params & params, int value) {
+        fnfl_flag_deprecated("--fnfl-cascade-lead", "--fnfl-draft-chain-lead");
+            if (value < 1 || value > 8) {
+                throw std::invalid_argument("--fnfl-cascade-lead is 1..8");
+            }
+            params.fnfl.cascade_lead = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+add_opt(common_arg(
+        {"--fnfl-cascade-min-order"}, "N",
+        "[deprecated: use --fnfl-draft-chain-min-order] FNFL (J10-C): substitute mode only: the shortest lookup key allowed to replace a paid MTP draft slot "
+        "(default: 2)",
+        [](common_params & params, int value) {
+        fnfl_flag_deprecated("--fnfl-cascade-min-order", "--fnfl-draft-chain-min-order");
+            if (value < 1 || value > 4) {
+                throw std::invalid_argument("--fnfl-cascade-min-order is 1..4");
+            }
+            params.fnfl.cascade_min_order = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+add_opt(common_arg(
+        {"--fnfl-cascade-adaptive"}, "N",
+        "[deprecated: use --fnfl-draft-chain-adaptive] FNFL (J12): 0 off (default: --fnfl-cascade-min-order stays fixed) | 1 on: the substitution gate's "
+        "min-order couples to the hit-quality / fired-rate EMAs, held or moved one notch within 2..4 "
+        "(loosen on strong hits, tighten on weak; host-side integer compares only)",
+        [](common_params & params, int value) {
+        fnfl_flag_deprecated("--fnfl-cascade-adaptive", "--fnfl-draft-chain-adaptive");
+            if (value != 0 && value != 1) {
+                throw std::invalid_argument("--fnfl-cascade-adaptive is 0|1");
+            }
+            params.fnfl.cascade_adaptive = value == 1;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+add_opt(common_arg(
+        {"--fnfl-adaptive-d"}, "N",
+        "[deprecated: use --fnfl-draft-depth-max] FNFL (J12): 0 off (default: the fixed --fnfl-spec-d, the behaviour without the switch exactly) | "
+        "1 on: the lagging accept-rate controller adjusts the speculative depth around --fnfl-spec_d "
+        "(AIMD shape, bounds 1..4, per-slot, host-side only; see --fnfl-adaptive-window/cooldown/margin)",
+        [](common_params & params, int value) {
+        fnfl_flag_deprecated("--fnfl-adaptive-d", "--fnfl-draft-depth-max");
+            if (value != 0 && value != 1) {
+                throw std::invalid_argument("--fnfl-adaptive-d is 0|1");
+            }
+            params.fnfl.adaptive_d = value == 1;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+add_opt(common_arg(
+        {"--fnfl-adaptive-window"}, "N",
+        "[deprecated: use --fnfl-draft-depth-window] FNFL (J12): the controller's accept-rate / per-position EMA time constant in speculative steps "
+        "(8..512; default: 64)",
+        [](common_params & params, int value) {
+        fnfl_flag_deprecated("--fnfl-adaptive-window", "--fnfl-draft-depth-window");
+            if (value < 8 || value > 512) {
+                throw std::invalid_argument("--fnfl-adaptive-window is 8..512");
+            }
+            params.fnfl.adaptive_window = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+add_opt(common_arg(
+        {"--fnfl-adaptive-cooldown"}, "N",
+        "[deprecated: use --fnfl-draft-depth-cooldown] FNFL (J12): speculative steps the controller must wait between policy changes, the anti-flapping "
+        "cooldown (4..512; default: 64)",
+        [](common_params & params, int value) {
+        fnfl_flag_deprecated("--fnfl-adaptive-cooldown", "--fnfl-draft-depth-cooldown");
+            if (value < 4 || value > 512) {
+                throw std::invalid_argument("--fnfl-adaptive-cooldown is 4..512");
+            }
+            params.fnfl.adaptive_cooldown = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+add_opt(common_arg(
+        {"--fnfl-adaptive-margin"}, "N",
+        "[deprecated: use --fnfl-draft-depth-margin] FNFL (J12): the EV hysteresis band a depth change must clear, per-mille of accepted tokens a step "
+        "(0..400; coarse by the anti-overfit law; default: 50)",
+        [](common_params & params, int value) {
+        fnfl_flag_deprecated("--fnfl-adaptive-margin", "--fnfl-draft-depth-margin");
+            if (value < 0 || value > 400) {
+                throw std::invalid_argument("--fnfl-adaptive-margin is 0..400");
+            }
+            params.fnfl.adaptive_margin = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+add_opt(common_arg(
+        {"--fnfl-pc"},
+        "[deprecated: use --fnfl-state-cache] FNFL PC1: keep each answered or evicted prompt's engine state blob in RAM (budgeted by --fit \"cache\" /"
+        " cache_ram_mib MiB, -1: no limit) and adopt it when a later prompt extends it, resuming instead of"
+        " re-prefilling (default off)",
+        [](common_params & params) {
+        fnfl_flag_deprecated("--fnfl-pc", "--fnfl-state-cache"); params.fnfl.prompt_cache = true; }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
         {"--fnfl-test-eog"}, "ID",
