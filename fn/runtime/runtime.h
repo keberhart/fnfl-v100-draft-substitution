@@ -119,11 +119,11 @@ bool extend(target & t, const int32_t * tokens, int32_t n, std::string & err);
 bool extend_ledger(target & t, const int32_t * tokens, int32_t n, std::string & err);
 // one step of at most budget (>= 1) tokens (above); d: the drafts a speculative step proposes (SP2: 1..4);
 // eog: the end-of-generation IDs; think (GLFL16 thinking budget, null: none): the proposals cut by think_cut;
-// cascade_token (J10-T5b, -1 off): a lookup row appended after the MTP chain while a row is free; subst
-// (J10-C, null off): a hook allowed to replace the chain's last draft slot after the draft filled the chain;
-// chain (J14, null off): the mode-3 hook that builds the whole draft prefix host-side, paying no MTP draft pass
-bool step(target & t, int32_t budget, int32_t d_max, const std::vector<int32_t> & eog, step_info & s,
-          std::string & err, const after_draft_fn * after_draft = nullptr, int32_t cascade_token = -1,
+// cascade_token (J10-T5b, -1 off): a lookup row appended after the MTP chain while a row is free; subst (J10-C,
+// null off): a hook allowed to replace the chain's last draft slot after the draft filled the chain; chain
+// (J14, null off): the mode-3 hook that builds the whole draft prefix host-side, paying no MTP draft pass
+bool step(target & t, int32_t budget, int32_t d_max, const std::vector<int32_t> & eog, step_info & s, std::string & err,
+          const after_draft_fn * after_draft = nullptr, int32_t cascade_token = -1,
           const draft_subst_fn * subst = nullptr, const chain_propose_fn * chain = nullptr,
           const fn::think::tracker * think = nullptr);
 // GLFL16 thinking budget. draft_level: the draft caught up to N when a generate round left it behind (a step of the
@@ -133,8 +133,8 @@ bool step(target & t, int32_t budget, int32_t d_max, const std::vector<int32_t> 
 // next catch-up), else the verify round of the s.d proposals and step_close
 bool draft_level(target & t, std::string & err);
 void think_cut(const fn::think::tracker & think, step_info & s);
-bool step_rest(target & t, int32_t budget, const std::vector<int32_t> & eog,
-               std::chrono::steady_clock::time_point t0, step_info & s, std::string & err);
+bool step_rest(target & t, int32_t budget, const std::vector<int32_t> & eog, std::chrono::steady_clock::time_point t0,
+               step_info & s, std::string & err);
 // a speculative step's halves around its verify round (FMU2: the joint round's members take theirs in between):
 // step_propose, the draft step's min(d, budget - 1) proposals into s (from s.n_before, set by the caller, and the
 // step's start t0); step_close, from the verify round's result rv the step's tokens, the end-of-generation cut and the

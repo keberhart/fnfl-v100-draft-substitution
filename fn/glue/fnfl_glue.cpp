@@ -746,7 +746,6 @@ fnfl_status fnfl_prefill_images(fnfl_engine *             engine,
     return st;
 }
 
-
 // GLFL16 thinking budget: the slot's last step's accounting (the split's leader engine records its steps too)
 static void think_of(const fnfl_engine * engine, int32_t slot, fnfl_step_result & result) {
     if (slot >= 0 && slot < engine->rt.n_slots()) {
@@ -758,8 +757,8 @@ uint32_t fnfl_think_utf8_entry(int32_t token, const char * bytes, size_t n) {
     return fn::think::utf8_entry(token, bytes, n);
 }
 
-// P1 (<internal-notes> notes/02): the state blob for the server's prompt cache; the split
-// pipe (TTTS1) does not carry blobs, and a refused slot says why in err (fnfl.h's contract)
+// this fork line: the state blob for the server's prompt cache; the split pipe (TTTS1) does not carry
+// blobs, and a refused slot says why in err (fnfl.h's contract)
 int64_t fnfl_state_bytes(fnfl_engine * engine, int32_t slot, std::string & err) {
     if (engine == nullptr || slot < 0 || slot >= engine->rt.n_slots()) {
         err = "state bytes: no such slot";
@@ -807,7 +806,6 @@ fnfl_status fnfl_state_adopt(fnfl_engine * engine, int32_t slot, const void * sr
     }
     return st;
 }
-
 fnfl_status fnfl_step(fnfl_engine * engine, int32_t slot, fnfl_step_result & result) {
     result = fnfl_step_result();
     if (engine == nullptr) {
@@ -823,13 +821,13 @@ fnfl_status fnfl_step(fnfl_engine * engine, int32_t slot, fnfl_step_result & res
         result.n_tokens = out.n_out;
         result.end      = out.end;
         think_of(engine, slot, result);  // GLFL16 (upstream)
-        result.d        = out.d; // J11-M (0 on the split: group_end's wire record carries no draft stats yet)
-        result.a        = out.a;
+        result.d = out.d;                // J11-M (0 on the split: group_end's wire record carries no draft stats yet)
+        result.a = out.a;
         return to_status(out.st);
     }
     const fnfl_status st = to_status(engine->rt.step(slot, result.tokens, result.n_tokens, result.end, &result.d,
                                                      &result.a, &result.chain, &result.chain_committed,
-                                                     &result.chain_gated)); // J14 (chain census rides out too; J17: the gate refusal too)
+                                                     &result.chain_gated));
     think_of(engine, slot, result);
     return st;
 }

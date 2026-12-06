@@ -513,8 +513,7 @@ class prefiller {
     std::vector<std::array<uint8_t *, 2>> ck_;
     int64_t ck_bytes_ = 0;                     // one checkpoint on one card (model::checkpoint_bytes)
     std::vector<int32_t> ck_gdn_steps_;        // ME11: each checkpoint's live GDN records (the selector's k)
-    // P1: the blob's index rows per adopted entry (applied by the begin that restores it; save clears).
-    // Sized with the book in the ctor, the way upstream v0.5.0 sizes ck_gdn_steps_.
+    // P1: the blob's index rows per adopted entry (applied by the begin that restores it; save clears)
     std::vector<int64_t> adopted_index_;
     float * dev_[2][2] = {};                   // [slot][card] device staging
     float * host_[2] = {nullptr, nullptr};     // pinned [slot][3072][2560]

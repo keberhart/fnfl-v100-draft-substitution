@@ -137,6 +137,14 @@ int64_t bytes_per_cell(int32_t card, bool kv_q8, const window & w) {
     return kv + draft_kv + index + draft_index;
 }
 
+// w236 take 2/3 (2026-12-04, measured): the forward carry onto upstream v0.5.0 kept this lineage's
+// `(single && PF1)` gate, which was sized for the v0.4.0 regime of ONE shared book of 8 checkpoints.
+// v0.5.0 gives each slot its own book of `prefill_checkpoints_per_slot(n_cells)` entries - 33 a slot at the
+// live pool, so 2 slots x 33 = 66 books x 59.1 / 59.1 MiB = 7.623 GiB. Held on the cards that over-
+// subscribes both V100s and the load dies later at the arena: "load: prefill arena (PB1): cudaMalloc of
+// 1285944576 bytes on device 0: out of memory" (the prod build finishes the same shape with only
+// "free 1.067 / 0.989 GiB" left). Upstream v0.5.0 places this class in pinned host memory in every mode;
+// with the per-slot book that placement is not a preference, it is what makes the shape fit. Taking it.
 bool host_class(const std::string & name, bool /* single */, bool kv_host) {
     return name == "vision staging (VIS1)" || name == "vision host weights (VIS1B)" ||
            name == "prefill checkpoints (PF1)" ||

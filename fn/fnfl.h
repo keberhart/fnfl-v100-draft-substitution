@@ -234,13 +234,13 @@ struct fnfl_step_result {
     int32_t tokens[5] = {};
     int32_t n_tokens = 0;
     bool end = false;
-    // GLFL16 thinking budget: the reasoning tokens tokens[i] added to the request's count (think_add[i]; 0 when the
-    // request named no reasoning sequences) and whether the budget forced it (bit i of think_forced: a token of the
-    // message, of the forced close's lead, of the closing sequence or of the forced close's tail)
+    // GLFL16 thinking budget: the slot's last step's reasoning-token accounting (upstream v0.5.0)
     int32_t think_add[5] = {};
     uint32_t think_forced = 0;
-    // IFR1 R3: the reasoning tokens tokens[i] added past the budget to finish a UTF-8 character (not counted in it)
-    int32_t think_extra[5] = {};    int32_t d = 0;
+    // IFR1 R3: the reasoning tokens tokens[i] added past the budget to finish a UTF-8 character
+    int32_t think_extra[5] = {};
+    // this fork line's step census (J11-M draft telemetry, J14 chain census, J17 band gate)
+    int32_t d = 0;
     int32_t a = 0;
     int32_t chain = 0;
     int32_t chain_committed = 0;
