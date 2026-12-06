@@ -2356,7 +2356,7 @@ bool prefiller::state_adopt(target & t, const uint8_t * blob, int64_t bytes, con
         return false;
     }
     const int32_t e = book_.slot_for(h.n, owner); // an empty entry: the owner holds none after the clear
-    if (e < 0 || e >= pf_max_checkpoints) {
+    if (e < 0 || e >= book_.entries()) { // upstream v0.5.0: the book is owners x per_owner, not a fixed max
         return fail(err, "state adopt: no book entry at " + std::to_string(h.n));
     }
     const model::slot_scope bind(*m_, owner);

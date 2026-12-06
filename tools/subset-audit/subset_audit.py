@@ -113,14 +113,14 @@ def tokenize_offline(dirpath, samples):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--subset", default=DEFAULT_SUBSET)
-    ap.add_argument("--server", default=None, help="e.g. http://127.0.0.1:<prod-port> (read-only /tokenize)")
+    ap.add_argument("--server", default=None, help="e.g. http://127.0.0.1:<port> (read-only /tokenize)")
     ap.add_argument("--tokenizer", default=None, help="HF tokenizer dir for the offline route")
     ap.add_argument("--input", nargs="*", default=[])
     ap.add_argument("--windows", default=None, help="glob of window scripts to harvest prompt strings from")
     ap.add_argument("--per-line", action="store_true", help="plain-text inputs: one sample per line")
     ap.add_argument("--sleep", type=float, default=0.3)
     ap.add_argument("--max-requests", type=int, default=200)
-    ap.add_argument("--out", default=os.path.expanduser("<internal-notes>"))
+    ap.add_argument("--out", default=os.path.expanduser("<internal-notes>/out/subset-audit"))
     args = ap.parse_args()
 
     ids, err = load_subset(args.subset)

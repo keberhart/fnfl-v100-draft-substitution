@@ -3,7 +3,7 @@
 
 A faithful Python port of fn/runtime/adaptive_depth.h (per-mille integer arithmetic, same rules) run
 closed-loop over stream profiles calibrated from the REAL post-cutover soak
-(<internal-notes>), over a coarse knob grid
+(<internal-notes>/out/20261203-live-soak/soak.json), over a coarse knob grid
 (margin x window x cooldown). Output: a policy table + plateau report - settings are chosen for the
 PLATEAU (behaviour stable across bands, seeds and neighbouring grid points), never a point peak.
 
