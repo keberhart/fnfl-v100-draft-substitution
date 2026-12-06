@@ -80,7 +80,31 @@ struct fnfl_config {
     // load). Its classes are reserved on the box that embeds (the split's front: in the unused other-reader arena);
     // the split's follower then runs with --image-planes (X-HELLO's settings carry it). Empty: text only
     std::string                                      mmproj;
+    // VIS1B (Route B, --fnfl-mmproj-host): the projector host-resident. The load pins the shares in the
+    // "vision host weights (VIS1B)" class (865.1 MiB across the two cards), the engine converts once at boot and
+    // keeps 0 weight or scratch MiB resident; vision_service borrows the arena and scratch when a chunk carries a
+    // new image (its cudaMemGetInfo gate refuses the image when the card cannot give them) and returns them when
+    // the image queue drains. Whole box with --mmproj only. --fnfl-mmproj-host-chunk N: the borrowed scratch's
+    // encoder chunk (0: 1024; the margin lever: 274.0 / 247.0 / 233.5 MiB a card at 2048 / 1024 / 512)
+    bool                                             mmproj_host       = false;
+    int32_t                                          mmproj_host_chunk = 0;
+    // --fnfl-mmproj-host-stream: the per-image borrow stages the share instead of uploading it whole: borrow()
+    // cudaMallocs plan_stages' rotating stage arena (42.7 / 63.1 MiB a card), advance() runs one block per slice
+    // and stream_stage() H2D's that block's bytes (stage 0 the patch embedding too, card 1's last stage the
+    // merger) just before the block's kernels; the gate need becomes scratch + one stage + slack
+    bool                                             mmproj_host_stream = false;
 };
+
+// VIS1B: the knob as the engine's code sees it (new code lives behind it; off means today's path unchanged).
+// Only ever true with a projector on a whole box (fnfl_load refuses the combinations)
+inline bool fnfl_mmproj_host(const fnfl_config & config) {
+    return config.mmproj_host && !config.mmproj.empty();
+}
+
+// VIS1B stream: the staged borrow, only ever on the host route (fnfl_load refuses it without --fnfl-mmproj-host)
+inline bool fnfl_mmproj_host_stream(const fnfl_config & config) {
+    return fnfl_mmproj_host(config) && config.mmproj_host_stream;
+}
 
 // KV8 Amendment 1 (operator, 2026-10-22: q8 the serving default): the target KV's format from c alone (its kv_format
 // and its --fnfl-single-card, --fnfl-cached-tp and --fnfl-kv-host settings), no model or device touched. Not given: q8

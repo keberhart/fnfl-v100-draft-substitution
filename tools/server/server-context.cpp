@@ -724,6 +724,9 @@ private:
         lp.config.split_commit        = params_base.fnfl.split_commit;
         lp.config.split_digest        = params_base.fnfl.split_digest;
         lp.config.mmproj              = params_base.mmproj.path;  // VIS1 Stage B
+        lp.config.mmproj_host         = params_base.fnfl.mmproj_host;        // VIS1B (Route B)
+        lp.config.mmproj_host_chunk   = params_base.fnfl.mmproj_host_chunk;  // its encoder chunk lever
+        lp.config.mmproj_host_stream  = params_base.fnfl.mmproj_host_stream;  // its staged borrow
         SRV_INF("FNFL end-of-generation IDs: %s\n", eog_list.c_str());
 
         std::string err;

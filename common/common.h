@@ -461,6 +461,12 @@ struct common_params_fnfl {
     int32_t              expert_cpu      = -1;   // ME1: the CPU expert workers (-1: physical cores less one)
     bool                 cached_tp       = false; // ME1: the two cards with the routed experts from the cache
     bool                 kv_host         = false; // ME1: the host-backed KV tier (with single_card)
+    // VIS1B (Route B, --fnfl-mmproj-host / --fnfl-mmproj-host-chunk N): the vision projector host-resident,
+    // its device arena and scratch borrowed per image run; N: the borrowed scratch's encoder chunk (0: 1024).
+    // --fnfl-mmproj-host-stream: the borrowed weight arena is one encoder stage at a time (block-group H2D)
+    bool                 mmproj_host      = false;
+    int32_t              mmproj_host_chunk = 0;
+    bool                 mmproj_host_stream = false;
     int32_t              device_cap_mib  = -1;    // ME1: a ceiling on the device's whole use (-1: none)
     std::string          expert_profile;          // ME2: the expert cache's boot ranking (a STRP file)
     std::string          expert_profile_save;     // ME2: where the cache saves its learned ranking
