@@ -179,6 +179,10 @@ class model {
     // MU1: the slots (1..4; fn/model/state.h slot_class) and, with more than one, the shared KV pool. Declared before
     // the classes, which hold views of its ranges, so it is destroyed after them
     int32_t n_slots = 1;
+    // IQ3E (w168c): the expert gate/up mapping a loaded file's profiles need (-1: the deployed default, map 3).
+    // resolve_weights sets it from the profiles' map_hint (profiles.h); pass_init applies it to the pass contexts
+    // and target::set_expert_map still overrides it (SP4's knob)
+    int32_t expert_map_hint = -1;
     std::unique_ptr<kv_pool> pool;
 
     // every buffer beside the weights, in reservation order (fn/model/state.h), and the exchange rings; MU1: with more

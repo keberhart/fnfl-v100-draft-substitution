@@ -422,12 +422,16 @@ bool pass_init(model & m, int32_t card, void * stream, const fn::round::desc * h
     if (!resolve_card(m, card, stream, p.c, err)) {
         return false;
     }
+
     // TTTS1: the box's window (fn/model/state.h): its layers, the PLE layer with layer 1, the head with the back
     const window & win = m.win;
     for (int32_t l = 0; l < fn::n_layer; ++l) {
         if (win.layer(l) && (!resolve_weights(m, l, card, p.w[l], err) || !resolve_state(m, l, card, p.s[l], err))) {
             return false;
         }
+    }
+    if (m.expert_map_hint >= 0) {
+        p.c.ex_map = m.expert_map_hint; // IQ3E (w168c): the file's profiles pick the gate/up mapping (profiles.h)
     }
     p.token_embd = tensor_ptr(m, "token_embd.weight", card, err);
     const int32_t te = model::find("token_embd.weight");
