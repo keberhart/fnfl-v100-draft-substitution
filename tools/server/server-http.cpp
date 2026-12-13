@@ -1,3 +1,9 @@
+// FNFL (E3, --fnfl-http-node): the affinity sandwich below uses the glibc GNU API (cpu_set_t,
+// sched_getaffinity/sched_setaffinity); define before any system header this TU pulls.
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include "common.h"
 #include "http.h"
 #include "server-http.h"
@@ -6,11 +12,15 @@
 
 #include <cpp-httplib/httplib.h>
 
+#include <sched.h>
+
+#include <fstream>
 #include <functional>
 #include <future>
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 //
 // HTTP implementation using cpp-httplib
@@ -315,11 +325,87 @@ bool server_http_context::init(const common_params & params) {
         n_threads_http = std::max(params.n_parallel + 4, static_cast<int32_t>(std::thread::hardware_concurrency() - 1));
     }
     SRV_TRC("using %d threads for HTTP server\n", n_threads_http);
-    srv->new_task_queue = [n_threads_http] {
+    const int32_t fnfl_http_node = params.fnfl.http_node; // E3 (--fnfl-http-node): -1 off, untouched path
+    srv->new_task_queue = [n_threads_http, fnfl_http_node] {
         // spawn n_threads_http fixed thread (always alive), while allow up to 1024 max possible additional threads
         // when n_threads_http is used, server will create new "dynamic" threads that will be destroyed after processing each request
         // ref: https://github.com/yhirose/cpp-httplib/pull/2368
         const auto max_threads = static_cast<size_t>(n_threads_http + 1024);
+        // FNFL (E3, --fnfl-http-node, STATUS §6.1): the sandwich — save this thread's affinity, narrow it to
+        // the node's CPUs (process affinity mask ∩ /sys/devices/system/node/nodeN/cpulist, ascending: the same
+        // selection as fn/runtime/node_affinity.h — the server may not include engine-internal headers,
+        // fn/tools/check-includes.py — so the small parse is inlined), construct the pool, restore the saved
+        // mask verbatim. httplib builds its pool threads here as std::thread (vendor/cpp-httplib/httplib.cpp
+        // ThreadPool), and a new thread inherits its creator's affinity — so every pool thread lands on the
+        // node (source-verified mechanism; live readback rides the E3 window with taskset -pc). The vendor
+        // file is not edited and no per-thread pinning is done. Selection failure or an empty node set: no
+        // pin (never a wrong-node fallback). Off (-1): the branch never runs — today's code path exactly.
+        if (fnfl_http_node >= 0) {
+            cpu_set_t saved;
+            CPU_ZERO(&saved);
+            std::vector<int32_t> node_set;
+            std::ifstream list("/sys/devices/system/node/node" + std::to_string(fnfl_http_node) + "/cpulist");
+            std::string line;
+            bool armed = sched_getaffinity(0, sizeof(saved), &saved) == 0 && list && std::getline(list, line);
+            size_t i = 0;
+            while (armed && i < line.size()) {
+                if (line[i] == ',') {
+                    ++i;
+                    continue;
+                }
+                size_t j = i;
+                while (j < line.size() && line[j] >= '0' && line[j] <= '9') {
+                    ++j;
+                }
+                if (j == i) {
+                    armed = false; // anything unexpected ends the parse (never pin a partial list)
+                    break;
+                }
+                int32_t a = std::stoi(line.substr(i, j - i)), b = a;
+                if (j < line.size() && line[j] == '-') {
+                    ++j;
+                    size_t k = j;
+                    while (k < line.size() && line[k] >= '0' && line[k] <= '9') {
+                        ++k;
+                    }
+                    if (k == j) {
+                        armed = false; // truncated range: fail the selection, never pin a partial list
+                        break;
+                    }
+                    b = std::stoi(line.substr(j, k - j));
+                    j = k;
+                }
+                for (int32_t cpu = a; cpu <= b && cpu < CPU_SETSIZE; ++cpu) {
+                    if (CPU_ISSET(cpu, &saved)) {
+                        node_set.push_back(cpu);
+                    }
+                }
+                i = j;
+            }
+            if (armed && !node_set.empty()) {
+                cpu_set_t set;
+                CPU_ZERO(&set);
+                for (const int32_t c : node_set) {
+                    CPU_SET(c, &set);
+                }
+                armed = sched_setaffinity(0, sizeof(set), &set) == 0;
+            } else {
+                armed = false;
+            }
+            if (!armed) {
+                SRV_TRC("fnfl http node %d: no usable CPU set in the process mask: pool built with inherited "
+                        "affinity\n",
+                        fnfl_http_node);
+            }
+            httplib::ThreadPool * pool = new httplib::ThreadPool(n_threads_http, max_threads);
+            if (armed) {
+                sched_setaffinity(0, sizeof(saved), &saved); // verbatim restore: the listener thread is not left pinned
+                SRV_TRC("fnfl http node %d: HTTP thread pool built with %zu node CPUs, listener affinity "
+                        "restored\n",
+                        fnfl_http_node, node_set.size());
+            }
+            return pool;
+        }
         return new httplib::ThreadPool(n_threads_http, max_threads);
     };
 

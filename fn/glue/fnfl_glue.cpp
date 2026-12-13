@@ -439,6 +439,7 @@ fnfl_engine * fnfl_load(const fnfl_load_params & params, fnfl_model_meta & meta,
             o.pool_bytes = cf.expert_pool_mib >= 0 ? int64_t(cf.expert_pool_mib) << 20 : -1;
             o.device_cap_bytes = cf.device_cap_mib >= 0 ? int64_t(cf.device_cap_mib) << 20 : -1;
             o.cpu_workers = cf.expert_cpu;
+            o.node = cf.engine_node; // E3 (--fnfl-engine-node): off -1, the quiet mode's core-0 defaults unchanged
             o.profile = cf.expert_profile;
             o.profile_save = cf.expert_profile_save;
             o.swap_overlap = cf.expert_swap_overlap;

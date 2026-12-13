@@ -4653,6 +4653,40 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
     // FNFL (E3, ~/v100/fnfl-scheduling STATUS §6.1): NUMA node CPU placement. Today the launcher passes only
+    // numactl --preferred=1 (a MEMORY policy) and the engine's CPU affinity mask is unbound (STATUS §6);
+    // these knobs are the CPU valve. -1 off on both: no affinity call happens anywhere, today's behaviour
+    // exactly (the rollback is the knob, not a revert). CPU affinity only: --preferred=1 and the RAM-overflow
+    // spill stay untouched; --membind is deliberately not offered (node 1 has no headroom).
+    add_opt(common_arg(
+        {"--fnfl-engine-node"}, "N",
+        "FNFL (E3): pin the engine's decode/step threads (and, when they exist, the expert cache service and "
+        "prompt-share pin targets) to NUMA node N's cores, replacing the core-0 defaults (-1 off (default): no "
+        "engine-side pin - today's unpinned drift exactly; 0..1: this box's NUMA nodes; node 1 carries the V100s). "
+        "CPU affinity only: the launcher's --preferred=1 memory valve is untouched)",
+        [](common_params & params, int value) {
+            if (value < -1 || value > 1) {
+                throw std::invalid_argument("--fnfl-engine-node is -1 (off) or 0..1 (the box's NUMA nodes)");
+            }
+            params.fnfl.engine_node = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
+        {"--fnfl-http-node"}, "N",
+        "FNFL (E3): build the HTTP server's thread pool with the constructing thread's affinity narrowed to "
+        "NUMA node N's cores, then restore it (pool threads inherit the constructing thread's affinity; -1 off "
+        "(default): untouched code path - pool threads inherit today's unpinned main-thread affinity; 0..1: the "
+        "box's NUMA nodes)",
+        [](common_params & params, int value) {
+            if (value < -1 || value > 1) {
+                throw std::invalid_argument("--fnfl-http-node is -1 (off) or 0..1 (the box's NUMA nodes)");
+            }
+            params.fnfl.http_node = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    // FNFL (MUP1 piece 3): small reads beside writers in one step
+    add_opt(
+        common_arg(
+            { "--fnfl-small-read-rows" }, "N",
             "FNFL: beside generating slots, a read of at most N rows runs each box's layers as one group, its end and "
             "finish in the same step (0: off; default: 512)",
             [](common_params & params, int value) {
