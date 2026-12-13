@@ -1,6 +1,7 @@
 #pragma once
 
-// APF2: the kernel-size ladder's grouped experts (the resident Q4 inventory: Q4_K / Q5_K gate/up, Q5_1 / Q8_0 down).
+// APF2: the kernel-size ladder's grouped experts (gate/up in Q4_K / Q5_K and the IQ2 / IQ3 family
+// (IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S); down in Q5_1, Q8_0, IQ4_NL and Q2_0).
 // A task is one expert's run of at most BM sorted pairs (ep_group's list for tile t, ep_lists); a CTA a (task, column
 // tile) on the ladder's tensor-core CTA (fn/kernels/tc/tc_ladder.cuh), tiles 8, 16, 32, 64 and 128 routed rows by 128
 // columns (TurboMind's grouped list, 1Cat-vLLM 1d7321bf2d, kernels/gemm/kernel/sm70_884_4.cu:160-240). The grid is

@@ -8,6 +8,7 @@
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
 
+#include <atomic>
 #include <cstdint>
 
 namespace fn::experts {
@@ -39,23 +40,40 @@ struct el_gu_a {
     }
 };
 
-// B: thread t holds tile column t (its K-quant sub-block raw at fetch, its four FP16 chunks kq_chunk's at store)
+// B: thread t holds tile column t (its K-quant sub-block raw at fetch, its four FP16 chunks at store).
+// K quants unpack with the one scale per sub-block (kq_chunk); the IQ2/IQ3 family with gu_chunk on the
+// grid table the kernel builds into the shared memory tail (tb, this lane's replica at lo) -- the same
+// scale and table addressing ep_gate_up uses (experts_prompt.cu), so one stage's FP16 values are the
+// same numbers both routes feed the tensor cores.
 template <fmt F> struct el_gu_b {
     const uint8_t * w;
     int4            o;  // gu_offsets of the column (sub-block 0)
+    const uint8_t * tb; // the built table (grid_of(F)'s replicas); the K quants never read it
+    uint32_t        lo; // (lane % G.rep) x G.eb: this lane's replica's first byte
 
     struct raw {
-        kq_raw r;
+        raw_of<F> r;
     };
 
-    __device__ __forceinline__ void fetch(raw & x, int32_t, int32_t k0) const { x.r = kq_load<F>(w, o, k0 / ks); }
+    __device__ __forceinline__ void fetch(raw & x, int32_t, int32_t k0) const { x.r = raw_load<F>(w, o, k0 / ks); }
 
     __device__ __forceinline__ void store(uint32_t sb, const raw & x) const {
-        const int32_t  c  = static_cast<int32_t>(threadIdx.x);
-        const gu_scale sc = kq_scale(x.r);
+        const int32_t c = static_cast<int32_t>(threadIdx.x);
+        if constexpr (is_kq(F)) {
+            const gu_scale sc = kq_scale(x.r);
 #pragma unroll
-        for (int32_t l = 0; l < 4; ++l) {
-            fn::tc::detail::sts128(sb + fn::tc::lsw(c, l), kq_chunk<F>(x.r, sc, l));
+            for (int32_t l = 0; l < 4; ++l) {
+                fn::tc::detail::sts128(sb + fn::tc::lsw(c, l), kq_chunk<F>(x.r, sc, l));
+            }
+        } else {
+            gu_scale sc = gu_scale_of<F>(x.r, 0);
+#pragma unroll
+            for (int32_t l = 0; l < 4; ++l) {
+                if (two_scales(F) && l == 2) {
+                    sc = gu_scale_of<F>(x.r, 1); // IQ2_XS and IQ2_S scale every 16 weights
+                }
+                fn::tc::detail::sts128(sb + fn::tc::lsw(c, l), gu_chunk<F>(x.r, sc, tb, lo, l));
+            }
         }
     }
 };
@@ -83,6 +101,12 @@ template <fmt F, int32_t BM>
 __global__ void __launch_bounds__(el_threads) el_gate_up_kernel(const ep_gate_up_args a, const int32_t * tasks) {
     static_assert(fn::tc::ltile<BM, el_bn>::threads == el_threads, "one column a thread");
     extern __shared__ uint4 el_sm[];
+    uint8_t * const  smem = reinterpret_cast<uint8_t *>(el_sm);
+    uint8_t * const  tb   = smem + el_smem<BM>; // the IQ formats' grid table, after the two stage tiles
+    if constexpr (!is_kq(F)) {
+        build_tables<F>(tb, a.grids);
+        __syncthreads(); // a B chunk may read a byte another thread wrote
+    }
     const task_t  tk = task_of(tasks, static_cast<int32_t>(blockIdx.x));
     const int32_t y  = static_cast<int32_t>(blockIdx.y);
     const int32_t t  = static_cast<int32_t>(threadIdx.x);
@@ -93,14 +117,21 @@ __global__ void __launch_bounds__(el_threads) el_gate_up_kernel(const ep_gate_up
     bl.w = a.w;
     bl.o = gu_offsets<F>(gu_col_of<F>(ch & 7, (up ? 4 : 0) + ((ch & 31) >> 3)),
                          (tk.e * n_group + (ch >> 5)) * ep_tile_bytes(F));
+    bl.tb = tb;
+    bl.lo = is_kq(F)
+                ? 0u
+                : (static_cast<uint32_t>(t) & 31u) % static_cast<uint32_t>(grid_of(F).rep)
+                      * static_cast<uint32_t>(grid_of(F).eb);
     const el_gu_epi epi{ a.glu, a.glu_f32, tk.first, y * el_bn, 64 * y };
-    fn::tc::lgemm_at<BM, el_bn>(0, tk.n, y * el_bn, 0, D, 1, fn::tc::lsplit{}, reinterpret_cast<uint8_t *>(el_sm), al,
-                                bl, epi);
+    fn::tc::lgemm_at<BM, el_bn>(0, tk.n, y * el_bn, 0, D, 1, fn::tc::lsplit{}, smem, al, bl, epi);
 }
 
 // ---- down ---------------------------------------------------------------------------------------------------------
-// A: the task's GLU rows, chunk c of a step in IQ4_NL's K order (K 4 c .. 4 c + 3, 16 + 4 c .. 16 + 4 c + 3)
-struct el_dn_a {
+// A: the task's GLU rows, chunk c of a step in the pack's K order: IQ4_NL's order (4 c .. 4 c + 3,
+// 16 + 4 c .. 16 + 4 c + 3) for every format but Q2_0, whose chunk 2 h + p holds the weights
+// 16 h + 2 p + (0, 4, 8, 12, 1, 5, 9, 13) -- the same byte_perm permutation ep_down stages with
+// (its x_stage, experts_prompt.cu), so the A fragments pair dn_chunk's words.
+template <bool Q2> struct el_dn_a {
     const uint16_t * glu;
     int32_t          first, n;
 
@@ -108,10 +139,18 @@ struct el_dn_a {
         if (r >= n) {
             return make_uint4(0u, 0u, 0u, 0u);
         }
-        const uint16_t * p  = glu + int64_t(first + r) * n_ff_card + (k & ~(ks - 1));
-        const int32_t    c  = (k >> 3) & 3;
-        const uint2      lo = __ldg(reinterpret_cast<const uint2 *>(p + 4 * c));
-        const uint2      hi = __ldg(reinterpret_cast<const uint2 *>(p + 16 + 4 * c));
+        const uint16_t * p = glu + int64_t(first + r) * n_ff_card + (k & ~(ks - 1));
+        const int32_t    c = (k >> 3) & 3;
+        if (Q2) {
+            const int32_t h = c >> 1, q = c & 1;
+            const uint4   a = __ldg(reinterpret_cast<const uint4 *>(p + 16 * h));
+            const uint4   b = __ldg(reinterpret_cast<const uint4 *>(p + 16 * h + 8));
+            const uint32_t wk[8] = { a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w };
+            return make_uint4(__byte_perm(wk[q], wk[q + 2], 0x5410), __byte_perm(wk[q + 4], wk[q + 6], 0x5410),
+                              __byte_perm(wk[q], wk[q + 2], 0x7632), __byte_perm(wk[q + 4], wk[q + 6], 0x7632));
+        }
+        const uint2 lo = __ldg(reinterpret_cast<const uint2 *>(p + 4 * c));
+        const uint2 hi = __ldg(reinterpret_cast<const uint2 *>(p + 16 + 4 * c));
         return make_uint4(lo.x, lo.y, hi.x, hi.y);
     }
 };
@@ -120,18 +159,17 @@ struct el_dn_a {
 template <fmt F> struct el_dn_b {
     const uint8_t * w;
     int32_t         eo, n16;
+    uint32_t        kv[4]; // IQ4_NL's kvalues + 128 (a.grids at kvalues_off); zero for the formats
+                           // dn_chunk ignores (Q2_0, Q5_1, Q8_0)
 
     struct raw {
         dn_raw_of<F> r;
     };
 
-    __device__ __forceinline__ void fetch(raw & x, int32_t, int32_t k0) const {
-        x.r = dn_load<F>(w, eo, n16, k0 / ks);
-    }
+    __device__ __forceinline__ void fetch(raw & x, int32_t, int32_t k0) const { x.r = dn_load<F>(w, eo, n16, k0 / ks); }
 
     __device__ __forceinline__ void store(uint32_t sb, const raw & x) const {
-        const int32_t  c     = static_cast<int32_t>(threadIdx.x);
-        const uint32_t kv[4] = { 0u, 0u, 0u, 0u };  // IQ4_NL's table: unused by Q5_1 and Q8_0
+        const int32_t c = static_cast<int32_t>(threadIdx.x);
 #pragma unroll
         for (int32_t l = 0; l < 4; ++l) {
             fn::tc::detail::sts128(sb + fn::tc::lsw(c, l), dn_chunk<F>(x.r, kv, l));
@@ -171,23 +209,64 @@ template <fmt F, int32_t BM>
 __global__ void __launch_bounds__(el_threads) el_down_kernel(const ep_down_args a, const int32_t * tasks) {
     static_assert(fn::tc::ltile<BM, el_bn>::threads == el_threads, "one column a thread");
     extern __shared__ uint4 el_sm[];
-    const task_t    tk   = task_of(tasks, static_cast<int32_t>(blockIdx.x));
-    const int32_t   col0 = static_cast<int32_t>(blockIdx.y) * el_bn;
-    const el_dn_a   al{ a.glu, tk.first, tk.n };
-    const el_dn_b<F> bl{ a.w, tk.e * dn_bytes(F), 16 * (col0 + static_cast<int32_t>(threadIdx.x)) };
+    uint32_t kv[4] = { 0u, 0u, 0u, 0u };
+    if constexpr (F == fmt::iq4_nl) {
+        const uint4 t = __ldg(reinterpret_cast<const uint4 *>(a.grids + kvalues_off));
+        kv[0] = t.x ^ 0x80808080u; // kvalues + 128 as unsigned bytes (ep_down's, experts_prompt.cu)
+        kv[1] = t.y ^ 0x80808080u;
+        kv[2] = t.z ^ 0x80808080u;
+        kv[3] = t.w ^ 0x80808080u;
+    }
+    const task_t     tk   = task_of(tasks, static_cast<int32_t>(blockIdx.x));
+    const int32_t    col0 = static_cast<int32_t>(blockIdx.y) * el_bn;
+    const el_dn_a<F == fmt::q2_0> al{ a.glu, tk.first, tk.n };
+    const el_dn_b<F> bl{ a.w, tk.e * dn_bytes(F), 16 * (col0 + static_cast<int32_t>(threadIdx.x)),
+                         { kv[0], kv[1], kv[2], kv[3] } };
     const el_dn_epi epi{ a.part, a.part16, a.err, a.err_bit, tk.first };
     fn::tc::lgemm_at<BM, el_bn>(0, tk.n, col0, 0, n_ff_card, 1, fn::tc::lsplit{}, reinterpret_cast<uint8_t *>(el_sm),
                                 al, bl, epi);
 }
 
 // ---- the launchers: the grid from the device's task count -------------------------------------------------------
+// the gate/up ladder's shared memory: the two stage tiles, plus the IQ formats' grid table (the
+// K quants carry none). BM 128 with IQ2_XS / IQ2_S / IQ3_S lands exactly on the 96 KB V100 cap,
+// which is also what ep_gate_up's own budget asserts (gu_smem, experts_prompt_dev.cuh).
+template <fmt F, int32_t BM> constexpr int32_t el_gu_smem =
+    el_smem<BM> + (is_kq(F) ? 0 : table_bytes(F));
+
+// the IQ stages exceed CUDA's 48 KB default, so each instantiation gets the attribute once
+// before its first launch (the smem_attr_once pattern, experts.cu).
+template <fmt F, int32_t BM> bool el_gu_ready() {
+    static std::atomic<uint32_t> done{ 0 };
+    if (done.load(std::memory_order_acquire) == 0) {
+        if (cudaFuncSetAttribute(el_gate_up_kernel<F, BM>, cudaFuncAttributeMaxDynamicSharedMemorySize,
+                                 el_gu_smem<F, BM>) != cudaSuccess) {
+            cudaGetLastError(); // the refusal is reported through the launch gate, not sticky here
+            return false;
+        }
+        done.store(1, std::memory_order_release);
+    }
+    return true;
+}
+
 template <fmt F, int32_t BM>
 __global__ void __launch_bounds__(1) el_gate_up_launch(const ep_gate_up_args a, const int32_t * tasks,
                                                       const int32_t * count) {
     const int32_t n = *reinterpret_cast<const volatile int32_t *>(count);
     if (n > 0) {
-        el_gate_up_kernel<F, BM><<<dim3(n, el_gu_ct), el_threads, el_smem<BM>, cudaStreamTailLaunch>>>(a, tasks);
+        el_gate_up_kernel<F, BM><<<dim3(n, el_gu_ct), el_threads, el_gu_smem<F, BM>, cudaStreamTailLaunch>>>(a, tasks);
     }
+}
+
+// one dispatch arm: the attribute, then the launcher. False when the format's stage does not fit
+// the device (the route then falls back to ep_gate_up, exactly as a refused format does).
+template <fmt F, int32_t BM>
+bool launch_gate_up(cudaStream_t s, const ep_gate_up_args & a, const int32_t * tasks, const int32_t * count) {
+    if (!el_gu_ready<F, BM>()) {
+        return false;
+    }
+    el_gate_up_launch<F, BM><<<1, 1, 0, s>>>(a, tasks, count);
+    return true;
 }
 
 template <fmt F, int32_t BM>
@@ -235,12 +314,18 @@ int32_t el_rows(int32_t tile) {
     return tile >= 0 && tile < el_n_tiles ? fn::tc::lad_tiles[tile].bm : 0;
 }
 
+// the formats the ladder route can serve: gate/up in the K quants and the IQ2/IQ3 family (the
+// gu_load / gu_chunk device primitives exist for all of them, experts_prompt_dev.cuh), down in
+// Q5_1 / Q8_0 / IQ4_NL / Q2_0 (dn_load / dn_chunk's own branches). A format the ladder does not
+// take keeps ep_gate_up / ep_down unchanged, and a table entry naming a refused format fails
+// closed at the route (prompt.cpp's route gate calls these predicates).
 bool el_takes_gate_up(fmt f) {
-    return f == fmt::q4_k || f == fmt::q5_k;
+    return f == fmt::q4_k || f == fmt::q5_k || f == fmt::iq2_xxs || f == fmt::iq2_xs || f == fmt::iq2_s
+        || f == fmt::iq3_xxs || f == fmt::iq3_s;
 }
 
 bool el_takes_down(fmt f) {
-    return f == fmt::q5_1 || f == fmt::q8_0;
+    return f == fmt::q5_1 || f == fmt::q8_0 || f == fmt::iq4_nl || f == fmt::q2_0;
 }
 
 bool ep_gate_up_ladder(fmt                     f,
@@ -252,18 +337,25 @@ bool ep_gate_up_ladder(fmt                     f,
                        void *                  stream) {
     if (!el_takes_gate_up(f) || t < 0 || t >= el_n_tiles || rows < 1 || rows > ep_max_rows || !al16(a.w) ||
         !al16(a.x) || !route_ok(a.route) || !al4(a.glu) || (a.glu_f32 != nullptr && !al16(a.glu_f32)) ||
+        (f != fmt::q4_k && f != fmt::q5_k && !al16(a.grids)) || // the IQ grid table (build_tables, el_gate_up_kernel)
         a.wt != nullptr || a.task_off != nullptr || !al16(tasks) || !al4(count) || stream == nullptr) {
         return false;
     }
     const cudaStream_t s = static_cast<cudaStream_t>(stream);
     return el_with_tile(t, [&](auto bm) {
         constexpr int32_t BM = decltype(bm)::value;
-        if (f == fmt::q4_k) {
-            el_gate_up_launch<fmt::q4_k, BM><<<1, 1, 0, s>>>(a, tasks, count);
-        } else {
-            el_gate_up_launch<fmt::q5_k, BM><<<1, 1, 0, s>>>(a, tasks, count);
+        bool launched = false;
+        switch (f) {
+            case fmt::q4_k:    launched = launch_gate_up<fmt::q4_k, BM>(s, a, tasks, count); break;
+            case fmt::q5_k:    launched = launch_gate_up<fmt::q5_k, BM>(s, a, tasks, count); break;
+            case fmt::iq2_xxs: launched = launch_gate_up<fmt::iq2_xxs, BM>(s, a, tasks, count); break;
+            case fmt::iq2_xs:  launched = launch_gate_up<fmt::iq2_xs, BM>(s, a, tasks, count); break;
+            case fmt::iq2_s:   launched = launch_gate_up<fmt::iq2_s, BM>(s, a, tasks, count); break;
+            case fmt::iq3_xxs: launched = launch_gate_up<fmt::iq3_xxs, BM>(s, a, tasks, count); break;
+            case fmt::iq3_s:   launched = launch_gate_up<fmt::iq3_s, BM>(s, a, tasks, count); break;
+            default: return false;
         }
-        return cudaPeekAtLastError() == cudaSuccess;
+        return launched && cudaPeekAtLastError() == cudaSuccess;
     });
 }
 
@@ -275,7 +367,7 @@ bool ep_down_ladder(fmt                  f,
                     const int32_t *      count,
                     void *               stream) {
     if (!el_takes_down(f) || t < 0 || t >= el_n_tiles || rows < 1 || rows > ep_max_rows || !al16(a.w) ||
-        !al16(a.glu) || !route_ok(a.route) ||
+        !al16(a.glu) || !route_ok(a.route) || (f == fmt::iq4_nl && !al16(a.grids)) || // IQ4_NL kvalues (el_down_kernel)
         (a.part16 != nullptr ? !al16(a.part16) || a.err == nullptr : !al16(a.part)) || a.wt != nullptr ||
         a.task_off != nullptr || !al16(tasks) || !al4(count) || stream == nullptr) {
         return false;
@@ -283,10 +375,21 @@ bool ep_down_ladder(fmt                  f,
     const cudaStream_t s = static_cast<cudaStream_t>(stream);
     return el_with_tile(t, [&](auto bm) {
         constexpr int32_t BM = decltype(bm)::value;
-        if (f == fmt::q5_1) {
-            el_down_launch<fmt::q5_1, BM><<<1, 1, 0, s>>>(a, tasks, count);
-        } else {
-            el_down_launch<fmt::q8_0, BM><<<1, 1, 0, s>>>(a, tasks, count);
+        switch (f) {
+            case fmt::q5_1:
+                el_down_launch<fmt::q5_1, BM><<<1, 1, 0, s>>>(a, tasks, count);
+                break;
+            case fmt::q8_0:
+                el_down_launch<fmt::q8_0, BM><<<1, 1, 0, s>>>(a, tasks, count);
+                break;
+            case fmt::iq4_nl:
+                el_down_launch<fmt::iq4_nl, BM><<<1, 1, 0, s>>>(a, tasks, count);
+                break;
+            case fmt::q2_0:
+                el_down_launch<fmt::q2_0, BM><<<1, 1, 0, s>>>(a, tasks, count);
+                break;
+            default:
+                return false;
         }
         return cudaPeekAtLastError() == cudaSuccess;
     });
@@ -299,22 +402,36 @@ bool el_resources(int32_t product, fmt f, int32_t t, fn::tc::lad_resources & r) 
     return el_with_tile(t, [&](auto bm) {
         constexpr int32_t BM   = decltype(bm)::value;
         const void *      kern = nullptr;
+        int32_t           dyn  = 0; // the launched stage size: the occupancy and the budget read this
         if (product == 0) {
-            kern = f == fmt::q4_k ? reinterpret_cast<const void *>(el_gate_up_kernel<fmt::q4_k, BM>) :
-                                    reinterpret_cast<const void *>(el_gate_up_kernel<fmt::q5_k, BM>);
+            switch (f) {
+                case fmt::q4_k:    if (!el_gu_ready<fmt::q4_k, BM>()) { return false; }    kern = reinterpret_cast<const void *>(el_gate_up_kernel<fmt::q4_k, BM>);    dyn = el_gu_smem<fmt::q4_k, BM>;    break;
+                case fmt::q5_k:    if (!el_gu_ready<fmt::q5_k, BM>()) { return false; }    kern = reinterpret_cast<const void *>(el_gate_up_kernel<fmt::q5_k, BM>);    dyn = el_gu_smem<fmt::q5_k, BM>;    break;
+                case fmt::iq2_xxs: if (!el_gu_ready<fmt::iq2_xxs, BM>()) { return false; } kern = reinterpret_cast<const void *>(el_gate_up_kernel<fmt::iq2_xxs, BM>); dyn = el_gu_smem<fmt::iq2_xxs, BM>; break;
+                case fmt::iq2_xs:  if (!el_gu_ready<fmt::iq2_xs, BM>()) { return false; }  kern = reinterpret_cast<const void *>(el_gate_up_kernel<fmt::iq2_xs, BM>);  dyn = el_gu_smem<fmt::iq2_xs, BM>;  break;
+                case fmt::iq2_s:   if (!el_gu_ready<fmt::iq2_s, BM>()) { return false; }   kern = reinterpret_cast<const void *>(el_gate_up_kernel<fmt::iq2_s, BM>);   dyn = el_gu_smem<fmt::iq2_s, BM>;   break;
+                case fmt::iq3_xxs: if (!el_gu_ready<fmt::iq3_xxs, BM>()) { return false; } kern = reinterpret_cast<const void *>(el_gate_up_kernel<fmt::iq3_xxs, BM>); dyn = el_gu_smem<fmt::iq3_xxs, BM>; break;
+                case fmt::iq3_s:   if (!el_gu_ready<fmt::iq3_s, BM>()) { return false; }   kern = reinterpret_cast<const void *>(el_gate_up_kernel<fmt::iq3_s, BM>);   dyn = el_gu_smem<fmt::iq3_s, BM>;   break;
+                default: return false;
+            }
         } else {
-            kern = f == fmt::q5_1 ? reinterpret_cast<const void *>(el_down_kernel<fmt::q5_1, BM>) :
-                                    reinterpret_cast<const void *>(el_down_kernel<fmt::q8_0, BM>);
+            switch (f) {
+                case fmt::q5_1:  kern = reinterpret_cast<const void *>(el_down_kernel<fmt::q5_1, BM>);  dyn = el_smem<BM>; break;
+                case fmt::q8_0:  kern = reinterpret_cast<const void *>(el_down_kernel<fmt::q8_0, BM>);  dyn = el_smem<BM>; break;
+                case fmt::iq4_nl: kern = reinterpret_cast<const void *>(el_down_kernel<fmt::iq4_nl, BM>); dyn = el_smem<BM>; break;
+                case fmt::q2_0:  kern = reinterpret_cast<const void *>(el_down_kernel<fmt::q2_0, BM>);  dyn = el_smem<BM>; break;
+                default: return false;
+            }
         }
         cudaFuncAttributes at = {};
         int32_t            n  = 0;
         if (cudaFuncGetAttributes(&at, kern) != cudaSuccess ||
-            cudaOccupancyMaxActiveBlocksPerMultiprocessor(&n, kern, el_threads, el_smem<BM>) != cudaSuccess) {
+            cudaOccupancyMaxActiveBlocksPerMultiprocessor(&n, kern, el_threads, dyn) != cudaSuccess) {
             return false;
         }
         r.regs         = at.numRegs;
         r.local_bytes  = static_cast<int32_t>(at.localSizeBytes);
-        r.shared_bytes = static_cast<int32_t>(at.sharedSizeBytes) + el_smem<BM>;
+        r.shared_bytes = static_cast<int32_t>(at.sharedSizeBytes) + dyn;
         r.ctas_per_sm  = n;
         return true;
     });
