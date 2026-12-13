@@ -238,7 +238,8 @@ bool dense_q8_of(const model & m) {
 }
 
 bool ladder_calibrated_for(const model & m) {
-    return m.path().find("Qwen3.8-Flash-Next-GSQ-RCO-Q8PLE-00001-of-00002.gguf") != std::string::npos;
+    return !m.files.empty() &&
+           m.files[0]->path().find("Qwen3.8-Flash-Next-GSQ-RCO-Q8PLE-00001-of-00002.gguf") != std::string::npos;
 }
 
 bool ple_conv32_of(const model & m) {
