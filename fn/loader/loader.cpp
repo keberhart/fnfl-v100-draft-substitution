@@ -735,8 +735,8 @@ const char * format_name(const std::string & g) {
 // file's, except two exact conversions the resident kernels need (model::src_conv): an F32 tensor placed BF16 (the
 // routers, the shared gates, GDN alpha and beta, HC inject) stays BF16 (every value must be BF16); a Q8_0 tensor placed
 // BF16 in the GGUF layout (PLE key and value) is held as F32 rows. The HC layouts take Q8_0 or BF16 (an HC inject F32
-// as BF16), EX1's its formats; the host table no change. Each card's bytes follow from the ranges and the resident
-// format (EX1: 512 packed experts), the cards' totals moved by the difference.
+// as BF16), EX1's its formats; the host table Q8_0 or IQ4_NL, read in place. Each card's bytes follow from the ranges
+// and the resident format (EX1: 512 packed experts), the cards' totals moved by the difference.
 bool resolve_format(model::model & m, int32_t t, const fnfl_gguf_tensor & g, std::string & err) {
     model::tensor_place &  tp  = m.place[size_t(t)];
     model::tensor_source & src = m.sources[size_t(t)];
@@ -778,7 +778,13 @@ bool resolve_format(model::model & m, int32_t t, const fnfl_gguf_tensor & g, std
     int32_t      rblk = g.block_elems, rbb = g.block_bytes;
     switch (tp.lay) {
         case layout::host:
-            return refuse("the host table's format is fixed");
+            // the host table is read in place, no conversion: the file's format must be one the PLE gather decodes,
+            // Q8_0 (the production asset's table, 170 bytes a row) or IQ4_NL (upstream's, 90); anything else is
+            // refused. The placement's format is the file's once this passes (the bytes, rows and shape checked above)
+            if (std::strcmp(gf, "Q8_0") != 0 && std::strcmp(gf, "IQ4_NL") != 0) {
+                return refuse("the host table's format is fixed to Q8_0 or IQ4_NL");
+            }
+            break;
         case layout::gguf:
             if (router_to_f16) {
                 res = "F16", rblk = 1, rbb = 2,
