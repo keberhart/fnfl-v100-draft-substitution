@@ -1,8 +1,11 @@
 #pragma once
 
 // The PLE n-gram gather on the host (E1; FC-PLE1): each round row's 16 hashed rows of per_layer_token_embd, read from
-// the mapped table, decoded to F32 by fn/quant's IQ4_NL decoder (C1b) and laid out head-major as the 2,560-value input
-// e that both cards' PLE layers read. Pinned source (66e11c3): qwen4exp.cpp llm_graph_input_ple::set_input (lines
+// the mapped table, decoded to F32 by fn/quant's row decoder for the table's stored format (C1b) and laid out
+// head-major as the 2,560-value input e that both cards' PLE layers read. The table's row format is the file's
+// (asset-driven, read_ple_params): IQ4_NL (upstream's asset: 32 values a block, 18 bytes a block, 90 bytes a row) or
+// Q8_0 (the production asset: 32 values a block, 34 bytes a block, 170 bytes a row); both are 160 values a row, and
+// any other format is refused. Pinned source (66e11c3): qwen4exp.cpp llm_graph_input_ple::set_input (lines
 // 1899-1964), the hash and the window rule, and build_inp_ple (2022-2041), the head-major layout; the table and keys
 // as qwen4exp.cpp's loader reads them (lines 97-155). The hash is adapted from set_input (integer, exact).
 //
@@ -11,10 +14,12 @@
 // predecessor at or before an EOS (ple.eos_token_id), reads as EOS; the row's own token is never cut. An image position
 // carries ple.image_token_id in the ledger and is hashed as that ID (the pinned KV cells store it, ext.tok).
 //
-// Residency of the 28.8 GB table is the operator's setting (PN1 Amendment 1, 2026-10-15: lazy by default, the plain
-// mapping and PL1's hints, as before PN1; ple_residency::full pins the whole table at load). A page fault costs time,
-// not correctness.
+// Residency of the table (28.8 GiB IQ4_NL, 50.7 GiB Q8_0) is the operator's setting (PN1 Amendment 1, 2026-10-15:
+// lazy by default, the plain mapping and PL1's hints, as before PN1; ple_residency::full pins the whole table at
+// load). The pin and warm ranges come from the tensor's own bytes. A page fault costs time, not correctness.
 // The output buffer is the round's upload slot: the caller refills it only after the round completes (FC-PLE1, FC-RD2).
+
+#include "fn/quant/formats.h"
 
 #include <atomic>
 #include <cstdint>
@@ -27,7 +32,8 @@ constexpr int32_t ple_ngram = 3;
 constexpr int32_t ple_heads_per_ngram = 8;
 constexpr int32_t ple_heads = (ple_ngram - 1) * ple_heads_per_ngram; // 16
 constexpr int32_t ple_head_dim = 160;                                // n_embd_per_layer
-constexpr int32_t ple_row_bytes = ple_head_dim / 32 * 18;            // 5 IQ4_NL blocks: 90 bytes
+constexpr int32_t ple_row_bytes = ple_head_dim / 32 * 18; // 5 IQ4_NL blocks: 90 bytes (the IQ4_NL regime;
+                                                          // ple_params.row_bytes is the file's own: 170 for Q8_0)
 constexpr int32_t ple_input = ple_heads * ple_head_dim;              // 2,560 = D
 constexpr int32_t ple_conv_kernel = 4;
 constexpr int32_t ple_layer = 1;
@@ -41,12 +47,19 @@ struct ple_params {
     uint32_t offset[ple_heads] = {}; // ple.head_offsets
     uint32_t vocab[ple_heads] = {};  // ple.head_vocab_sizes
     int64_t table_rows = 0;          // per_layer_token_embd's rows
+    // The table's row format, set by read_ple_params from the file's tensor (fn::quant::info(row_fmt) names it and
+    // its block geometry): iq4_nl (the default, upstream's asset: 18 bytes a block, 90 a row) or q8_0 (the
+    // production asset: 34 bytes a block, 170 a row). The gather decodes with it; its bytes are what residency, pin
+    // and warm range over.
+    fn::quant::wfmt row_fmt = fn::quant::wfmt::iq4_nl;
+    int32_t row_bytes = ple_row_bytes; // 160 values a row: ple_head_dim / block_values * block_bytes (90, 170)
 };
 
 // Reads the ple.* keys and the table's shape from the model's GGUF files (first shard; the table may be in any
 // shard) and checks them against FNFL's constants: layers [1], ngram 3, 8 heads an n-gram, conv kernel 4, EOS
-// 248,044, 16 offsets and vocabularies whose rows lie inside the table, the table IQ4_NL with 160 values a row.
-// False, with err set, on any difference.
+// 248,044, 16 offsets and vocabularies whose rows lie inside the table, the table IQ4_NL or Q8_0 with 160 values a
+// row and its bytes a whole number of that format's rows (row_fmt and row_bytes are set from the tensor). Any other
+// table format is refused, fail-closed. False, with err set, on any difference.
 bool read_ple_params(const std::string & first_shard, ple_params & p, std::string & err);
 
 // PN1: the table's residency (--fnfl-ple-table, fnfl-drive --ple-table). lazy (the default, Amendment 1): the plain
@@ -171,18 +184,19 @@ void ple_row_indices(const ple_params & p, int32_t t0, int32_t t1, int32_t t2, i
 bool ple_indices(const ple_params & p, const int32_t * ledger, int64_t n_before, const int32_t * tok, int32_t rows,
                  int32_t * idx);
 
-// Gather and decode: e[rows][2560] from the table (the mapped per_layer_token_embd data, table_rows x 90 bytes).
-// False for an index outside the table or null pointers.
+// Gather and decode: e[rows][2560] from the table (the mapped per_layer_token_embd data, table_rows x row_bytes
+// bytes: 90 IQ4_NL, 170 Q8_0), decoding with p.row_fmt. False for an index outside the table or null pointers.
 bool ple_gather(const ple_params & p, const uint8_t * table, const int32_t * idx, int32_t rows, float * e);
 
 // PL1: before ple_gather reads the rows idx[rows][16], posix_madvise(POSIX_MADV_WILLNEED) on every page they touch (a
-// 90-byte row spans one or two pages), with equal and adjacent pages merged into one range each. On a cold table the
-// kernel queues the reads together, so a step waits about one disk read instead of one major fault a row in turn; on
-// resident pages it is a system call a range and no I/O. The pinned engine's prefetch_rows (66e11c3: qwen4exp.cpp
-// 1959, llama-mmap.cpp 455-489 and 731-745). table must point into a file mapping (the hint needs a mapped range).
-// The rows read are unchanged. n_ranges: the posix_madvise calls made. False, with err set, for null pointers, rows
-// outside 1..5, an index outside the table, or a failed call (the ranges lie inside the mapping, so a failure is a
-// defect, not a cold page). PN1: on a table pinned by ple_pin it returns true with n_ranges 0 and no system call.
+// row, 90 or 170 bytes, spans one or two pages), with equal and adjacent pages merged into one range each. On a cold
+// table the kernel queues the reads together, so a step waits about one disk read instead of one major fault a row in
+// turn; on resident pages it is a system call a range and no I/O. The pinned engine's prefetch_rows (66e11c3:
+// qwen4exp.cpp 1959, llama-mmap.cpp 455-489 and 731-745). table must point into a file mapping (the hint needs a
+// mapped range). The rows read are unchanged. n_ranges: the posix_madvise calls made. False, with err set, for null
+// pointers, rows outside 1..5, an index outside the table, or a failed call (the ranges lie inside the mapping, so a
+// failure is a defect, not a cold page). PN1: on a table pinned by ple_pin it returns true with n_ranges 0 and no
+// system call.
 bool ple_prefetch(const ple_params & p, const uint8_t * table, const int32_t * idx, int32_t rows, int32_t & n_ranges,
                   std::string & err);
 
