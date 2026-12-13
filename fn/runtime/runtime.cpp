@@ -355,6 +355,19 @@ bool engine::init(std::unique_ptr<model::model> m, const engine_config & c, std:
     m_ = std::move(m);
     c_ = c;
     c_.draft.on = true; // speculation is the served path; there is no draft-less mode
+    // J19 stage-1: the draft-subset book (fn/runtime/cascade_veto.h). Built whenever cascade is on (the
+    // free-accept witness counts regardless of the veto) or the veto is armed. A subset file that cannot be read
+    // with the veto armed is a config error (the veto cannot decide without its book); with only the witness
+    // needing it, an unreadable file leaves the book empty and the witness silent (census-only, no behavior change)
+    if (c_.cascade_ngram > 0 || c_.cascade_veto != veto_off) {
+        std::vector<int32_t> ids;
+        std::string serr;
+        if (model::read_draft_subset(c_.draft.subset, ids, serr)) {
+            subset_book_.build(std::move(ids));
+        } else if (c_.cascade_veto != veto_off) {
+            return fail(err, "engine: the veto needs the draft subset book: " + serr);
+        }
+    }
     const int32_t n = m_->n_slots;
     // MU1: 2..8 slots on resident TP (F16P2); MXMU1: two on one card with the expert cache and the host-backed KV
     const bool one_card = m_->single && m_->kv_host && c_.experts != nullptr;
@@ -595,6 +608,16 @@ std::string engine::settings() const {
              casc_txt, c_.adaptive_d ? "on" : "off", c_.adaptive_window, c_.adaptive_cooldown,
              c_.adaptive_margin, c_.cascade_adaptive ? "on" : "off");
     std::string out = buf;
+    // J19/J20 (witness format decision): the veto and cycle-brake state rides as a SUFFIX on the settings line,
+    // printed only when armed (off: the line is byte-for-byte J14/J17 behavior - the J17 min-gen pattern)
+    if (c_.cascade_ngram > 0 && c_.cascade_mode == 3 && c_.cascade_veto != veto_off) {
+        out += std::string("; cascade veto ") + (c_.cascade_veto == veto_subset ? "subset" : "off");
+    }
+    if (c_.cascade_ngram > 0 && c_.cascade_mode == 3 && c_.cascade_cycle_window > 0) {
+        out += "; cycle brake window " + std::to_string(c_.cascade_cycle_window) +
+               " min " + std::to_string(c_.cascade_cycle_min) + " replay " +
+               std::to_string(c_.cascade_cycle_replay);
+    }
     if (n_slots() > 1) {
         // MU1: each slot's graphs (captured against its own frame)
         for (int32_t i = 0; i < n_slots(); ++i) {
@@ -670,6 +693,69 @@ void engine::cascade_sync(slot_rt & x) {
     x.casc_cursor = upto; // a window short of the ledger's end resumes at the observed part next step
 }
 
+// J19 stage-1 (fn/runtime/cascade_veto.h): step_cut plus the engine's veto pass (the joint members take their
+// cut here, before their catch-ups - the native position). step_cut's EOG cut stands on its own; the pass adds
+// the cascade-row decision and the witness. nullptr slot: step_cut's behavior exactly (off-invariance).
+bool engine::step_close_cut(slot_rt * x, target & t, const std::vector<int32_t> & eog, const round_result & rv,
+                            std::chrono::steady_clock::time_point t0, step_info & s, std::string & err) {
+    if (!step_cut(t, eog, rv, t0, s, err)) {
+        return false;
+    }
+    if (x != nullptr && c_.cascade_ngram > 0 && c_.cascade_mode != 0) {
+        cascade_veto_pass(*x, s, err);
+    }
+    return true;
+}
+
+// J19 stage-1: the veto pass over a CLOSED step. The witness first: every COMMITTED cascade row
+// (j + 1 < n_out) whose token is outside the draft subset counts as free-accepted - host-decidable by
+// construction (qx=0 -> the kernel's accept test passes with probability 1; the residual/bonus draws come from
+// the target's own kept list, so an out-of-subset token that survived a step can only have free-accepted).
+// Then the veto: the FIRST such row is cut out with target::cut (the EOG precedent; target::cut owns the draft
+// ledger rollback, and the joint lane's cut precedes its catch-up while the engine::step/alone lanes already
+// caught up - target::cut's draft_n_ restore to the pre-step carry within the kept prefix is what the cut
+// contract already provides; the EOG cut at step_cut has the same mixed timing across lanes). The step's record
+// says so (s.cascade_veto), the cooldown arms (the hooks skip the next step), and the vetoed rows do NOT count
+// as free-accepted (they were not committed - the table never observes them, cascade_sync reads only the ledger).
+// Off or unbuilt book: zero decisions, zero counters.
+void engine::cascade_veto_pass(slot_rt & x, step_info & s, std::string & err) {
+    if (c_.cascade_ngram <= 0 || c_.cascade_mode == 0 || !subset_book_.ready()) {
+        return; // cascade off: no cascade rows exist; empty book: nothing is decidable host-side
+    }
+    const int32_t mode = c_.cascade_mode;
+    const int32_t vetoed = c_.cascade_veto;
+    int32_t cut_at = -1;
+    for (int32_t j = 1; j + 1 < s.n_out; ++j) {
+        if (!cascade_proposal_is_cascade(mode, s.cascade, s.d, s.chain_k, j - 1)) {
+            continue;
+        }
+        if (subset_book_.contains(s.out[j])) {
+            continue;
+        }
+        if (vetoed == veto_subset) {
+            cut_at = j;
+            break;
+        }
+        ++x.casc_free; // witness only (veto off): the row rode the step to the ledger on a free-accept
+    }
+    if (cut_at < 1) {
+        return;
+    }
+    // rows 0 .. cut_at-1 stand; out[cut_at] (the vetoed cascade token) is dropped - the same rule as an EOG cut
+    // at row cut_at-1 ("the tokens after it are not returned: rows kept by version, the kept row becomes the
+    // pending token's neighbor"), priced with the same n_keep shape step_cut uses (t.cut(j, s.n_before + j + 1))
+    if (!x.t->cut(cut_at, s.n_before + cut_at + 1, err)) {
+        return; // the cut failed: the step stands as it was (the failure text rides err_, the lane's own path)
+    }
+    s.n_out        = cut_at;
+    s.cascade_veto = true;
+    if (s.out[s.n_out - 1] != -1) {
+        s.end = is_eog(c_.eog, s.out[size_t(s.n_out - 1)]); // the step's last kept token may now be the EOG one
+    }
+    ++x.casc_vetoed;
+    x.veto.step_done(true); // the next step of this slot takes its incumbent path (the hooks check)
+}
+
 // J10-C (substitute): the substitution decision for one proposed step (draft_subst_fn, installed by engine::step
 // and by step_joint_body when --fnfl-cascade-mode substitute). The candidate stands at the chain's last slot, so
 // its key is the committed ledger tail plus the MTP prefix the slot follows: s.prop[0 .. s.d - 2]. The table only
@@ -681,6 +767,12 @@ void engine::cascade_sync(slot_rt & x) {
 // ref_q::at returning 0) applies to the candidate like to any verify token. Chains shorter than 2 drafts stand.
 void engine::cascade_subst(slot_rt & x, target & t, step_info & s) {
     if (s.d < 2 || x.casc.order <= 0) {
+        return;
+    }
+    // J19 stage-1 (fn/runtime/cascade_veto.h): the veto cooldown - the step after a vetoed step substitutes
+    // nothing (the incumbent draft chain stands; progress guaranteed, the same context cannot re-propose the
+    // vetoed token). Inert with the veto off (the cooldown never arms)
+    if (c_.cascade_veto == veto_subset && x.veto.cooling()) {
         return;
     }
     // J12 (cascade coupling): the effective substitute gate order for this step. Off (the default):
@@ -731,6 +823,12 @@ int32_t engine::cascade_chain_step(slot_rt & x, target & t, int32_t cap, int32_t
     if (x.chain.dark() || x.casc.order <= 0 || cap < 1) {
         return 0; // dark: no chain output is possible, and the table is not touched
     }
+    // J19 stage-1 (fn/runtime/cascade_veto.h): the veto cooldown - the step after a vetoed step chains nothing
+    // (the incumbent draft path stands; progress guaranteed, the same context cannot re-propose the vetoed
+    // token). Inert with the veto off (the cooldown never arms)
+    if (c_.cascade_veto == veto_subset && x.veto.cooling()) {
+        return 0;
+    }
     // J17 (band gate, docs/J17-band-conditional-chain.md): chain drafting runs only once the OPEN completion has
     // already generated >= cascade_chain_min_gen tokens. gen_so_far is the engine's own per-completion counter,
     // slot_rt::n_gen (runtime.h; engine::step_leave advances it by the closed step's tokens, the request's prefill/
@@ -768,11 +866,30 @@ int32_t engine::cascade_chain_step(slot_rt & x, target & t, int32_t cap, int32_t
     for (int32_t j = 0; j < nled; ++j) {
         tail.push_back(l.tok[size_t(l.tok.size() - size_t(nled) + size_t(j))]);
     }
+    // J20 (fn/runtime/cascade_chain.h): the recency cycle brake, default-off (cascade_cycle_window 0: no tail
+    // copy, no callback - cascade_chain_build is byte-for-byte J14/J17 behavior). Armed: a contiguous copy of
+    // the last cascade_cycle_window COMMITTED ledger tokens (never this step's links - the decision is a pure
+    // function of state the step cannot change mid-build) gates every candidate link: a link continuing an
+    // adjacent copy-chain already running in the window ends the chain like a lookup miss (the step takes its
+    // k==0 fallback - draft + MTP as configured, zero added verify rows). The suppressed-link count rides the census
+    if (c_.cascade_cycle_window > 0) {
+        const int32_t w = std::min(c_.cascade_cycle_window, int32_t(l.tok.size()));
+        cycle_tail_.assign(l.tok.end() - w, l.tok.end());
+        cycle_brake_ = [this](const int32_t * ct, int32_t nc, int32_t tok) {
+            return cascade_cycle_brake(ct, nc, tok, c_.cascade_cycle_min, c_.cascade_cycle_replay);
+        };
+    } else {
+        cycle_tail_.clear();
+        cycle_brake_ = nullptr;
+    }
     const cascade_chain_out cr =
         cascade_chain_build(tail.data(), int32_t(tail.size()), x.chain.cap, cap,
                             [&x](const int32_t * key_tail, int32_t n_tail, int32_t * order_out, int32_t * lead_out) {
                                 return x.casc.lookup_subst(key_tail, n_tail, order_out, lead_out);
-                            });
+                            },
+                            cycle_brake_ ? &cycle_brake_ : nullptr, cycle_tail_.data(),
+                            int32_t(cycle_tail_.size()));
+    x.cycle_suppressed += cr.suppressed;
     x.chain.last_order = cr.first_order;
     x.chain.last_lead  = cr.first_lead;
     const int32_t k = std::min(cr.k, max_spec_d); // row ceiling twice rather than trust one clamp
@@ -840,7 +957,8 @@ void engine::finish(slot_rt & x, const char * ended) {
     // J10-T5b / J10-C: the cascade's per-request line (its own line, so every existing FNFL parser is untouched).
     // It exists only with the switch on and only once the cascade joined a step (append: widened, substitute:
     // fired). band: the request's census band (tools/census/census.py BANDS thresholds on its generated tokens).
-    if (c_.cascade_ngram > 0 && c_.cascade_mode != 0 && (x.casc_widened > 0 || x.casc_sub > 0)) {
+    if (c_.cascade_ngram > 0 && c_.cascade_mode != 0 &&
+        (x.casc_widened > 0 || x.casc_sub > 0 || x.casc_free > 0 || x.casc_vetoed > 0)) {
         int32_t spec_steps = 0;
         for (const step_info & st : x.steps) {
             spec_steps += st.kind == 2 ? 1 : 0;
@@ -854,12 +972,22 @@ void engine::finish(slot_rt & x, const char * ended) {
                 c_.cascade_mode == 2 ? x.casc_sub : x.casc_widened, std::max(spec_steps, 1),
                 c_.cascade_mode == 2 ? x.casc_sub_hit : x.casc_hit,
                 static_cast<long long>(x.casc.entries()), c_.cascade_cap, x.casc.bytes() / 1024);
+        // J18/J19 (witness format decision): the veto account rides as a SUFFIX on the cascade line - existing
+        // parsers keep their prefix
+        if (c_.cascade_veto != veto_off || x.casc_free > 0 || x.casc_vetoed > 0) {
+            fprintf(stderr, "; veto %s; free-accept %lld; vetoed %lld",
+                    c_.cascade_veto == veto_subset ? "subset" : "off", static_cast<long long>(x.casc_free),
+                    static_cast<long long>(x.casc_vetoed));
+            fflush(stderr);
+        }
         fflush(stderr);
     }
     x.casc_widened = 0;
     x.casc_hit     = 0;
     x.casc_sub     = 0;
     x.casc_sub_hit = 0;
+    x.casc_free    = 0; // J19 witness (per-request, like the rest of the cascade account)
+    x.casc_vetoed  = 0;
     // J14 (chain mode 3): the chain's per-request census line (its own line, the J10 cascade / J12 adaptive
     // precedent: every existing FNFL parser untouched): printed ONLY when mode 3 ran at least one chain step -
     // a cascade-off arm, a mode 0/1/2 arm and an armed-but-no-hit chain arm print zero such lines (the
@@ -869,7 +997,8 @@ void engine::finish(slot_rt & x, const char * ended) {
     // speculative steps the min-gen gate refused). The print condition widens by the gated-out count only: with
     // min-gen 0 the gate never fires (S 0) and the line keeps its J14 shape and format byte for byte; a gated-
     // out-only request prints "steps 0" - proof the gate did what it was told instead of an inference
-    if (c_.cascade_ngram > 0 && c_.cascade_mode == 3 && (x.chain_steps > 0 || x.chain_gated_out > 0)) {
+    if (c_.cascade_ngram > 0 && c_.cascade_mode == 3 &&
+        (x.chain_steps > 0 || x.chain_gated_out > 0 || x.casc_free > 0 || x.casc_vetoed > 0 || x.cycle_suppressed > 0)) {
         fprintf(stderr,
                 "FNFL chain: steps %lld, links 1:%lld 2:%lld 3:%lld 4:%lld; committed %lld; mtp passes avoided "
                 "%lld; gate N_gen %lld; gated-out steps %lld\n",
@@ -878,6 +1007,19 @@ void engine::finish(slot_rt & x, const char * ended) {
                 static_cast<long long>(x.chain_hist[4]), static_cast<long long>(x.chain_committed),
                 static_cast<long long>(x.chain_avoided), static_cast<long long>(x.chain_first_gen),
                 static_cast<long long>(x.chain_gated_out));
+        // J18/J19/J20 witnesses: a SUFFIX on the chain line (existing parsers keep their prefix). brake prints
+        // only when the cycle brake is armed (the J20 witness); free/vetoed print when the veto is armed or the
+        // witness counted anything
+        if (c_.cascade_cycle_window > 0) {
+            fprintf(stderr, "; brake suppressed links %lld", static_cast<long long>(x.cycle_suppressed));
+            fflush(stderr);
+        }
+        if (c_.cascade_veto != veto_off || x.casc_free > 0 || x.casc_vetoed > 0) {
+            fprintf(stderr, "; veto %s; free-accept %lld; vetoed %lld",
+                    c_.cascade_veto == veto_subset ? "subset" : "off", static_cast<long long>(x.casc_free),
+                    static_cast<long long>(x.casc_vetoed));
+            fflush(stderr);
+        }
         fflush(stderr);
     }
     x.chain_steps     = 0; // per-request telemetry counters (reset like the cascade and adaptive ones)
@@ -885,6 +1027,7 @@ void engine::finish(slot_rt & x, const char * ended) {
     x.chain_avoided   = 0;
     x.chain_gated_out = 0; // J17
     x.chain_first_gen = -1;
+    x.cycle_suppressed = 0; // J20
     for (int32_t j = 1; j <= cascade_chain_max; ++j) {
         x.chain_hist[j] = 0;
     }
@@ -1444,6 +1587,12 @@ run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end
     }
     const bool ran = runtime::step(*s_[size_t(slot)].t, b, spec_d, eog(slot), s, err_, nullptr, cascade_token,
                                    subst ? &subst : nullptr, chain ? &chain : nullptr, &x.think);
+    // J19 stage-1 (fn/runtime/cascade_veto.h): the engine-lane veto pass (the step closed with its catch-up;
+    // target::cut owns the draft-state rollback - the same primitive the EOG cut uses). Inert with the veto off
+    // and cascade-off slots (the pass' own guards)
+    if (ran && c_.cascade_ngram > 0 && c_.cascade_mode != 0) {
+        cascade_veto_pass(s_[size_t(slot)], s, err_);
+    }
     const run_status st   = step_leave(slot, ran, s, out, n_out, end, d_out, a_out, chain_out, chain_committed_out,
                                        chain_gated_out);
     const bool       left = st != run_status::ok || end;
@@ -1591,6 +1740,11 @@ run_status engine::step_leave(int32_t slot, bool ran, const step_info & s, int32
     if (s.kind == 2 && c_.cascade_adaptive) {
         const bool committed = s.cascade && s.a >= s.d && (!s.cut || s.n_out > s.d);
         x.adapt_c.observe(c_.cascade_min_order, s.cascade, committed);
+    }
+    // J19 stage-1: a step that closed WITHOUT a veto clears the slot's veto cooldown (the hooks re-arm the
+    // chain/substitute from the next step on). Inert with the veto off (the cooldown never arms)
+    if (s.kind == 2 && c_.cascade_ngram > 0 && c_.cascade_mode != 0 && !s.cascade_veto) {
+        x.veto.step_done(false);
     }
     if (c_.record_hash && !x.t->stage_front()) {
         // TTTS1: the step's decision hash (spec run's records; a front stage's comes from the back)
@@ -1845,7 +1999,9 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
             s[k].joint = joint;
             bool cut = false;
             if (joint) {
-                cut = ok[i] && step_cut(t, eog(slots[k]), rv[i], t0, s[k], err_);
+                // J19 stage-1: the joint members take their cut through the engine's close-cut (the veto pass
+                // runs before the joint catch-up - the native position)
+                cut = ok[i] && step_close_cut(&s_[size_t(slots[k])], t, eog(slots[k]), rv[i], t0, s[k], err_);
                 if (!ok[i]) {
                     err_ = why[i];
                 }
@@ -1853,7 +2009,8 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
                 err_ = "joint round: " + jerr;
             } else {
                 round_result r1;
-                cut = t.verify(d[i], prop[i], bud[i], r1, err_) && step_cut(t, eog(slots[k]), r1, t0, s[k], err_);
+                cut = t.verify(d[i], prop[i], bud[i], r1, err_) &&
+                      step_close_cut(&s_[size_t(slots[k])], t, eog(slots[k]), r1, t0, s[k], err_);
             }
             if (!cut) {
                 leave(k, false, s[k]);
@@ -1925,6 +2082,11 @@ void engine::step_joint_body(const int32_t * slots, int32_t n, joint_step_out * 
         const bool ran = runtime::step(*s_[size_t(slots[k])].t, b[k], dk, eog(slots[k]), s, err_, nullptr, -1,
                                        subst ? &subst : nullptr, chain ? &chain : nullptr,
                                        &s_[size_t(slots[k])].think);
+        // J19 stage-1: the alone lane gets the same veto pass as engine::step (the hook doctrine: every step
+        // passes through an engine lane). Inert with the veto off
+        if (ran && c_.cascade_ngram > 0 && c_.cascade_mode != 0) {
+            cascade_veto_pass(s_[size_t(slots[k])], s, err_);
+        }
         leave(k, ran, s);
     }
 }

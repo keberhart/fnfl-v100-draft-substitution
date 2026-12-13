@@ -463,6 +463,8 @@ fnfl_engine * fnfl_load(const fnfl_load_params & params, fnfl_model_meta & meta,
     c.cascade_mode      = params.config.cascade_mode;      // J10-C (J14: 3 = chain)
     c.cascade_chain     = params.config.cascade_chain;     // J14 (--fnfl-cascade-chain)
     c.cascade_chain_min_gen = params.config.cascade_chain_min_gen; // J17 (--fnfl-cascade-chain-min-gen)
+    c.cascade_veto          = params.config.cascade_veto;          // J19 stage-1 (--fnfl-draft-chain-veto off|subset)
+    c.cascade_cycle_window  = params.config.cascade_cycle_window;  // J20 (--fnfl-draft-chain-cycle-window)
     c.cascade_lead      = params.config.cascade_lead;
     c.cascade_min_order = params.config.cascade_min_order;
     c.adaptive_d        = params.config.adaptive_d;        // J12 (adaptive depth, STATUS fnfl-speculative s14)

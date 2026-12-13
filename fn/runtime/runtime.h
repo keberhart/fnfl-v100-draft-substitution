@@ -23,6 +23,7 @@
 #include "fn/runtime/adaptive_depth.h" // J12
 #include "fn/runtime/cascade_ngram.h"
 #include "fn/runtime/cascade_chain.h" // J14
+#include "fn/runtime/cascade_veto.h" // J19 stage-1
 #include "fn/runtime/joint.h"
 #include "fn/runtime/pace.h"
 #include "fn/runtime/prefill.h"
@@ -87,6 +88,9 @@ struct step_info {
     // refused it (the completion had generated fewer tokens); 0 everywhere else - gate off (min_gen 0), dark
     // arms, modes 0/1/2 and cascade off (off-invariance by construction)
     int32_t chain_gated = 0;
+    // J19 stage-1 (--fnfl-draft-chain-veto subset): the verify round's token is cut out as an out-of-subset cascade
+    // row (the EOG precedent, fn/runtime/cascade_veto.h); false when the veto is off (always, off-invariance)
+    bool cascade_veto = false;
     // TTTS1 (engine_config::record_hash): the step's decision hash (the sampler record's, fn/kernels/samp/samp.h)
     uint64_t hash  = 0;
 };
@@ -173,6 +177,18 @@ struct engine_config {
     int32_t cascade_chain     = 3; // J14 (--fnfl-draft-chain-depth, 1..4, mode 3 only): max chain links a step proposes
     // J17 (--fnfl-draft-chain-min-gen N, default 0, mode 3 only): band gate on chain drafting (slot_rt::n_gen >= N)
     int32_t cascade_chain_min_gen = 0;
+    // J19 stage-1 (--fnfl-draft-chain-veto off|subset, default off): the out-of-subset cascade veto
+    // (fn/runtime/cascade_veto.h): a cascade proposal row whose token is NOT in the draft subset is cut out of
+    // the step (the EOG precedent), and the vetoed step arms its slot's one-step cooldown so the same context
+    // cannot re-propose it. Off: today's behavior byte for byte; the free-accept witness counts regardless
+    // (census-only when off)
+    int32_t cascade_veto = veto_off;
+    // J20 (fn/runtime/cascade_chain.h::cascade_cycle_brake): the recency cycle brake for chain mode. Stage-1
+    // wires fixed constants (window 192, min_cycle 8, max_replay 2) and the feature stays DEFAULT OFF (window
+    // 0): the armed window comes from cascade_cycle_window; knob-ification follows the datum, never precedes it
+    int32_t cascade_cycle_window = 0; // 0 off: cascade_chain_build gets no brake (byte-for-byte J14/J17)
+    static constexpr int32_t cascade_cycle_min   = 8;
+    static constexpr int32_t cascade_cycle_replay = 2;
     // J12 (--fnfl-adaptive-d 0|1 default 0, --fnfl-adaptive-window N spec steps, --fnfl-adaptive-cooldown M,
     // --fnfl-adaptive-margin per-mille EV band, --fnfl-cascade-adaptive 0|1 default 0): the lagging
     // accept-rate controller for spec_d and the substitution gate coupling (fn/runtime/adaptive_depth.h).
@@ -616,6 +632,14 @@ class engine {
         // reset in finish() like the rest of the chain account
         int64_t chain_gated_out = 0;
         int64_t chain_first_gen = -1;
+        // J19 stage-1 (fn/runtime/cascade_veto.h): the per-request veto/free-accept account: cascade rows
+        // COMMITTED outside the draft subset (the host-decidable free-accept slice: their qx=0 makes the verify
+        // test accept-1) and rows the armed veto cut out; the cooldown guard arms for one step after a veto
+        // (cascade_veto.h::veto_state). Zero when cascade is off or the subset is empty
+        int64_t casc_free = 0, casc_vetoed = 0;
+        veto_state veto;
+        // J20: chain links this request stopped at the cycle brake (printed only when the brake is armed)
+        int64_t cycle_suppressed = 0;
         // J12: the slot's adaptive controllers (both off: never observed, the config values pass through)
         adaptive_depth   adapt_d;
         adaptive_cascade adapt_c;
@@ -651,6 +675,20 @@ class engine {
     // J10-T5b: bring the slot's cascade table up to its ledger (off: does nothing; a shrunken ledger rebuilds from
     // token 1; the observing is windowed so the host cost per step stays bounded)
     void cascade_sync(slot_rt & x);
+    // J19 stage-1 (fn/runtime/cascade_veto.h): step_cut plus the cascade veto pass and the free-accept witness.
+    // step_cut already applied any EOG cut; the veto truncates further at the first COMMITTED cascade row whose
+    // token is outside the draft subset (the same target::cut primitive, the EOG precedent), counts the witness
+    // (rows accepted before any truncation - a committed out-of-subset cascade token is free-accepted by
+    // construction), and updates the slot's veto cooldown. nullptr slot: step_cut's behavior exactly
+    // (off-invariance: no slot context, no witness/cooldown/veto)
+    bool step_close_cut(slot_rt * x, target & t, const std::vector<int32_t> & eog, const round_result & rv,
+                        std::chrono::steady_clock::time_point t0, step_info & s, std::string & err);
+    // J19 stage-1: the engine-lane veto pass: after a step closed (its draft caught up), cut an out-of-subset
+    // COMMITTED cascade row with the same target::cut primitive the EOG cut uses (target::cut owns the draft-state
+    // rollback), arm the slot's cooldown, count the witness. Runs in every engine lane: engine::step, the joint
+    // members (via step_close_cut), the alone fallbacks (the chain/subst hook doctrine: every step passes
+    // through an engine lane). No decision and no counters when the cascade is off
+    void cascade_veto_pass(slot_rt & x, step_info & s, std::string & err);
     // J10-C (substitute): the substitution decision for one proposed step: cascade_sync, then the gated lookup on a
     // key built from the slot's ledger tail plus the draft prefix s.prop[0 .. s.d - 2]; a gated hit rewrites
     // s.prop[s.d - 1] (s.d unchanged) and reports the fired key's order/lead in s (null-safe: s.d < 2 stands)
@@ -698,6 +736,13 @@ class engine {
     void shutdown();                            // the destructor's teardown, the model kept
     std::unique_ptr<model::expert_service> ex_; // ME1 (destroyed after the targets and the prefiller)
     std::vector<slot_rt> s_;
+    // J19 stage-1: the engine's draft-subset book (built in init when the veto is armed or cascade is on - the
+    // free-accept witness needs it too; fn/runtime/cascade_veto.h). J20: the cycle brake's scratch tail (the last
+    // cascade_cycle_window committed tokens, rebuilt per armed step) and the armed brake callback (bound to
+    // cascade_cycle_brake with the config constants; empty when off)
+    subset_membership subset_book_;
+    std::vector<int32_t> cycle_tail_;
+    cascade_cycle_brake_fn cycle_brake_;
     std::unique_ptr<vision_service>        vs_;  // VIS1 Stage B (engine_config::mmproj); destroyed after the prefiller
     std::unique_ptr<prefiller> pf_;
     engine_config c_;

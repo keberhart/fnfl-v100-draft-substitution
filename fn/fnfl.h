@@ -51,6 +51,15 @@ struct fnfl_config {
     // may draft through the chain only once its completion has already generated >= this many tokens (0: the gate
     // is open everywhere, today's behavior; fn/runtime/cascade_chain.h::cascade_chain_gate_open)
     int32_t cascade_chain_min_gen = 0;
+    // J19 stage-1 (--fnfl-draft-chain-veto off|subset, default off): the out-of-subset cascade veto
+    // (fn/runtime/cascade_veto.h): a cascade proposal row whose token is NOT in the draft subset is cut out of
+    // the step (the EOG-cut precedent), arming the slot's one-step cooldown. Off: today's behavior byte for
+    // byte; the free-accept witness counts regardless (census-only when off)
+    int32_t cascade_veto = 0;
+    // J20 (--fnfl-draft-chain-cycle-window 0..4096, default 0 off): the recency cycle brake for chain mode
+    // (fn/runtime/cascade_chain.h::cascade_cycle_brake): a candidate link continuing an adjacent copy-chain
+    // committed inside the last N ledger tokens is suppressed (chain stops like at a miss, zero added verify rows)
+    int32_t cascade_cycle_window = 0;
     int32_t cascade_lead      = 2;
     int32_t cascade_min_order = 2;
     // J12 (--fnfl-adaptive-d 0|1, --fnfl-adaptive-window, --fnfl-adaptive-cooldown, --fnfl-adaptive-margin,
