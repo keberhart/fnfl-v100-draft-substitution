@@ -35,6 +35,10 @@ class window_service final : public svc::work {
         int32_t cpu_workers = -1;
         std::vector<int32_t> worker_cpus, helper_cpus;
         int32_t service_cpu = -1, decode_cpu = -1, park_ms = 20;
+        // E3 (--fnfl-engine-node, via expert_cache_options::node): when >= 0 and the explicit service/decode
+        // CPUs are not given, the quiet mode's core-0 defaults become node-derived cores (node_cpus' first
+        // two ascending candidates). -1 (off): today's cores[0] defaults exactly.
+        int32_t node = -1;
         double share0 = 0.30;
         bool refine = true;
         policy::split_options split;

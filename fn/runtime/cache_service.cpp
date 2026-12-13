@@ -5,6 +5,7 @@
 
 #include "fn/kernels/experts/experts_cache.h"
 #include "fn/runtime/miss_split.h"
+#include "fn/runtime/node_affinity.h"
 
 #include <immintrin.h>
 
@@ -117,9 +118,18 @@ bool window_service::start(const options & o, const std::vector<std::vector<int3
     // ME2b item 3 (one card): the service (which drains with the workers) on core 0's first CPU, the core the workers
     // leave, and the decode thread on its sibling (ME3: or the given CPUs)
     const bool quiet = dv_->quiet;
-    service_cpu_ = o.service_cpu >= 0 ? o.service_cpu : quiet && nc > 0 ? cores[0][0] : -1;
+    // E3 (--fnfl-engine-node, o.node >= 0): the service/decode pair lands on node-derived cores (node_cpus'
+    // first two ascending candidates; the prompt-share pins on service_cpu() and follows automatically).
+    // Explicit --fnfl-expert-*-cpu shapes still win; off (node < 0): the cores[0] defaults byte-for-byte today.
+    const std::vector<int32_t> node_set = o.node >= 0 ? node_cpus(o.node) : std::vector<int32_t>{};
+    service_cpu_ = o.service_cpu >= 0 ? o.service_cpu
+                                      : quiet && nc > 0 ? (!node_set.empty() ? node_set[0] : cores[0][0]) : -1;
     service_mask_ = cache::pin_thread(loop_.handle(), service_cpu_);
-    decode_cpu_ = o.decode_cpu >= 0 ? o.decode_cpu : quiet && nc > 0 && cores[0].size() > 1 ? cores[0][1] : -1;
+    decode_cpu_   = o.decode_cpu >= 0
+                        ? o.decode_cpu
+                        : quiet && nc > 0 && (!node_set.empty() ? node_set.size() > 1 : cores[0].size() > 1)
+                              ? (!node_set.empty() ? node_set[1] : cores[0][1])
+                              : -1;
     return true;
 }
 

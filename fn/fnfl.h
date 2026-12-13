@@ -70,6 +70,20 @@ struct fnfl_config {
     int32_t  adaptive_cooldown = 64;
     int32_t  adaptive_margin   = 50;
     bool     cascade_adaptive  = false;
+    // E2 (--fnfl-wait-backoff 0|1, --fnfl-wait-spin-iters, --fnfl-wait-sleep-floor-us, --fnfl-wait-sleep-cap-us):
+    // the two-card completion wait's backoff schedule (fn/runtime/wait_policy.h). Defaults 0/64/5/50: off is the
+    // behaviour without the switches exactly (the wait raw-spins).
+    bool     wait_backoff        = false;
+    int32_t  wait_spin_iters     = 64;
+    int32_t  wait_sleep_floor_us = 5;
+    int32_t  wait_sleep_cap_us   = 50;
+    // E3 (--fnfl-engine-node / --fnfl-http-node, STATUS §6.1): NUMA node CPU placement, -1 off on both (the
+    // box's nodes are 0..1). engine_node pins the engine's decode/step threads (and the cache service /
+    // prompt-share targets when they exist) to node-derived cores; http_node sandwiches the HTTP thread-pool
+    // construction so its threads land on the node. CPU affinity only: the launcher's prefer:1 memory valve is
+    // untouched. Off: no affinity call happens anywhere — today's unpinned drift exactly (STATUS §6).
+    int32_t  engine_node         = -1;
+    int32_t  http_node           = -1;
     // MUP1 (--fnfl-small-read-rows N, 0 .. 8192; 0 off): beside writers a read of at most N rows runs in one step
     int32_t     small_read_rows = 512;
     // SP2's switch (--fnfl-draft-attention dense|sparse; empty: dense): the draft's attention over its cells; it
@@ -184,6 +198,9 @@ struct fnfl_load_params {
     int32_t n_parallel = 1;
     int32_t n_batch = 0;
     int32_t n_ubatch = 0;
+    int32_t n_threads_http = -1; // E4 (20261207): the --threads-http WITNESS source (-1 = the server's auto
+    // pool size). The engine never reads it; the glue settings line prints it, so a cap arm is a witnessed
+    // config delta instead of an invisible one (the HTTP seam consumes the same value, tools/server/server-http.cpp)
     std::vector<int32_t> eog_ids; // the vocabulary's end-of-generation IDs (the tokenizer's is_eog set)
     fnfl_config config;
     // TK1: the launch sampling until a request sets its own (the server's --temp, --top-k, --top-p, --min-p)

@@ -1221,7 +1221,18 @@ bool target::wait(uint64_t round, double timeout_s, std::string & err) {
     // sleeps doubling from 5 to 50 us between checks, the thread's timer slack 1 us so a sleep is near its length.
     // Every check, the completion records' acquire, the stream queries and the watchdog stay as they are; cache-off and
     // two-card runs spin as before.
-    const bool backoff = p_[0].c.ex_service != nullptr && m_->single;
+    // E2 (--fnfl-wait-backoff): the two-card path takes the SAME decision line with a configurable schedule
+    // (--fnfl-wait-spin-iters / --fnfl-wait-sleep-floor-us / --fnfl-wait-sleep-cap-us). Off (the default,
+    // and an unarmed policy): wait_policy_nap_ns returns 0 for every check count — the raw-pause spin below is
+    // byte-for-byte today's behaviour, and the timerslack call and its tallies stay unreachable (off-invariance).
+    // The one-card quiet mode's legacy schedule is untouched by the knob whatever it says.
+    // Parent-gate ruling (STATUS §5): the gate is the REAL helper fn::runtime::wait_policy_use — the two-card
+    // case is `!single && pol.on` alone (steady prod has no ex_service: the pre-fix gate that also demanded it
+    // would leave the knob inert in a prod-shape arm); the legacy one-card branch `single && ex_service` is
+    // kept exactly as shipped.
+    wait_policy      local_pol; // an unarmed knob path keeps the policy's default shape (spin everywhere)
+    const wait_policy & pol = wait_pol_ != nullptr ? *wait_pol_ : local_pol;
+    const bool backoff = wait_policy_use(m_->single, p_[0].c.ex_service != nullptr, pol);
     if (backoff) {
         static thread_local bool slack = false;
         if (!slack) {
@@ -1229,8 +1240,8 @@ bool target::wait(uint64_t round, double timeout_s, std::string & err) {
             slack = true;
         }
     }
-    int32_t checks = 0;
-    long nap_ns = 5000;
+    int64_t checks = 0;
+    int64_t nap_ns = 5000; // legacy single's own doubling (unchanged); the knob path reads the policy's schedule
     // TTTS7: without the backoff, the streams' error check (cudaSetDevice and cudaStreamQuery on both cards: driver
     // calls) runs on the first pass and then at most every query_s, not every pass, so the completion records are
     // polled at memory speed; an asynchronous error still ends the wait within query_s, and the watchdog is unchanged
@@ -1276,13 +1287,33 @@ bool target::wait(uint64_t round, double timeout_s, std::string & err) {
             return false;
         }
         if (backoff) {
-            if (++checks <= 64) {
+            ++checks;
+            if (m_->single) {
+                // the legacy one-card quiet schedule, exact (wait_policy_nap_ns's legacy_single branch mirrors it)
+                if (checks <= k_wait_legacy_spin) {
+                    _mm_pause();
+                    continue;
+                }
+                const timespec ts{0, nap_ns};
+                nanosleep(&ts, nullptr);
+                nap_ns = std::min(nap_ns * 2, k_wait_legacy_cap);
+                ++pol.naps;
+                continue;
+            }
+            // the knob path (two cards, --fnfl-wait-backoff 1): the REAL helper's decision (the unit drives the
+            // same function); its own doubling: floor -> *2 -> cap (--fnfl-wait-sleep-floor/cap-us)
+            if (wait_policy_nap_ns(pol, false, checks) == 0) {
                 _mm_pause();
                 continue;
             }
+            if (pol.naps == 0) {
+                ++pol.rounds_slept; // the round is counted as a slept one at its first nap
+                nap_ns = pol.nap_floor; // the policy schedule's state at the round's first nap
+            }
             const timespec ts{0, nap_ns};
             nanosleep(&ts, nullptr);
-            nap_ns = std::min(nap_ns * 2, 50000L);
+            nap_ns = std::min(nap_ns * 2, pol.nap_cap);
+            ++pol.naps;
         } else {
             _mm_pause();
         }

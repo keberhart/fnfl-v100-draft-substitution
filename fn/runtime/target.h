@@ -28,6 +28,7 @@
 #include "fn/runtime/image_rows.h"
 #include "fn/runtime/ple_host.h"
 #include "fn/runtime/versions.h"
+#include "fn/runtime/wait_policy.h"
 #include "fn/vision/image.h"
 
 #include <algorithm>
@@ -180,6 +181,9 @@ class target {
     // chunk's rope_off). Cells, QSA blocks and checkpoint positions stay on cells. Text: 0, its bits unchanged. Set
     // between requests (a prompt's rows and every later round take it)
     void set_pos_offset(int32_t off) { pos_off_ = off; }
+    // E2: bind the engine's slot wait policy (nullptr: the default shape: the two-card wait raw-spins, the
+    // behaviour without --fnfl-wait-backoff exactly; the 1-card quiet mode is its own fixed schedule)
+    void set_wait_policy(const wait_policy * p) { wait_pol_ = p; }
 
     int32_t pos_offset() const { return pos_off_; }
 
@@ -541,6 +545,9 @@ class target {
     uint64_t * ple_use_ = &own_ple_use_; // MU1: the engine's when shared (target_options::ple_use)
     bool own_streams_ = true;            // MU1: false when the engine's streams are used
     ple_params ple_;
+    const wait_policy * wait_pol_ = nullptr; // E2 (--fnfl-wait-backoff): the engine's slot policy for
+    // target::wait (bind sites in engine::init and engine::step, fn/runtime/wait_policy.h); null: unarmed,
+    // the wait behaves as before the knob
     ledger l_;
     slot_versions v_;
     model::use_counters own_u_[2];     // eager mode's exchange counters

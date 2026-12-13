@@ -4602,10 +4602,57 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
             params.fnfl.cascade_adaptive = value == 1;
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
-    // FNFL (MUP1 piece 3): small reads beside writers in one step
-    add_opt(
-        common_arg(
-            { "--fnfl-small-read-rows" }, "N",
+    // FNFL (E2, ~/v100/fnfl-scheduling): the decode thread's GPU-completion wait policy (target::wait; the
+    // policy core is fn/runtime/wait_policy.h). The two-card path today raw-spins the mapped-host completion
+    // records; 1 moves it onto the 1-card quiet mode's own shape with a configurable schedule. 0 off:
+    // today's behaviour exactly, bit-identical (the rollback is the knob, not a revert).
+    add_opt(common_arg(
+        {"--fnfl-wait-backoff"}, "N",
+        "FNFL (E2): 0 off (default: the two-card completion wait raw-spins (_mm_pause polling the mapped-host "
+        "completion records), the behaviour without the switch exactly | 1 on: the two-card wait backs off - "
+        "raw-pause checks then nanosleeps doubling from --fnfl-wait-sleep-floor-us to --fnfl-wait-sleep-cap-us "
+        "after --fnfl-wait-spin-iters checks (the 1-card quiet mode's schedule stays its own fixed 64/5/50)",
+        [](common_params & params, int value) {
+            if (value != 0 && value != 1) {
+                throw std::invalid_argument("--fnfl-wait-backoff is 0|1");
+            }
+            params.fnfl.wait_backoff = value == 1;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
+        {"--fnfl-wait-spin-iters"}, "N",
+        "FNFL (E2): with --fnfl-wait-backoff 1, the raw-pause completion-record checks before the first nap "
+        "(1..100000; default: 64, the 1-card quiet mode's own spin count)",
+        [](common_params & params, int value) {
+            if (value < 1 || value > 100000) {
+                throw std::invalid_argument("--fnfl-wait-spin-iters is 1..100000");
+            }
+            params.fnfl.wait_spin_iters = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
+        {"--fnfl-wait-sleep-floor-us"}, "N",
+        "FNFL (E2): with --fnfl-wait-backoff 1, the first nap's length in microseconds (1..1000; default: 5, "
+        "the 1-card quiet mode's own floor)",
+        [](common_params & params, int value) {
+            if (value < 1 || value > 1000) {
+                throw std::invalid_argument("--fnfl-wait-sleep-floor-us is 1..1000");
+            }
+            params.fnfl.wait_sleep_floor_us = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
+        {"--fnfl-wait-sleep-cap-us"}, "N",
+        "FNFL (E2): with --fnfl-wait-backoff 1, the naps' doubling ceiling in microseconds (1..100000; "
+        "default: 50, the 1-card quiet mode's own cap)",
+        [](common_params & params, int value) {
+            if (value < 1 || value > 100000) {
+                throw std::invalid_argument("--fnfl-wait-sleep-cap-us is 1..100000");
+            }
+            params.fnfl.wait_sleep_cap_us = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    // FNFL (E3, ~/v100/fnfl-scheduling STATUS §6.1): NUMA node CPU placement. Today the launcher passes only
             "FNFL: beside generating slots, a read of at most N rows runs each box's layers as one group, its end and "
             "finish in the same step (0: off; default: 512)",
             [](common_params & params, int value) {

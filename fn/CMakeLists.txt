@@ -239,6 +239,24 @@ add_executable(fnfl-cycle-test EXCLUDE_FROM_ALL
 )
 target_include_directories(fnfl-cycle-test PRIVATE "${CMAKE_SOURCE_DIR}")  # the test includes by repo-root path
 
+# E2: the wait policy's CPU-only unit test (no GPU, no model, no llama libs: the schedule core is header-only
+# pure integer logic, fn/runtime/wait_policy.h). Drives the REAL helpers target::wait and engine::init consult.
+add_executable(fnfl-wait-test EXCLUDE_FROM_ALL
+    runtime/wait_policy_test.cpp
+    runtime/wait_policy.h
+)
+target_include_directories(fnfl-wait-test PRIVATE "${CMAKE_SOURCE_DIR}")  # the test includes by repo-root path
+
+# E3: the node CPU selection + affinity-sandwich unit (no GPU, no model, no llama libs: fn/runtime/
+# node_affinity.h is header-only host code — sched_getaffinity ∩ sysfs numa_node plus a plain-thread
+# inherit/restore proof of the --fnfl-http-node mechanism). Drives the REAL helpers the engine and the
+# HTTP seam call.
+add_executable(fnfl-node-test EXCLUDE_FROM_ALL
+    runtime/node_affinity_test.cpp
+    runtime/node_affinity.h
+)
+target_include_directories(fnfl-node-test PRIVATE "${CMAKE_SOURCE_DIR}")  # the test includes by repo-root path
+
 add_executable(fnfl-safety EXCLUDE_FROM_ALL
     tools/fnfl_safety.cpp
     xchg/life.cpp

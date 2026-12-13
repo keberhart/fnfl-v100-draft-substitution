@@ -472,6 +472,11 @@ fnfl_engine * fnfl_load(const fnfl_load_params & params, fnfl_model_meta & meta,
     c.adaptive_cooldown = params.config.adaptive_cooldown;
     c.adaptive_margin   = params.config.adaptive_margin;
     c.cascade_adaptive  = params.config.cascade_adaptive;
+    c.wait_backoff        = params.config.wait_backoff;        // E2 (wait policy, fn/runtime/wait_policy.h)
+    c.wait_spin_iters     = params.config.wait_spin_iters;
+    c.wait_sleep_floor_us = params.config.wait_sleep_floor_us;
+    c.wait_sleep_cap_us   = params.config.wait_sleep_cap_us;
+    c.engine_node         = params.config.engine_node;         // E3 (node CPU pins, STATUS §6.1)
     c.small_read_rows = params.config.small_read_rows;  // MUP1
     c.draft.subset = params.config.draft_subset.empty() ? default_subset : params.config.draft_subset;
     c.eog = params.eog_ids;
@@ -641,8 +646,9 @@ fnfl_engine * fnfl_load(const fnfl_load_params & params, fnfl_model_meta & meta,
                 params.config.split_digest.empty() ? "(none given)" : params.config.split_digest.c_str(),
                 s.link.transport().c_str());
     }
-    fprintf(stderr, "%s; state check %s (SV1 test switch)\n", e->rt.settings().c_str(),
-            params.config.check_state ? "on" : "off");
+    fprintf(stderr, "%s; state check %s (SV1 test switch); http node %d (E3: HTTP pool construction rides the "
+                    "node's CPUs, pool threads inherit them; -1 off: untouched path, today's unpinned inherit)\n",
+            e->rt.settings().c_str(), params.config.check_state ? "on" : "off", params.config.http_node);
     if (params.n_parallel > 1 && e->rt.test_model().pool != nullptr) {
         startup_ledger(e->rt.test_model(), e->rt, lr);
         meta.pool_cells = e->rt.test_model().pool->capacity_cells();

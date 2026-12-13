@@ -2,6 +2,8 @@
 
 #include "fn/model/kv_pool.h"
 #include "fn/model/model.h"
+#include "fn/runtime/cache_util.h"
+#include "fn/runtime/node_affinity.h"
 #include "fn/runtime/nvtx.h"
 
 #include <cuda_runtime.h>
@@ -11,6 +13,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <pthread.h>
 #include <string>
 #include <vector>
 
@@ -455,6 +458,12 @@ bool engine::init(std::unique_ptr<model::model> m, const engine_config & c, std:
         // Off config arms exactly the pre-J12 shape (off-invariance by construction).
         fnfl_arm_adaptive(x.adapt_d, x.adapt_c, c_.adaptive_d, c_.adaptive_window, c_.adaptive_cooldown,
                           c_.adaptive_margin, c_.cascade_adaptive);
+        // E2 (arming, the bind's own place per the J12 rule): bind the slot's wait policy to the engine
+        // config (the target itself is armed right after its init below). Off arms the pure-spin shape
+        // (spin_now true, max_nap 0): target::wait consults wait_policy_nap_ns and gets 0 for every check
+        // count, the behaviour without the switch exactly.
+        fnfl_arm_wait_policy(x.wait_pol, c_.wait_backoff, c_.wait_spin_iters, c_.wait_sleep_floor_us,
+                             c_.wait_sleep_cap_us);
     }
     for (int32_t i = 0; i < n; ++i) {
         o.slot = i;
@@ -576,7 +585,7 @@ std::string engine::settings() const {
         eog += (i ? "," : "") + std::to_string(c_.eog[i]);
     }
     const target * t = s_.empty() ? nullptr : s_[0].t.get();
-    char buf[1792];
+    char buf[2048];  // E2-port note: widened from 1792 for the wait-backoff witness clause (E2 eaac730)
     // J14 (settings self-declaration, the settings-proof law): mode 3 declares itself as chain with its chain
     // length and the exact gate; modes 0/1/2 and off keep the wording they had before this feature, byte for byte.
     // J17: mode 3 additionally declares its band gate (min-gen); the other wordings are untouched
@@ -596,7 +605,10 @@ std::string engine::settings() const {
              "cards 0 / 1); test-fail-step %d (SV1 test switch, 0 off); step log %s (SV1 test switch); executor %s "
              "(ME3; graphs %.1f / %.1f MiB on cards 0 / 1); cascade lookup %s (J10-T5b: order %d, cap %d a order; "
              "%s); adaptive depth %s (J12: window %d, cooldown "
-             "%d, margin %d per-mille), gate coupling %s",
+             "%d, margin %d per-mille), gate coupling %s; wait backoff %s (E2: two-card completion wait; spin "
+             "%d checks, naps %d us doubling to %d us; off: the raw-pause spin, the behaviour without the switch "
+             "exactly); engine node %d (E3: decode/step and service/prompt-share pins on node-derived cores, "
+             "-1 off: no engine-side pin, today's unpinned drift exactly)",
              n_slots(), c_.n_ctx_slot, c_.draft.attention.c_str(), c_.spec_d, c_.draft.subset.c_str(), eog.c_str(),
              s_.empty() ? 0.0 : double(s_[0].req.sampling.temp), s_.empty() ? 0 : s_[0].req.sampling.top_k,
              s_.empty() ? 0.0 : double(s_[0].req.sampling.top_p), s_.empty() ? 0.0 : double(s_[0].req.sampling.min_p),
@@ -606,7 +618,8 @@ std::string engine::settings() const {
              t ? double(t->graph_bytes(0)) / 1048576.0 : 0.0, t ? double(t->graph_bytes(1)) / 1048576.0 : 0.0,
              c_.cascade_ngram > 0 ? "on" : "off", c_.cascade_ngram, c_.cascade_cap,
              casc_txt, c_.adaptive_d ? "on" : "off", c_.adaptive_window, c_.adaptive_cooldown,
-             c_.adaptive_margin, c_.cascade_adaptive ? "on" : "off");
+             c_.adaptive_margin, c_.cascade_adaptive ? "on" : "off", c_.wait_backoff ? "on" : "off",
+             c_.wait_spin_iters, c_.wait_sleep_floor_us, c_.wait_sleep_cap_us, c_.engine_node);
     std::string out = buf;
     // J19/J20 (witness format decision): the veto and cycle-brake state rides as a SUFFIX on the settings line,
     // printed only when armed (off: the line is byte-for-byte J14/J17 behavior - the J17 min-gen pattern)
@@ -1054,6 +1067,20 @@ void engine::finish(slot_rt & x, const char * ended) {
     for (int32_t j = 1; j <= 4; ++j) {
         x.adapt_d.d_used[j] = 0;
     }
+    // E2: the wait policy's per-request line (its own line, the J10/J12 precedent: no existing parser's shape
+    // changes). It exists only with the switch on and only once a round actually slept: the tallies are the
+    // reachability datum the paired off/on window reads (rounds slept of the request's rounds, naps taken).
+    if (c_.wait_backoff && x.wait_pol.rounds_slept > 0) {
+        fprintf(stderr,
+                "FNFL wait policy: backoff on; schedule: %d spin checks, naps %lld us doubling to %lld us; "
+                "rounds slept %lld; naps taken %lld\n",
+                c_.wait_spin_iters, static_cast<long long>(x.wait_pol.nap_floor / 1000),
+                static_cast<long long>(x.wait_pol.nap_cap / 1000),
+                static_cast<long long>(x.wait_pol.rounds_slept), static_cast<long long>(x.wait_pol.naps));
+        fflush(stderr);
+    }
+    x.wait_pol.rounds_slept = 0;
+    x.wait_pol.naps         = 0;
     request_summary s;
     s.ended = ended;
     std::vector<double> wall, ph[4];
@@ -1515,8 +1542,39 @@ run_status engine::step_enter(int32_t slot, const int32_t * out, int32_t & b) {
     return run_status::ok;
 }
 
+// E3 (--fnfl-engine-node): pin the calling decode/step thread once to a node-derived core (the first
+// ascending candidate of the node inside the process's affinity mask, fn/runtime/node_affinity.h), through
+// the existing cache::pin_thread. The steady no-cache shape owns no decode thread, so the threads that run
+// engine::step / step_joint are pinned on their first step; the dormant cache-service pins keep their own
+// sites (cache_service.cpp: the service/decode pair takes the node's first two candidates there).
+// Off (engine_node < 0): the call sites never call this (guarded below too) — no affinity call happens at
+// all, today's unpinned drift exactly. Telemetry: its own stderr line per pinned thread; the request
+// accounting line untouched.
+void engine::pin_decode_thread_once() {
+    if (c_.engine_node < 0) {
+        return; // off: no engine-side pin, the behaviour without the switch exactly
+    }
+    static thread_local bool pinned = false;
+    if (pinned) {
+        return;
+    }
+    pinned = true;
+    const std::vector<int32_t> cpus = node_cpus(c_.engine_node);
+    if (cpus.empty()) {
+        std::fprintf(stderr, "FNFL engine node: node %d has no CPU in the process affinity mask: no pin\n",
+                     c_.engine_node);
+        return;
+    }
+    const uint64_t mask = cache::pin_thread(pthread_self(), cpus[0]);
+    std::fprintf(stderr, "FNFL engine node: decode/step thread pinned to CPU %d (mask 0x%llx, read back; node %d)\n",
+                 cpus[0], static_cast<unsigned long long>(mask), c_.engine_node);
+}
+
 run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end, int32_t * d_out, int32_t * a_out,
                         int32_t * chain_out, int32_t * chain_committed_out, int32_t * chain_gated_out) {
+    if (c_.engine_node >= 0) {
+        pin_decode_thread_once(); // E3 (--fnfl-engine-node): off never reaches the helper (once a thread)
+    }
     n_out = 0;
     end = false;
     const double     t0 = pace::clock_ms();
@@ -1545,6 +1603,16 @@ run_status engine::step(int32_t slot, int32_t * out, int32_t & n_out, bool & end
         fnfl_arm_adaptive(x.adapt_d, x.adapt_c, c_.adaptive_d, c_.adaptive_window, c_.adaptive_cooldown,
                           c_.adaptive_margin, c_.cascade_adaptive);
     }
+    // E2 (arming): the wait policy's config-drift rebind beside the adaptive one, same rule. The policy is
+    // stateless (no lagging memory), so the rebind is the whole story; steady state: the compare fails and
+    // nothing happens (the init bind already armed it).
+    if (x.wait_pol.on != c_.wait_backoff || x.wait_pol.spin != c_.wait_spin_iters ||
+        x.wait_pol.nap_floor != int64_t(c_.wait_sleep_floor_us) * 1000 ||
+        x.wait_pol.nap_cap != int64_t(c_.wait_sleep_cap_us) * 1000) {
+        fnfl_arm_wait_policy(x.wait_pol, c_.wait_backoff, c_.wait_spin_iters, c_.wait_sleep_floor_us,
+                             c_.wait_sleep_cap_us);
+    }
+    x.t->set_wait_policy(&x.wait_pol); // the binder: wait_pol_ is private to the target
     // J12: the depth this step runs with (adaptive off: c_.spec_d exactly, unchanged behaviour)
     const int32_t spec_d = x.adapt_d.depth_or(c_.spec_d);
     int32_t cascade_token = -1;
@@ -1627,6 +1695,9 @@ void engine::pace_leave(int32_t slot) {
 }
 
 void engine::step_joint(const int32_t * slots, int32_t n, joint_step_out * res) {
+    if (c_.engine_node >= 0) {
+        pin_decode_thread_once(); // E3: the joint lane runs decode too (off: never reaches the helper)
+    }
     const double t0 = pace::clock_ms();
     step_joint_body(slots, n, res);
     if (slots != nullptr && n >= 1 && n <= fn::xchg::max_lanes) {

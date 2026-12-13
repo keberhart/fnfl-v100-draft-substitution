@@ -462,6 +462,19 @@ struct common_params_fnfl {
     int32_t              adaptive_cooldown = 64;    // J12: spec steps between policy changes: --fnfl-adaptive-cooldown
     int32_t              adaptive_margin   = 50;   // J12: the EV hysteresis band, per-mille: --fnfl-adaptive-margin
     bool                 cascade_adaptive  = false; // J12: substitution gate coupling (0|1): --fnfl-cascade-adaptive
+    // E2 (--fnfl-wait-backoff 0|1 default 0; --fnfl-wait-spin-iters, --fnfl-wait-sleep-floor-us,
+    // --fnfl-wait-sleep-cap-us): the decode wait's backoff schedule on the two-card path (the 1-card quiet
+    // mode keeps its own fixed schedule). 0 off: today's raw-pause spin exactly (fn/runtime/wait_policy.h)
+    bool                 wait_backoff        = false;
+    int32_t              wait_spin_iters     = 64;  // 1..100000 raw-pause checks before the first nap
+    int32_t              wait_sleep_floor_us = 5;   // 1..1000, the first nap (us)
+    int32_t              wait_sleep_cap_us   = 50;  // 1..100000, the doubling's ceiling (us)
+    // E3 (--fnfl-engine-node / --fnfl-http-node, -1 off on both; the box's NUMA nodes are 0..1): node-derived
+    // CPU pins for the engine's decode/step threads (and the cache service / prompt-share targets) and for the
+    // HTTP thread pool's construction (fn/runtime/node_affinity.h; STATUS §6.1). CPU affinity only: the
+    // launcher's prefer:1 memory valve is untouched. Off: today's unpinned drift exactly.
+    int32_t              engine_node         = -1;
+    int32_t              http_node           = -1;
     int32_t              small_read_rows = 512;   // MUP1: beside writers a read of at most N rows runs in one step
     // APF1 (--fnfl-writer-pause-ms P, 10 .. 1,000; live through POST /props tu.writer_pause_ms): beside writers each
     // box runs read units only before the latest start that keeps every writer group's next step within P ms

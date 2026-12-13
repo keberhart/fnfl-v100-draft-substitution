@@ -192,6 +192,7 @@ bool expert_cache::init(model::model & m, const expert_cache_options & o, std::s
     }
     window_service::options wo;
     wo.cpu_workers = o.cpu_workers;
+    wo.node        = o.node; // E3 (--fnfl-engine-node): off -1, the window service's cores[0] defaults unchanged
     wo.worker_cpus = o.worker_cpus;
     wo.helper_cpus = o.helper_cpus;
     wo.service_cpu = o.service_cpu;

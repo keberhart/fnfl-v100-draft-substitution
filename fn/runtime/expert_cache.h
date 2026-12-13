@@ -108,6 +108,9 @@ struct expert_cache_options {
     // cudaMemGetInfo counts it: total less free); the pool shrinks so that use plus the reserve stays under it; -1 none
     int64_t device_cap_bytes = -1;
     int32_t cpu_workers = -1;                   // CPU product threads; -1: physical cores less one; 0: none
+    // E3 (--fnfl-engine-node; -1 off): NUMA node whose cores replace the quiet mode's core-0 service/decode
+    // defaults when they are not explicitly given (fn/runtime/node_affinity.h; STATUS §6.1). Off: today exactly.
+    int32_t node = -1;
     int32_t pack_threads = 10;                  // threads packing the backing at init
     int32_t routed_rows = 256;                  // a one-half prompt of at most this many rows stages its routed experts
     bool zero_backing = false;                  // TEST (model-dry, run-dry): the backing left zero, nothing packed

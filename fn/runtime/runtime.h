@@ -199,6 +199,21 @@ struct engine_config {
     int32_t  adaptive_cooldown = 64;  // 4..512, spec steps between allowed changes
     int32_t  adaptive_margin   = 50; // 0..400, per-mille
     bool     cascade_adaptive  = false;
+    // E2 (--fnfl-wait-backoff 0|1 default 0, --fnfl-wait-spin-iters, --fnfl-wait-sleep-floor-us,
+    // --fnfl-wait-sleep-cap-us): the two-card completion wait's backoff schedule (fn/runtime/wait_policy.h,
+    // target::wait). Off is the behaviour without the switches exactly: the wait raw-spins, no sleeps, the
+    // one-card quiet mode's legacy schedule untouched.
+    bool     wait_backoff        = false;
+    int32_t  wait_spin_iters     = 64;    // 1..100000, raw-pause checks before the first nap
+    int32_t  wait_sleep_floor_us = 5;     // 1..1000, the first nap in microseconds
+    int32_t  wait_sleep_cap_us   = 50;    // 1..100000, the doubling's ceiling in microseconds
+    // E3 (--fnfl-engine-node N, default -1 off; -1 or 0..1 the box's NUMA nodes): pin the engine's
+    // decode/step threads (and, when they exist, the expert cache service and prompt-share pin targets) to
+    // node-derived cores instead of the core-0 defaults (fn/runtime/node_affinity.h, the cache::pin_thread
+    // helper; STATUS §6.1). Off (-1): no engine-side pin at all — today's unpinned drift exactly (the CPU
+    // pins today only fire with the dormant cache service). CPU affinity only: the launcher's prefer:1
+    // memory valve is untouched by this knob.
+    int32_t  engine_node         = -1;
     // ME3 (--ex-executor, --fnfl-expert-executor): false, the graph executor (the default, cached or not, one device
     // or two); true, the eager paired enqueue (the explicit diagnostic and ME3's base arm). experts, when set, makes
     // the routed experts' service (fn/runtime/expert_cache.h) after every other allocation of the engine, which then
@@ -643,6 +658,8 @@ class engine {
         // J12: the slot's adaptive controllers (both off: never observed, the config values pass through)
         adaptive_depth   adapt_d;
         adaptive_cascade adapt_c;
+        // E2: the slot's completion-wait policy (off: the two-card wait raw-spins, target.cpp's legacy shape)
+        wait_policy      wait_pol;
         pf_run_stats pf_stats;
         std::string phase_line;
         // ME4: the target's submissions at the request's prefill entry and at decode-ready
@@ -665,6 +682,11 @@ class engine {
     };
 
     run_status failed(run_status s, const std::string & what);
+    // E3 (--fnfl-engine-node): pin the calling decode/step thread once to a node-derived core (off -1: never
+    // called — engine::step/step_joint guard it, so off is today's unpinned drift exactly; the steady
+    // no-cache shape has no engine-owned decode thread, so the threads that run the decode ARE pinned here
+    // on their first step). Telemetry: its own stderr line per pinned thread (the request line untouched).
+    void pin_decode_thread_once();
     // step's halves around its rounds: the checks and cells (b: the budget), and the record of a step that ran or not
     run_status step_enter(int32_t slot, const int32_t * out, int32_t & b);
     run_status step_leave(int32_t slot, bool ran, const step_info & s, int32_t * out, int32_t & n_out, bool & end,
