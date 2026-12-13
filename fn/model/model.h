@@ -235,4 +235,11 @@ bool            ple_conv32_of(const model & m);
 // and the joint catch-up then take the dense Q8_0 instances (fn::dense product_args::q8)
 bool            dense_q8_of(const model & m);
 
+// 20261209 ladder promotion: the measured table (fn/model/ladder_table.inc) was re-calibrated on
+// Qwen3.8-Flash-Next-GSQ-RCO-Q8PLE-00001-of-00002.gguf (fnfl-drive prompt-tune, Tesla PG500-216,
+// 416 raced (key, rung) points; fnfl-spec/prompt-tune-calib-050). The lookup is format- and
+// geometry-keyed (ladder.cpp same_key), so an entry can only fire on tensors whose family, format,
+// K and N match what was measured; the gate is the file identity the calibration names.
+bool            ladder_calibrated_for(const model & m);
+
 } // namespace fn::model

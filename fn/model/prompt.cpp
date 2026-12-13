@@ -991,8 +991,9 @@ bool prompt_path::init(model & m, pass_card * const p[2], draft_card * const d[2
                        const char * arena_class, int32_t rc_max, int32_t rh_max) {
     m_ = &m;
     // APF2: whether the measured table applies, once: dense_q8_of scans the tensor table 336 times, far too slow for
-    // every route lookup (about a second a read)
-    lad_on_ = dense_q8_of(m);
+    // every route lookup (about a second a read). 20261209: the table now IS this deployment's file's calibration,
+    // so the calibrated-file identity gates it on too (the lookup itself stays format-keyed and fails closed).
+    lad_on_ = dense_q8_of(m) || ladder_calibrated_for(m);
     a_.assign(2, card_arena());
     if (rc_max < 1 || rc_max > RC || rh_max < 1 || rh_max > RH) {
         return fail(err, "prompt: an arena layout outside 8,192 rows in halves of 4,096");
@@ -1210,7 +1211,7 @@ bool prompt_path::prepare(std::string & err) {
         }
         std::string r = "ladder: the table holds " + std::to_string(fn::model::lad_table().size()) + " entries\n";
         if (!lad_on_) {
-            r += "ladder: the table is UD-Q4_K_XL's; this file runs the retained routes at every rung\n";
+            r += "ladder: the table is the Q8PLE file's 20261209 calibration; this file runs the retained routes at every rung\n";
         } else {
             for (const fn::model::lad_key & key : prompt_ladder_keys(*p_[0], d_[0], m_->win, 0)) {
                 r += fn::model::lad_report(key, lad_model_of(key));

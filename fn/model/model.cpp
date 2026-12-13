@@ -237,6 +237,10 @@ bool dense_q8_of(const model & m) {
     return n > 0;
 }
 
+bool ladder_calibrated_for(const model & m) {
+    return m.path().find("Qwen3.8-Flash-Next-GSQ-RCO-Q8PLE-00001-of-00002.gguf") != std::string::npos;
+}
+
 bool ple_conv32_of(const model & m) {
     const int32_t t = model::find("blk.1.ple_conv1d.weight");
     return t >= 0 && std::strcmp(m.tp(t).format, "F32") == 0;
