@@ -565,6 +565,7 @@ private:
         lp.n_parallel = params_base.n_parallel;
         lp.n_batch    = params_base.n_batch;
         lp.n_ubatch   = params_base.n_ubatch;
+        lp.n_threads_http = params_base.n_threads_http; // E4 (witness source; the same common_params value the HTTP seam sizes its pool from - skipping this copy would print "http threads -1" on a capped arm, the w238 take-2 mutant class)
         // TK1: the engine launches with the server's sampling arguments
         lp.temperature = params_base.sampling.temp;
         lp.top_k       = params_base.sampling.top_k;
@@ -594,6 +595,12 @@ private:
         lp.config.adaptive_cooldown = params_base.fnfl.adaptive_cooldown;
         lp.config.adaptive_margin   = params_base.fnfl.adaptive_margin;
         lp.config.cascade_adaptive  = params_base.fnfl.cascade_adaptive;
+        lp.config.wait_backoff        = params_base.fnfl.wait_backoff;        // E2 (wait policy)
+        lp.config.wait_spin_iters     = params_base.fnfl.wait_spin_iters;
+        lp.config.wait_sleep_floor_us = params_base.fnfl.wait_sleep_floor_us;
+        lp.config.wait_sleep_cap_us   = params_base.fnfl.wait_sleep_cap_us;
+        lp.config.engine_node         = params_base.fnfl.engine_node;         // E3 (node CPU pins, STATUS §6.1)
+        lp.config.http_node           = params_base.fnfl.http_node;           // E3 (witness source; the missing copy made the settings line claim "http node -1" while the sandwich ran, w238 take-2)
         lp.config.small_read_rows     = params_base.fnfl.small_read_rows;  // MUP1
         lp.config.draft_attention = params_base.fnfl.draft_attention;
         lp.config.check_state    = params_base.fnfl.check_state;

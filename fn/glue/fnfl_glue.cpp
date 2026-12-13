@@ -648,8 +648,11 @@ fnfl_engine * fnfl_load(const fnfl_load_params & params, fnfl_model_meta & meta,
                 s.link.transport().c_str());
     }
     fprintf(stderr, "%s; state check %s (SV1 test switch); http node %d (E3: HTTP pool construction rides the "
-                    "node's CPUs, pool threads inherit them; -1 off: untouched path, today's unpinned inherit)\n",
-            e->rt.settings().c_str(), params.config.check_state ? "on" : "off", params.config.http_node);
+                    "node's CPUs, pool threads inherit them; -1 off: untouched path, today's unpinned inherit); "
+                    "http threads %d (E4: HTTP task queue pool threads; -1 default: the server auto-sizes to "
+                    "max(n_parallel+4, hardware_concurrency-1); N: fixed pool N, dynamic overflow unchanged)\n",
+            e->rt.settings().c_str(), params.config.check_state ? "on" : "off", params.config.http_node,
+            params.n_threads_http);
     if (params.n_parallel > 1 && e->rt.test_model().pool != nullptr) {
         startup_ledger(e->rt.test_model(), e->rt, lr);
         meta.pool_cells = e->rt.test_model().pool->capacity_cells();
