@@ -4492,6 +4492,39 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
+        {"--fnfl-draft-chain-veto"}, "MODE",
+        "FNFL (J19 stage-1): the out-of-subset cascade veto - a cascade (n-gram) proposal token that is NOT in the "
+        "draft subset is cut out of the step (the kernel's accept test free-accepts such rows: no mass in the "
+        "target row and none in the draft; the veto restores the target's veto host-side, the EOG-cut precedent). "
+        "off (default: today's behavior exactly, census witness still counts the free-accept slice) | subset. A "
+        "vetoed step arms its slot's one-step cooldown: the next step chains/substitutes nothing (no livelock by "
+        "construction). Modes append/substitute/chain; meaningless with the cascade off",
+        [](common_params & params, const std::string & value) {
+            if (value == "off") {
+                params.fnfl.cascade_veto = 0;
+            } else if (value == "subset") {
+                params.fnfl.cascade_veto = 1;
+            } else {
+                throw std::invalid_argument("--fnfl-draft-chain-veto is off|subset");
+            }
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
+        {"--fnfl-draft-chain-cycle-window"}, "N",
+        "FNFL (J20): chain mode (--fnfl-draft-chain-mode chain) only: the recency cycle brake - a candidate link is "
+        "suppressed (the chain stops like at a miss, the step takes its draft+MTP fallback, zero added verify "
+        "rows) when the last N COMMITTED ledger tokens end in an adjacent copy-chain of a span of >= 8 tokens "
+        "replayed >= 2 times: the n-gram gate selects FOR loop keys and the table self-feeds, so this brake is "
+        "the chain-side loop stop (default: 0, off - today's chain behavior byte for byte; the staged first arm "
+        "value is 192). A LEFT template (copies that do not repeat adjacently) never forms a chain and is never touched",
+        [](common_params & params, int value) {
+            if (value < 0 || value > 4096) {
+                throw std::invalid_argument("--fnfl-draft-chain-cycle-window is 0..4096");
+            }
+            params.fnfl.cascade_cycle_window = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
         {"--fnfl-draft-chain-lead"}, "N",
         "FNFL (J10-C): substitute/chain gate: the successor lead (argmax margin) a lookup key must hold "
         "(default: 2)",
@@ -4683,6 +4716,34 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
                 throw std::invalid_argument("--fnfl-cascade-chain-min-gen is 0..1000000");
             }
             params.fnfl.cascade_chain_min_gen = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
+        {"--fnfl-cascade-veto"}, "MODE",
+        "[deprecated: use --fnfl-draft-chain-veto] FNFL (J19 stage-1): the out-of-subset cascade veto - a cascade "
+        "proposal token NOT in the draft subset is cut out of the step. off (default: today's behavior exactly) | "
+        "subset",
+        [](common_params & params, const std::string & value) {
+            fnfl_flag_deprecated("--fnfl-cascade-veto", "--fnfl-draft-chain-veto");
+            if (value == "off") {
+                params.fnfl.cascade_veto = 0;
+            } else if (value == "subset") {
+                params.fnfl.cascade_veto = 1;
+            } else {
+                throw std::invalid_argument("--fnfl-cascade-veto is off|subset");
+            }
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
+        {"--fnfl-cascade-cycle-window"}, "N",
+        "[deprecated: use --fnfl-draft-chain-cycle-window] FNFL (J20): chain mode only: the recency cycle brake "
+        "(0..4096, default 0 off - today's chain behavior byte for byte)",
+        [](common_params & params, int value) {
+            fnfl_flag_deprecated("--fnfl-cascade-cycle-window", "--fnfl-draft-chain-cycle-window");
+            if (value < 0 || value > 4096) {
+                throw std::invalid_argument("--fnfl-cascade-cycle-window is 0..4096");
+            }
+            params.fnfl.cascade_cycle_window = value;
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(

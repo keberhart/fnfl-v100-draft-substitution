@@ -453,6 +453,8 @@ struct common_params_fnfl {
     int32_t              cascade_mode   = 3;     // F16P4 (s6/s8): 0 off, 1 append, 2 substitute, 3 chain (default): --fnfl-draft-chain-mode
     int32_t              cascade_chain  = 3;     // J14: chain mode only, max links a chain step proposes, 1..4: --fnfl-draft-chain-depth
     int32_t              cascade_chain_min_gen = 0; // J17: chain mode only, band gate: chain drafts only after >= N generated tokens (0 open): --fnfl-draft-chain-min-gen
+    int32_t              cascade_veto        = 0;   // J19 stage-1: the out-of-subset cascade veto, 0 off, 1 subset (0 = today's behavior exactly): --fnfl-draft-chain-veto off|subset
+    int32_t              cascade_cycle_window = 0;  // J20: recency cycle brake for chain mode, 0 off (window 192 staged for the first arm): --fnfl-draft-chain-cycle-window
     int32_t              cascade_lead   = 2;     // J10-C: substitute/chain gate, the key's argmax lead: --fnfl-draft-chain-lead
     int32_t              cascade_min_order = 2;  // J10-C: substitute/chain gate, the shortest key: --fnfl-draft-chain-min-order
     bool                 adaptive_d        = false; // J12: adaptive spec_d (0|1): --fnfl-adaptive-d (0 = baseline exactly)

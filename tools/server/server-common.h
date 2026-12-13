@@ -486,6 +486,10 @@ struct server_metrics {
     // window ran with (gauge, the configured knob; both zero unless mode 3 actually ran)
     uint64_t fnfl_chain_gated       = 0;
     uint64_t fnfl_chain_gate_min_gen = 0;
+    // J19 stage-1 / J20: the veto/cycle-brake engine knobs (gauges of the configured values; the per-request
+    // witnesses ride the engine's own FNFL cascade/chain lines - no slot-side plumbing)
+    uint64_t fnfl_chain_veto   = 0; // --fnfl-draft-chain-veto (0 off, 1 subset)
+    uint64_t fnfl_cycle_window = 0; // --fnfl-draft-chain-cycle-window (0 off; chain mode only)
 
     void init() {
         t_start = ggml_time_us();

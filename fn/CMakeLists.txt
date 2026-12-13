@@ -221,6 +221,24 @@ add_executable(fnfl-chain-test EXCLUDE_FROM_ALL
 )
 target_include_directories(fnfl-chain-test PRIVATE "${CMAKE_SOURCE_DIR}")  # the test includes by repo-root path
 
+# J19 stage-1 (docs/J19-cascade-veto.md): the out-of-subset cascade veto core's CPU-only test (no GPU, no model,
+# no llama libs: the subset book, the free-accept/veto decision and the one-step cooldown are header-only,
+# fn/runtime/cascade_veto.h)
+add_executable(fnfl-veto-test EXCLUDE_FROM_ALL
+    runtime/cascade_veto_test.cpp
+    runtime/cascade_veto.h
+)
+target_include_directories(fnfl-veto-test PRIVATE "${CMAKE_SOURCE_DIR}")  # the test includes by repo-root path
+
+# J20 (docs/J20-cycle-brake.md): the recency cycle brake's CPU-only test (no GPU, no model, no llama libs: the
+# brake and the build hook are header-only, fn/runtime/cascade_chain.h)
+add_executable(fnfl-cycle-test EXCLUDE_FROM_ALL
+    runtime/cascade_cycle_test.cpp
+    runtime/cascade_chain.h
+    runtime/cascade_ngram.h
+)
+target_include_directories(fnfl-cycle-test PRIVATE "${CMAKE_SOURCE_DIR}")  # the test includes by repo-root path
+
 add_executable(fnfl-safety EXCLUDE_FROM_ALL
     tools/fnfl_safety.cpp
     xchg/life.cpp

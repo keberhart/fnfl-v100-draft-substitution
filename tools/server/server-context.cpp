@@ -585,6 +585,8 @@ private:
         lp.config.cascade_mode   = params_base.fnfl.cascade_mode;      // J10-C (J14: 3 = chain)
         lp.config.cascade_chain  = params_base.fnfl.cascade_chain;     // J14 (--fnfl-cascade-chain)
         lp.config.cascade_chain_min_gen = params_base.fnfl.cascade_chain_min_gen; // J17 (--fnfl-cascade-chain-min-gen)
+        lp.config.cascade_veto         = params_base.fnfl.cascade_veto;           // J19 (--fnfl-draft-chain-veto)
+        lp.config.cascade_cycle_window = params_base.fnfl.cascade_cycle_window;   // J20 (--fnfl-draft-chain-cycle-window)
         lp.config.cascade_lead   = params_base.fnfl.cascade_lead;
         lp.config.cascade_min_order = params_base.fnfl.cascade_min_order;
         lp.config.adaptive_d        = params_base.fnfl.adaptive_d;        // J12 (adaptive depth, s14)
@@ -3039,6 +3041,10 @@ private:
         // J17: the gate value the window ran with (a gauge: the configured knob, host-side only)
         metrics.fnfl_chain_gate_min_gen =
             (uint64_t) std::max(0, params_base.fnfl.cascade_chain_min_gen);
+        // J19 stage-1 / J20: the veto/cycle-brake engine knobs (gauges: the configured knobs, host-side only;
+        // the per-request witnesses ride the engine's own FNFL cascade/chain lines)
+        metrics.fnfl_chain_veto   = (uint64_t) std::max(0, params_base.fnfl.cascade_veto);
+        metrics.fnfl_cycle_window = (uint64_t) std::max(0, params_base.fnfl.cascade_cycle_window);
     }
 };
 

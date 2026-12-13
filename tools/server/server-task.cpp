@@ -1714,6 +1714,12 @@ std::string server_task_result_metrics::to_metrics() {
                       "N tokens generated in the completion\n"
                    << "# TYPE llamacpp:fnfl_chain_gate_min_gen gauge\n"
                    << "llamacpp:fnfl_chain_gate_min_gen " << metrics.fnfl_chain_gate_min_gen << "\n";
+        prometheus << "# HELP llamacpp:fnfl_chain_veto FNFL out-of-subset cascade veto (J19: 0 off, 1 subset)\n"
+                   << "# TYPE llamacpp:fnfl_chain_veto gauge\n"
+                   << "llamacpp:fnfl_chain_veto " << metrics.fnfl_chain_veto << "\n"
+                   << "# HELP llamacpp:fnfl_cycle_window FNFL recency cycle brake window (J20: 0 off)\n"
+                   << "# TYPE llamacpp:fnfl_cycle_window gauge\n"
+                   << "llamacpp:fnfl_cycle_window " << metrics.fnfl_cycle_window << "\n";
     }
 
     return prometheus.str();
