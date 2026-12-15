@@ -1,9 +1,10 @@
 > # This fork line: fnfl-v100-draft-substitution
 >
 > **Read this first.** This branch (`fnfl/prod-lineage`) is our production line of FNFL, diverged
-> from upstream at tag **v0.4.0** (`2fc45b8`). *Status update 2026-12-06: the live production line has moved to
-> the 0.5.0 lineage (`llama.cpp`-based FNFL v0.5.0 + the ten-rung fork stack), published on
-> `fnfl/lineage-0.5.0`; this branch is the published record of the 0.4.0-era line it grew from.* Upstream's own work continues at v0.5.0 in the `main`
+> from upstream at tag **v0.4.0** (`2fc45b8`). *Status update 2026-12-06, superseded 2026-12-15: the live
+> production line moved to the 0.5.0 lineage (`llama.cpp`-based FNFL v0.5.0 + the ten-rung fork stack), published on
+> `fnfl/lineage-0.5.0`, and on 2026-12-14 again to the 0.6.0 line (upstream `v0.6.0` + 13 re-landed rungs),
+> published on `fnfl/lineage-0.6.0`; this branch is the published record of the 0.4.0-era line it grew from.* Upstream's own work continues at v0.6.0 in the `main`
 > branch of this fork, unmodified - and all of upstream's design, kernels and licensing (MIT) remain
 > the foundation of everything below. This is not an upstream release; it is one box's hardened line,
 > published so the results can be checked and the ideas can be merged back.
