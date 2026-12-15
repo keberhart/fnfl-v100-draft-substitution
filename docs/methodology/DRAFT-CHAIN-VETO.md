@@ -1,3 +1,5 @@
+> Pre-rename note (2026-12-15): published as `docs/methodology/DRAFT-CHAIN-VETO.md`. The title kept our internal work-item label; the content below is the original dated design record, unrewritten. The feature's published name is **draft-substitution veto**; the flags are `--fnfl-draft-chain-veto` and `--fnfl-draft-chain-cycle-window`.
+
 # J19 stage-1 — cascade veto: seam decision (short form; live incident 20261209 shows long-form prose on the live drafter is itself an attractor)
 
 ## What F1 says (STATUS 34)

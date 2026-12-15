@@ -1,0 +1,14 @@
+# curated record: pinned-slice perplexity, post-cutover window w275 (2026-12-14)
+# run: 20261214-175550-w275_ppl_postcutover  rc=0 gates=ok  prod-down 486 s of the 3300 s deadline
+# one shared scoring front-end (fnfl-drive md5 cfee70f19c49f485015f24e7d2302363), engine swapped per arm by library path
+# corpus: pinned wiki ledger, 47616 ids -> 47615 teacher-forced scored positions; dry corpus 2047 scored positions
+# bar decided in advance: ppl_P_C - ppl_P_I <= +0.02
+arm	role	engine	PPL	mean_logp	rounds	scored_positions	top1_matches	top1_pct
+P_C	candidate	carry-0.6.0 (this branch, cd1a53e)	2.925287	-1.073392465	19047	47615	34865	73.22
+P_I	incumbent control	0.5.0-era ladder engine	2.925287	-1.073392465	19047	47615	34865	73.22
+delta	candidate - incumbent		+0.000000	0.000000000	0	0	0	+0.00
+FDRY_C	dry gate (wrong ids)	carry-0.6.0	248320.000000	-12.422473516	820	2047	0	0.00
+FDRY_I	dry gate (wrong ids)	0.5.0-era ladder engine	248320.000000	-12.422473516	820	2047	0	0.00
+cross-era-witness	same asset measured at the 0.5.0 cutover window (20261125-105746-w192_u1_pleq8, run/P_Q8/ppl.tsv)	0.5.0-era ladder engine	2.925287	-1.073392465	19047	47615	34865	73.22
+P_REF	negative control: IQ4_NL host table asked over this asset	0.5.0-era ladder engine	refused at load gate	-	-	-	-	-
+refusal_text	ppl: load: GGUF tensor 'per_layer_token_embd.weight' (iq4_nl, placed Q8_0): the host table's format is fixed			

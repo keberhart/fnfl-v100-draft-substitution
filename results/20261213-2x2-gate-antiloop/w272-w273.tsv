@@ -1,0 +1,16 @@
+# curated record: 2x2 factorials of gate constant x anti-loop pair, single binary cd1a53e (2026-12-13 / 2026-12-14)
+# runs: 20261213-151630-w272_gate_antiloop_2x2a (gate 3/1 armed vs dark, gate 2/2 armed)
+#       20261214-105610-w273_gate_antiloop_2x2b (the two dark cells)
+# all arms: -np 2, -c 376832, draft-KV un-armed (auto->q8 witnessed on all arms)
+window	arm	posture	short_band_tps	xdeep_band_tps	xdeep_acceptance	vetoed	cycle_brake_suppressed	free_accepts	tg300_median	pp24k_median
+w272	R0	gate 3/1 + anti-loop ARMED (live control)	217.51	280.84	2.751	354	11880	0	282.65	3416.17
+w272	R1	gate 3/1 + dark	224.62	290.85	2.802	0	0	334	290.83	3399.70
+w272	R2	gate 2/2 (engine default) + armed	217.04	280.17	2.761	327	10421	0	281.92	3398.59
+w273	R0	gate 3/1 + anti-loop ARMED (live control)	219.04	281.20	3.729	360	17632	0	281.37	3411.78
+w273	R1	gate 3/1 + dark	222.46	278.19	3.658	0	0	340	284.76	3396.27
+w273	R2	gate 2/2 + dark	223.10	280.07	3.658	0	0	327	288.10	3389.50
+verdict_w272	-	2X2 POSTURE PAYS	+7.11	+10.02	+0.051	-	-	-	-	-
+verdict_w273	-	2X2B LOOP-LEG COSTS	+3.42 / +4.06	-3.01 / -1.13	-0.071	-	-	-	-	-
+text_effect	-	generated text byte-identical across all arms	-	-	-	-	-	-	-	-
+repetition_audit	-	65658 distinct / 5589 repeats, 941.58 per 1k words over 69732 words, identical on every arm	-	-	-	-	-	-	-	-
+loop_class	-	loopsteps=0 on every arm (max request chain steps 7157 armed vs 8095 dark; an earlier dark generation recorded 47036)	-	-	-	-	-	-	-	-

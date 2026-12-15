@@ -1,0 +1,17 @@
+# curated record: draft accept rates across draft densities (depth, mode, published census)
+# runs: 20261126-064939-w201_spec_d_verify_cost, 20261126-092300-w203_cascade_flag_pair,
+#       20261206-115533-w240_series_pair, and the published census 20261203-acceptance-census (this repo)
+window	arm	draft_density	prose_type	tokens_per_speculative_step	accepted_drafts_per_step	census_acceptance	rate_tps
+w201	D2	spec_d 2	budgeted prose leg (45 steps)	2.186	1.186	1.700	-
+w201	D3	spec_d 3	budgeted prose leg (36 steps)	2.765	1.765	2.375	-
+w201	D4	spec_d 4	budgeted prose leg (33 steps)	3.032	2.032	2.581	-
+w203	OFF	chain off, gate 3/1	budgeted prose leg	2.765	1.765	2.375	262.76
+w203	ON	chain on (append), gate 3/1	same	2.765	1.765	2.433	-
+w240	CTRL	published draft posture	budgeted prose leg (6 steps)	3.500	2.500	2.580	-
+w240	SERIES	published series posture	same	3.500	2.500	2.592	-
+w240	OFF	chain off	same	3.500	2.500	2.109	-
+census	MAIN	spec_d 3, band short	chat prose	-	-	2.152 / 2.256	220.25 / 230.500
+census	MAIN	spec_d 3, band mid	chat prose	-	-	2.263 / 2.080	231.455 / 218.545
+census	MAIN	spec_d 3, band deep	chat prose	-	-	2.175	224.415
+census	MAIN	chain completion fraction (accepted drafts reaching the full draft depth)	chat prose	-	-	0.0 - 0.4	-
+natural_depth	nat-1 / nat-3 / nat-r2 / nat-r5	spec_d 3	prose runs that stop at EOS	-	-	705 / 373 / 157 / 21 tokens a run	-

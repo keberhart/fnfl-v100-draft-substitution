@@ -1,0 +1,9 @@
+# curated record: quant-density attribution arms (0.4.0-era windows w131 / w146, 2026-11-15..17)
+# runs: 20261115-061523-w131_swiftmtp_ab, 20261115-082437-w131d_fullwiki_ppl, 20261117-143914-w146_ci3_ab
+arm	window	asset / corpus	PPL	ladder_32768_tps	ladder_131072_tps	tg at 32768	tg at 131072
+P	w131	IQ3E experts + Q8 draft (that era's production asset)	3.3054	2138.62	2480.03	93.58	82.54
+S	w131	Swift IQ3_S as shipped (no requant, no graft)	3.3585	2163.4	2494.02	97.02	130.69
+C	w146	candidate requant	3.3150	2158.15	2483.5	81.89	110.19
+P	w146	production asset control	3.3029	2149.32	2480.16	115.12	71.82
+X	w131d	production asset, FULL-WIKI corpus (not the pinned slice)	4.0802	-	-	-	-
+note	-	these are ladder-context throughput rows (prompt-processing at 32768 / 131072 cells and the matching generation rate), quoted to show how the quant families differ	-	-	-	-	-

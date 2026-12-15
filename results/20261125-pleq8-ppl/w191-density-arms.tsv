@@ -1,0 +1,9 @@
+# curated record: asset-density arms on the pinned-slice perplexity arm (0.5.0-era window w191, 2026-11-25)
+# run: 20261125-090602-w191_ppl_fnfl   arms: FDRY (dry gate) FXXS FQ8N W1 W2
+arm	asset	PPL	note
+FDRY	dry gate (wrong ids)	248320.000000	instrument control
+FXXS	IQ3_XXS expert groups + shared Q8_0 MTP draft	2.9392	-
+FQ8N	IQ4_NL host-table variant of the asset	NONE	arm refused, no PPL line printed
+W1	0.4.0-era pinned-slice configuration family (w187), original variant	3.3029	its own era's asset and build
+W2	0.4.0-era pinned-slice configuration family (w187), Q8-final variant	3.3040	its own era's asset and build
+comparison	this branch's asset (XXS expert groups + Q8_0 host embedding table), measured 2026-12-14	2.925287	see results/20261214-ppl-postcutover/w275-ppl.tsv

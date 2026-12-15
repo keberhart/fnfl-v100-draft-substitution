@@ -1,3 +1,47 @@
+> # This branch: the 0.6.0 production line
+>
+> **Read this first.** This branch (`fnfl/lineage-0.6.0`) is the fork line that our serving box runs
+> today. Base: upstream's own release commit **v0.6.0 (`78e73dc`)**, tagged 2026-12-11. On top of it sit
+> **13 fork commits** (`632e65c` … `cd1a53e`, cut 2026-12-13) — 36 files, +5,544/−1,966. The binary in
+> production was built at **`cd1a53e`** (md5 `6c23f3fdfcd5188b0e7a50f037ff5ca8`) and installed on
+> 2026-12-14 through a gated install-verify window. Everything after `cd1a53e` on this branch is
+> documentation. Everything below this banner is upstream's own README, unchanged.
+>
+> **Most of what this fork wrote is now upstream's code.** Upstream's v0.5.0 had no draft-chain
+> subsystem at all; v0.6.0 has the whole thing, with our own rung labels still inside upstream's
+> comments and the speculative-draft/state-cache work credited to `@keberhart`. Our build guards ship
+> verbatim in the tag. What is left for us to carry is the short list in the table below.
+> Full verdict-per-verdict audit: **`docs/methodology/ABSORPTION-V0.6.0.md`**.
+>
+> **What we changed on this base** (plain names; internal codenames mapped in
+> `docs/methodology/DRAFT-CHAIN-VETO.md`):
+>
+> | rung | patch | flags it adds |
+> |---|---|---|
+> | r1–r3 | **draft-substitution veto + chain cycle brake** — the engine refuses a paid draft pass whose substitution token has no mass in the target row (with a one-step cooldown so it cannot livelock, and a vetoed token never enters the chain table so the table cannot learn a vetoed transition), plus a cycle brake carried in the chain header. Both default-off: off reproduces upstream byte-for-byte | `--fnfl-draft-chain-veto off\|subset`, `--fnfl-draft-chain-cycle-window 0..4096` |
+> | r4 | **two-card completion-wait backoff** — a two-GPU pipeline stops paying full-price spin-waits for a lagging card | `--fnfl-wait-backoff`, `--fnfl-wait-quiet-s`, `--fnfl-wait-quiet-slab`, `--fnfl-wait-slab-tight`, `--fnfl-wait-backoff-limit` |
+> | r5 | **NUMA node CPU placement knobs** + a load-time witness line naming where the serving side and the HTTP side landed | `--fnfl-engine-node`, `--fnfl-http-node` |
+> | r6 | **settings-line witness for the HTTP task-queue pool size** — a pool-size change is provable from the boot line | witnesses `--threads-http` |
+> | r7–r10 | **grouped experts ladder widened to the formats our production asset stores** (gate_up: IQ2_XXS/IQ2_XS/IQ2_S/IQ3_XXS/IQ3_S; down: IQ4_NL/Q2_0, fail-closed guards) + the staged placement table it needs | (none) |
+> | r11–r13 | **asset-driven host embedding table** — the PLE host table takes either row format the gather can read (IQ4_NL for upstream's asset, Q8_0 for ours), refuses anything else fail-closed, and reads it in place with no conversion | (none) |
+>
+> **Measured, not asserted** — `docs/methodology/MEASUREMENTS-0.6.0.md` and `results/` carry the numbers:
+> pinned-slice **perplexity 2.925287 on the new engine vs 2.925287 on the engine it replaced** (bar was
+> ≤ +0.02, decided in advance; identical mean logp −1.073392465, identical 47,615 scored positions,
+> identical top-1 34,865 = 73.22%); **prompt processing 3393.12 t/s vs 3472.06 t/s** and **generation
+> 281.15 t/s vs 280.75 t/s** at the production shape, with **534/566 MiB less VRAM a card** and a 19 s vs
+> 26 s boot; **draft acceptance 3.732 vs 3.845 tokens a speculative step**; and the anti-loop pair priced
+> both ways — arming the veto+brake costs ~7 t/s on ordinary short prose and buys back 1–3 t/s on
+> long-form prose that tends to loop (`cascade_vetoed 354 / 11,880 brake-suppressed links / 0 free-accepts`
+> on an armed arm). Numerics: **499 of 499** visible legs bitwise-identical to the incumbent's own bank.
+>
+> **Rung map:** `docs/methodology/SERIES-0.6.0.md`. **The earlier published lines stay where they are:**
+> the 0.5.0 ten-rung ladder on `fnfl/lineage-0.5.0`, the 0.4.0-era record on `fnfl/prod-lineage`.
+> Methodology, provenance and authorship disclosure: `docs/`, `NOTICE`, `AUTHORSHIP.json` — the engine is
+> built by our automation, and every change it authored is listed there.
+
+---
+
 <p align="center">
 <img src="media/fnfl-logo.jpg" alt="FNFL logo: a mascot in a cowboy hat riding a Tesla V100 like a rocket" width="480">
 </p>

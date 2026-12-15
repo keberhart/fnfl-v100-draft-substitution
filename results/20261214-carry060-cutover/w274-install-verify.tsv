@@ -1,0 +1,20 @@
+# curated record: carry-0.6.0 install-verify cutover window w274, take 4 (2026-12-14)
+# run: 20261214-162525-w274_cutover_install_verify  rc=0 gates=ok  prod-down 1568 s of 3300 s, handback 16:54:25Z
+# posture on both arms: live production posture verbatim (-np 2, -c 376832, gate 3/1, veto subset, cycle brake window 192 min 8 replay 2)
+# R0 = incumbent engine (previous production) as control; R1 = candidate (this branch, cd1a53e)
+metric	R0_incumbent	R1_candidate	notes
+pp24k_median_tps	3472.06	3393.12	24k-token prompt-processing leg, arm median (-2.3%)
+tg300_median_tps	280.75	281.15	300-token generation leg, arm median
+xdeep_band_tps	233.34	244.19	long-form self-feeding prose legs (24576-token budget), derived tok/s = 1000 x tokens-a-speculative-step / step-wall-ms-median; bar -48.43, within bar
+acceptance_tok_per_step	3.845	3.732	engine per-request census median
+mass_fill_accepted_drafts	127998	127965	acceptance census over a saturated fill
+short_band_delta	-	+6.92 tok/s	n=16/16, acceptance +0.074
+xdeep_band_delta	-	+0.41 tok/s	n=7/7, acceptance -0.054 (tolerance -0.15)
+cascade_vetoed	223	360	engine census: draft passes the veto truncated
+cycle_brake_suppressed	30986	17632	engine census: links the cycle brake suppressed
+cascade_free_accepts	0	0	law: an armed arm must show zero free-accepts
+peak_vram_mib	31330 / 31372	30796 / 30806	bar 32100, ceiling 32400 (the gain is upstream's KV diet)
+boot_s	26	19	model load to ready
+ple_warm_s	3.7	3.6	host embedding table warm
+identity_gate	-	499/499 bitwise-identical	500 visible legs, 499 parsed, candidate vs the incumbent's own bank
+pairgate_verdict	-	TEXT-SHIFT (primary band xdeep: R1 d_acc/step=-0.054 d_tok/s=+0.41)	text drift on the free-generation path accepted, priced by the PPL bar (see 20261214-ppl-postcutover)
