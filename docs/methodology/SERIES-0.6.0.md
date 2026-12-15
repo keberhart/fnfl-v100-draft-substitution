@@ -35,7 +35,7 @@ Read this together with `ABSORPTION-V0.6.0.md`: most of what this fork wrote in 
 - **expert-profile map_hint** (the 0.5.0 line's s3): upstream renamed that surface. Semantics are being
   re-verified against upstream's profiles code before re-landing; until then this branch does not carry it.
 - **QUANTRANK-HYBRID quant profile** and its re-tuned ladder statics: held until the quant program is
-  re-run on the 0.6.0 base (operator ruling 20261213).
+  re-run on the 0.6.0 base (decision recorded 2026-12-13).
 - Everything upstream already absorbed — do **not** re-port it (see `ABSORPTION-V0.6.0.md`).
 
 ## Build

@@ -24,6 +24,10 @@ BASE = "refs/tags/v0.4.0"          # the upstream commit this branch descends fr
 UPSTREAM_TAG_COMMIT = "2fc45b8"
 DELTA_GLOB = "patches/cumulative"
 MARK = "fnfl-lab machine-authorship notice"
+# paths the publishing lane itself writes: they are not engine code, so a git-mode comparison
+# (branch cut from a later upstream tag, no patch inventory) excludes them from check 2/3
+PUBLISH_LANE = ("docs/methodology/", "results/", "tools/authorship-stamp/", ".githooks/",
+                "patches/", "NOTICE", "AUTHORSHIP.json", "README.md", ".gitignore")
 
 
 def git(*a, cwd=REPO, check=True):
@@ -40,7 +44,10 @@ def blob(cwd, rev, path):
 
 def delta_files():
     out = []
-    for name in sorted(os.listdir(os.path.join(REPO, DELTA_GLOB))):
+    inv = os.path.join(REPO, DELTA_GLOB)
+    if not os.path.isdir(inv):
+        return out            # a branch cut from a later tag has no v0.4.0 patch inventory
+    for name in sorted(os.listdir(inv)):
         if name.endswith(".patch"):
             for line in open(os.path.join(REPO, DELTA_GLOB, name), encoding="utf-8", errors="replace"):
                 if line.startswith("diff --git "):
@@ -55,30 +62,38 @@ def main():
     ap.add_argument("--engine-rev", default="3e637cf")
     args = ap.parse_args()
     head = git("rev-parse", "HEAD").strip()
-    files = [p for p in delta_files() if p != ".gitignore"]
-
-    # 1. base tree equals upstream v0.4.0 (needs `git fetch --tags upstream` first)
-    tags = git("tag", "-l", "v0.4.0").split()
-    if not tags:
-        print("[1] skipped: upstream tag v0.4.0 not fetched (run: git fetch --tags upstream)")
+    # git mode: a branch cut from a later upstream tag has no patch inventory - its delta is its commits
+    git_mode = os.environ.get("AUTHORSHIP_DELTA_MODE") == "git"
+    base = os.environ.get("AUTHORSHIP_BASE_REF") or BASE
+    base_tag = os.environ.get("AUTHORSHIP_BASE_TAG") or "v0.4.0"
+    if git_mode:
+        files = [p for p in git("diff", "--name-only", base, "HEAD").splitlines()
+                 if p and not p.startswith(PUBLISH_LANE)]
     else:
-        up = git("rev-parse", "refs/tags/v0.4.0^{commit}").strip()
-        bt = git("rev-parse", f"{BASE}^{{tree}}").strip()
+        files = [p for p in delta_files() if p != ".gitignore"]
+
+    # 1. base tree equals the upstream tag tree (needs `git fetch --tags upstream` first)
+    tags = git("tag", "-l", base_tag).split()
+    if not tags:
+        print(f"[1] skipped: upstream tag {base_tag} not fetched (run: git fetch --tags upstream)")
+    else:
+        up = git("rev-parse", f"refs/tags/{base_tag}^{{commit}}").strip()
+        bt = git("rev-parse", f"{base}^{{tree}}").strip()
         ut = git("rev-parse", f"{up}^{{tree}}").strip()
-        ok = bt == ut and up.startswith(UPSTREAM_TAG_COMMIT)
-        print(f"[1] upstream tag v0.4.0 == {UPSTREAM_TAG_COMMIT}: {up.startswith(UPSTREAM_TAG_COMMIT)}"
-              f" | base tree == upstream v0.4.0 tree: {bt == ut} (base={bt[:10]} "
-              f"upstream={ut[:10]}, {ok})")
+        ok = bt == ut and (git_mode or up.startswith(UPSTREAM_TAG_COMMIT))
+        print(f"[1] upstream tag {base_tag} = {up[:7]} | base tree == upstream {base_tag} tree: {bt == ut} "
+              f"(base={bt[:10]} upstream={ut[:10]}, {ok})")
 
     # 2. base + delta reproduces the engine production source
     tmp = tempfile.mkdtemp(prefix="fnfl-verify-")
     wt = os.path.join(tmp, "wt")
-    git("worktree", "add", "--detach", wt, BASE)
-    for name in sorted(os.listdir(os.path.join(REPO, DELTA_GLOB))):
-        if name.endswith(".patch"):
-            subprocess.run(["git", "apply", "--exclude=.gitignore",
-                            os.path.join(REPO, DELTA_GLOB, name)], cwd=wt,
-                           capture_output=True, text=True)
+    git("worktree", "add", "--detach", wt, head if git_mode else base)
+    if not git_mode:
+        for name in sorted(os.listdir(os.path.join(REPO, DELTA_GLOB))):
+            if name.endswith(".patch"):
+                subprocess.run(["git", "apply", "--exclude=.gitignore",
+                                os.path.join(REPO, DELTA_GLOB, name)], cwd=wt,
+                               capture_output=True, text=True)
     if not args.engine:
         print("[2] skipped: --engine <production engine checkout> not given")
         print("[3] skipped: --engine <production engine checkout> not given")
